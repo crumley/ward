@@ -7,32 +7,35 @@ it without the entry's README, so each intent-feedback item carries enough conte
 directly.
 
 What is proposed, in one paragraph: `ward session restart ID` ends a live hosted run cleanly — it
-reads the run's screen, refuses unless the harness shows it idle at an empty prompt, types the
+reads whether the run is idle (from the run's own program-status report where the terminal host
+keeps one, from the harness's status line on screen otherwise), refuses unless it is, types the
 harness's own exit command (`/exit` for Claude Code) through the read-back discipline Ward already
 uses for hand-off notices, waits for the process to exit — and then starts the same conversation
-again in the same window, through the recorded handle, so the run is on the newest installed harness
-binary. `--all` sweeps every live hosted run; `--upgrade` first runs a per-machine upgrade command.
-A run restarted from inside itself (an agent calling the verb as a tool) is handed to a helper the
-terminal host owns, which waits for the requesting turn to end. Each launch now records the harness
-version it ran.
+again in the same window, through the recorded handle, so the run is on whatever harness build is
+installed now. Upgrading the harness is the human's own act, done first. `--all` sweeps every live
+hosted run. A run restarted from inside itself (an agent calling the verb as a tool) is handed to a
+helper the terminal host owns, which waits for the requesting turn to end.
 
-## IF-001 — the harness seam's fixed surface has no clean stop and no version
+## IF-001 — the harness seam's fixed surface has no clean stop
 
 - **Slice:**
   [`intent/02-subsystems/03-agent-harness.md`](../../intent/02-subsystems/03-agent-harness.md),
   _Integrate behind a thin adapter_ ("a small fixed surface — _start / handle / resume / locate_").
-- **Friction:** restarting a run needs three things only the harness can answer: the command that
-  ends a run cleanly (Claude Code `/exit`, pi `/quit`), whether the run is idle or mid-turn, and
-  which version the installed CLI is. None is on the listed surface. Design 0067 already reached
-  past it for the input-line reader that hand-off notices need, without the slice saying so. Each is
-  optional in fact: a harness whose screen Ward cannot read is simply never stopped by Ward.
-- **Assumption made to keep moving:** the adapter gains optional `exitLine`, `busy(screen)` and
-  `version` members; a harness without them reads as unsupported for restart and is refused by name,
-  as one without an input-line reader is never typed into.
+- **Friction:** restarting a run needs two things only the harness can answer: the command that ends
+  a run cleanly (Claude Code `/exit`, pi `/quit`), and whether the run is idle or mid-turn. Neither
+  is on the listed surface. Design 0067 already reached past it for the input-line reader that
+  hand-off notices need, without the slice saying so. The run-state half is partly answered outside
+  the adapter: both Claude Code and pi report their own state with a terminal escape sequence (the
+  Program Status Protocol, OSC 7501), which a terminal host can keep per pane, so the adapter only
+  has to read state where the host cannot. Both are optional in fact: a harness Ward cannot read is
+  simply never stopped by Ward.
+- **Assumption made to keep moving:** the adapter gains an optional `exitLine` and an optional
+  `busy(screen)` baseline; a harness the host reports no state for and the adapter cannot read is
+  unsupported for restart and refused by name, as one without an input-line reader is never typed
+  into.
 - **Proposed revision:** name an optional **stop** capability beside the fixed four — end a run
-  cleanly, only at a point the harness itself shows idle, and never by signal — and an optional
-  **version** report, with the rule that a harness lacking either is never stopped or versioned by
-  guesswork.
+  cleanly, only when the run is known to be idle, and never by signal — and say that a run's state
+  is read from the run's own report where the host keeps one, and from the adapter otherwise.
 - **Status:** pending
 
 ## IF-002 — nothing says when Ward may end a run, and a restart is not among the lifecycle operations
@@ -50,26 +53,9 @@ version it ran.
   waiting for it, and makes one exception, a run that asked for its own restart, whose requesting
   turn is waited out.
 - **Assumption made to keep moving:** a restart is a composition (a clean stop, then resume), not a
-  fifth operation; Ward ends a run only at an idle prompt, and waits only for a turn that is the
+  fifth operation; Ward ends a run only when it is idle, and waits only for a turn that is the
   requester's own.
 - **Proposed revision:** under _Resume_, say that a running thread may be restarted — stopped
   cleanly and resumed through its handle — to change what runs it, and state the bound: never while
   a turn is in progress, except the turn that asked for it.
-- **Status:** pending
-
-## IF-003 — the session-log minimum names the model but not the harness version
-
-- **Slice:**
-  [`intent/01-concepts/02-sessions-and-lifecycle.md`](../../intent/01-concepts/02-sessions-and-lifecycle.md),
-  _Recording per scope_ (the session-log minimum);
-  [`intent/00-foundation/01-principles.md`](../../intent/00-foundation/01-principles.md) §11.
-- **Friction:** what a run was started with is provenance, and the minimum lists the model. The
-  harness build is the same kind of fact — a conversation may be resumed across several builds — and
-  once a run is going it cannot be read back from outside the process: the binary it started from is
-  often already replaced on disk (observed: a run still on 2.1.325 six days after the installed CLI
-  moved on and its directory was removed).
-- **Assumption made to keep moving:** every launch and resume records the version the command
-  reports, on its `opened` or `resumed` event, absent when the read fails.
-- **Proposed revision:** add "the harness version, where the harness reports one" to the minimum,
-  per launch rather than per session, with the same _why_ as the model.
 - **Status:** pending

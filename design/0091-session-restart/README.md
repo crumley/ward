@@ -1,9 +1,8 @@
 # 0091 — Session restart
 
-> `ward session restart` brings a live hosted run down cleanly at an idle prompt and starts the same
-> conversation again in the same window, so the run picks up the newest installed harness; `--all`
-> sweeps every live hosted run the same way, and `--upgrade` runs this machine's own upgrade command
-> first.
+> `ward session restart` ends a live hosted run cleanly while it is idle and starts the same
+> conversation again in the same window, so the run is on whatever harness build is installed now;
+> `--all` does the same for every live hosted run.
 >
 > **Status:** proposed · **Started:** 2026-11-28
 
@@ -18,15 +17,16 @@ re-create the run from its record — same handle, same conversation
 that is a dozen careful keystrokes, each one a chance to type the exit into a run that is in the
 middle of a turn.
 
-This entry makes that one verb. It is built from parts that already exist: the read-back typing
-discipline of [0067](../0067-floor-dispatch/README.md) and
+This entry makes that one verb. Upgrading the harness stays the human's own act, done first, by
+whatever means the machine installs it; restart only re-creates runs. It is built from parts that
+already exist: the read-back typing of [0067](../0067-floor-dispatch/README.md) and
 [0076](../0076-tmux-remaining-races/README.md) to type the exit; the exit rule of
 [0070](../0070-clean-exit-closes-window/README.md), whose measured exit codes say what a clean exit
 looks like; the record half of `resumeSession` to re-create the run; the plan/`--go` shape of
 [0068](../0068-bulk-session-resume/README.md) for the sweep; and the placement rules of
 [0089](../0089-floor-attending/README.md) and [0090](../0090-floor-sessions-stay-home/README.md) for
-where the window stands. What is new is telling an idle run from a busy one, restarting the run the
-caller is itself standing in, and recording which harness version each launch ran.
+where the window stands. What is new is telling an idle run from a busy one without guessing, and
+restarting the run the caller itself stands in.
 
 ## Serves intent
 
@@ -35,45 +35,42 @@ caller is itself standing in, and recording which harness version each launch ra
   through the recorded handle, so the record's state never moves and the conversation continues; how
   a restart sits among the lifecycle operations is [IF-002](intent-feedback.md).
 - [`intent/02-subsystems/03-agent-harness.md`](../../intent/02-subsystems/03-agent-harness.md) —
-  _Integrate behind a thin adapter_: everything that differs per harness (the exit line, the busy
-  reading, the version) is the adapter's, and nothing harness-specific leaks into the verb; the
-  surface grows past _start / handle / resume / locate_ ([IF-001](intent-feedback.md)).
+  _Integrate behind a thin adapter_: the exit line and the baseline busy reading are the adapter's,
+  and nothing harness-specific leaks into the verb; the surface grows past _start / handle / resume
+  / locate_ ([IF-001](intent-feedback.md)).
 - [`intent/02-subsystems/01-session-multiplexer.md`](../../intent/02-subsystems/01-session-multiplexer.md)
   — the live host is a cache over the record: the restarted run stands in its own floor's host,
-  where placement says it belongs, whatever host the caller is in.
-- [`intent/02-subsystems/07-human-shell.md`](../../intent/02-subsystems/07-human-shell.md) —
-  configuration on two axes: the upgrade command is machine configuration in the global layer alone,
-  never a workspace record and never guessed.
-- [`intent/00-foundation/01-principles.md`](../../intent/00-foundation/01-principles.md) — **§6**:
-  each restart is check-then-do inside one critical section, and a sweep run twice restarts nothing
-  the first run already brought current. **§11**: the harness version each launch ran is recorded
-  provenance ([IF-003](intent-feedback.md)). **§18**: ending a run someone is using is refused
-  rather than waited out. **§20**: a busy, unreadable or held run is a named refusal, never a guess.
+  where placement says it belongs, whatever host the caller is in; and the host, not the screen, is
+  where a run's own report of its state is read once the host keeps one.
+- [`intent/00-foundation/01-principles.md`](../../intent/00-foundation/01-principles.md) — **§19**:
+  the busy signal is two techniques behind one contract, with the rule that converges them. **§6**:
+  each restart is check-then-do inside one critical section. **§18**: ending a run someone is using
+  is refused rather than waited out. **§20**: a busy, unreadable or held run is a named refusal,
+  never a guess.
 
 ## Scope
 
 - **In:**
-  - **The verb.** `ward session restart ID [--upgrade] [--json]` restarts one session.
-    `ward session restart --all [--floor N] [--upgrade] [--go] [--json]` plans the sweep and, with
-    `--go`, enacts it. There is no shell shorthand.
+  - **The verb.** `ward session restart ID [--json]` restarts one session.
+    `ward session restart --all [--floor N] [--go] [--json]` plans the sweep and, with `--go`,
+    enacts it. There is no upgrade step and no shell shorthand.
   - **Who can be restarted.** An `open` workspace- or floor-scope session whose latest launch was
-    hosted and whose window is live on this machine, whose harness adapter can read its screen and
-    knows its exit line. Task sessions are never hosted
-    ([0068](../0068-bulk-session-resume/README.md)), so they are not candidates.
-  - **The steps a session takes**, in a plan and as a single verb's precondition:
+    hosted and whose window is live on this machine, whose harness adapter knows its exit line. Task
+    sessions are never hosted ([0068](../0068-bulk-session-resume/README.md)), so they are not
+    candidates.
+  - **The steps a session takes**, in a plan and as the single verb's precondition:
 
-    | step          | what was found                                                            | single verb      | under `--all --go` |
-    | ------------- | ------------------------------------------------------------------------- | ---------------- | ------------------ |
-    | `restart`     | live, idle at an empty prompt                                             | restarted        | restarted          |
-    | `self`        | the caller's own window (see _Restarting from inside_)                    | scheduled        | scheduled, last    |
-    | `current`     | live and idle, and its recorded version is the one installed now          | restarted anyway | left               |
-    | `busy`        | live and mid-turn: the harness says a turn is running                     | refused          | left               |
-    | `no-prompt`   | live, and the screen shows no input line (a question, a dialog, a picker) | refused          | left               |
-    | `draft`       | live and idle, and its input line holds someone's words                   | refused          | left               |
-    | `unsupported` | live, but this build cannot read the harness's screen or has no exit line | refused          | left               |
-    | `not-running` | no live window: an exited one kept, or none (`gone` in host terms)        | refused          | left               |
-    | `elsewhere`   | the record names another machine                                          | refused          | left               |
-    | `unknown`     | the host did not answer                                                   | refused          | left               |
+    | step          | what was found                                                                      | single verb | under `--all --go` |
+    | ------------- | ----------------------------------------------------------------------------------- | ----------- | ------------------ |
+    | `restart`     | live, and its state reads idle (_The busy signal_)                                  | restarted   | restarted          |
+    | `self`        | the caller's own window (see _Restarting from inside_)                              | scheduled   | scheduled, last    |
+    | `busy`        | live, and its state reads working or blocked                                        | refused     | left               |
+    | `no-prompt`   | live, state not reported, and the screen shows no input line (a question, a dialog) | refused     | left               |
+    | `draft`       | live and idle, and its input line holds someone's words                             | refused     | left               |
+    | `unsupported` | live, and neither technique can read this harness's state, or it has no exit line   | refused     | left               |
+    | `not-running` | no live window: an exited one kept, or none (`gone` in host terms)                  | refused     | left               |
+    | `elsewhere`   | the record names another machine                                                    | refused     | left               |
+    | `unknown`     | the host did not answer                                                             | refused     | left               |
 
     `draft` is only known once the exit line has been typed and read back, so a plan cannot show it;
     a plan shows `restart` and the enacted row says `refused: draft`. Sessions whose latest run was
@@ -81,10 +78,17 @@ caller is itself standing in, and recording which harness version each launch ra
   - **Order** under `--all`: as 0068 — the coordinator, then floors ascending, each floor's
     attending first, then its other sessions in the order they were opened — except that a `self`
     row always goes last. **`--floor N`** keeps the sessions whose window belongs in floor N's host.
+  - **The busy signal**, two techniques behind one adapter-and-host contract (_Decisions_):
+    - **Program status** (preferred): the run's own Program Status Protocol report (OSC 7501), read
+      from the host as `#{pane_program_state}`, wherever the host keeps it. `idle`, `done` and
+      `error` read idle; `working` and `blocked` read busy; nothing reported falls to the baseline.
+    - **The screen** (baseline): the adapter's `busy(screen)`, for Claude Code the
+      `· esc to interrupt` clause of its status row, read before anything is typed; a screen with no
+      input line is `no-prompt`.
   - **The shutdown.** Under the store lock: re-read the record and the window's binding; read the
-    screen; refuse unless the adapter reads it idle; set the window to keep its pane on any exit;
-    type the adapter's exit line through `typeLine`; wait for the pane to die, at most
-    `EXIT_WAIT_MS` (5 s). Never a signal, never a kill, never a blind key.
+    state; refuse unless it reads idle; set the window to keep its pane on any exit; type the
+    adapter's exit line through `typeLine` (whose read-back is what finds a `draft`); wait for the
+    pane to die, at most `EXIT_WAIT_MS` (5 s). Never a signal, never a kill, never a blind key.
   - **The relaunch.** Still under the lock: append `resumed` and respawn the run **in the same
     window and pane**, with `resumeArgv`, the session's environment and new tags — so its host, its
     index, its id and anyone looking at it all stay. Only a window standing in the wrong floor's
@@ -92,59 +96,49 @@ caller is itself standing in, and recording which harness version each launch ra
     floor's host (first, for the attending), and the held window closed once the new one stands.
   - **Restarting from inside.** When the caller's process stands in the target's own pane, the verb
     does every check that does not need the run idle, then hands the restart to a detached helper
-    owned by the host server and returns `scheduled` at once. The helper waits for the run to go
-    idle — the requesting turn to end — at most `TURN_GRACE_MS` (10 minutes), then does the shutdown
-    and relaunch above. A helper that gives up records it.
-  - **The upgrade.** `--upgrade` runs `harnesses.<name>.upgrade` from the global
-    `~/.config/ward/config.md` — an argument list, run once per harness the invocation will touch,
-    before any shutdown. Refused before anything happens when it is not configured; a non-zero exit
-    stops the invocation with nothing restarted.
-  - **Versions.** Each adapter says how its CLI reports its version. Every launch and resume reads
-    it from the command it is about to run and records it on the `opened` or `resumed` event as
-    `harnessVersion`. A restart reports `before` (the version recorded on the run's latest launch,
-    or `unrecorded`) and `after` (the version recorded on the restart's own `resumed` event).
-  - **Events.** A restart writes what a resume writes: `resumed` (with `harnessVersion`), or
-    `resume-failed` with its cause when the relaunch fails after the run went down. A refusal writes
-    nothing — except the helper's, which has no terminal to land on and appends `restart-withheld`
-    with its reason ([open question 2](#open-questions)).
+    owned by the host server and returns `scheduled` at once. The helper waits for the run to read
+    idle — the requesting turn to end — at most `TURN_GRACE_MS`, then does the shutdown and relaunch
+    above. A helper that gives up writes nothing ([open question 2](#open-questions)).
+  - **Events.** A restart writes what a resume writes: `resumed`, or `resume-failed` with its cause
+    when the relaunch fails after the run went down. A refusal writes nothing. The record shape does
+    not change, so the format level ([0066](../0066-workspace-format-guard/README.md)) stays where
+    it is.
   - **Exit codes.** The single verb exits 0 for `restarted` or `scheduled`, 1 for a refusal or a
     failure, with no document on stdout for a refusal (the CLI's rule). The plan exits 0. An enacted
     sweep exits 1 when any row ended `failed` or `timeout`, or was left `busy`, `no-prompt`, `draft`
-    or `unknown` — the things a rerun may change — and 0 otherwise; `current`, `not-running`,
-    `elsewhere` and `unsupported` are standing facts and leave the code alone, as 0068's `gone`
-    does.
+    or `unknown` — the things a rerun may change — and 0 otherwise; `not-running`, `elsewhere` and
+    `unsupported` are standing facts and leave the code alone, as 0068's `gone` does.
   - **`--json`** emits `sessionRestartShape` for the single verb and `sessionRestartAllShape` for
     the sweep (shapes in _Mechanisms_); `ward schema session restart` is their union, told apart by
     `sessions`, as 0068 did for `session resume`.
   - **Flag refusals**, before anything is read: an ID beside `--all`; neither; `--go` or `--floor`
-    without `--all`; `--upgrade` when the harness it would upgrade has no configured command.
-  - **Doctor** prints the resolved `harnesses.<name>.upgrade` beside `agent.command`, and whether
-    its program can be found.
-  - **The workspace's `AGENTS.md`** gains one bullet under _Detached sessions_; the outgoing default
-    goes in the lineage.
+    without `--all`.
+  - **The run's environment** gains `PI_PROGRAM_STATUS=1` for pi runs, so pi reports its state
+    without waiting on a support query a host may not answer.
+  - **The workspace's `AGENTS.md`** gains one bullet under _Detached sessions_, which says the
+    harness is upgraded by hand first; the outgoing default goes in the lineage.
 - **Deferred:**
-  - **pi.** Measured on pi 1.4.0: `/quit` exits 0 at an idle prompt, and its slash menu draws below
-    the line with a `→` mark. What a pi turn in progress looks like was not measured — a turn needs
-    a model, and none was reachable offline — and the pi adapter has no input-line reader yet. Safe
-    to defer because a pi session reads `unsupported`, is refused by name with its manual path
-    (`/quit` in its window, then `ward session attach ID`), and nothing is typed into a screen this
-    build cannot read. The pi reader and busy marker are one adapter change once measured.
+  - **Program status on tmux 3.8.** tmux 3.8, the pinned and current release, does not keep a pane's
+    OSC 7501 report; tmux's development branch does, since 2026-11-12 (_The busy signal_). Safe to
+    defer because the technique is detected per host and the baseline covers Claude Code meanwhile;
+    nothing is recorded that the switch would have to migrate. The program-status technique is built
+    and proven against the first tmux release that carries it.
+  - **pi.** Measured on pi 1.4.0: `/quit` exits 0 at an idle prompt, and with `PI_PROGRAM_STATUS=1`
+    it writes `ESC ] 7501 ; state=idle:app=pi ESC \` at start and `state=clear` at exit. It has no
+    screen reader in its adapter and its busy screen was not measured (a turn needs a model, and
+    none was reachable offline). Safe to defer because a pi session reads `unsupported` on a host
+    without program status, and is refused by name with its manual path (`/quit` in its window, then
+    `ward session attach ID`); on a host with program status it needs nothing more.
   - **Waiting for another session's turn to end.** Refused, not waited for (_Decisions_). Safe to
     defer for good: the sweep is rerun at the human's pace, and its plan shows who is busy.
   - **Foreground runs.** Ward cannot type into a terminal it does not own. Safe to defer because
     such a run's human is at it, and `/exit` then `ward session resume ID` is two words.
-  - **Restarting a run whose version is unrecorded only when it is behind.** A run launched before
-    this entry has no `harnessVersion`, so the sweep restarts it whether or not it is current. Safe
-    to defer because the cost is one needless restart per such run, once: its restart records a
-    version, and the next sweep can judge it.
-  - **Showing versions in `ward status`.** Safe to defer: `session show` already prints the events,
-    and the version is on them.
 - **Acceptance:**
   1. `env -u WARD_AGENT mise run check` is green.
   2. With the stand-in harness on a private tmux server, an idle floor attending restarted by
      `ward session restart ID --json` reports `restarted`, its window keeps its id and stays first
      in its floor's host, the stand-in was started again with `--resume` and the same native id, and
-     the session gained exactly one `resumed` event carrying `harnessVersion`.
+     the session gained exactly one `resumed` event.
   3. The same against a stand-in drawing a busy status exits 1, types nothing (the pane's input is
      unchanged), writes no event and no commit, and leaves the window's exit rule `failed`.
   4. A stand-in whose line holds a draft exits 1 `draft`, and the draft is still on its line.
@@ -153,14 +147,12 @@ caller is itself standing in, and recording which harness version each launch ra
   6. From inside: a stand-in that runs `ward session restart $WARD_AGENT` as a child, then stays
      busy for two seconds, receives `scheduled`; the run is then restarted in place by the helper,
      and no pane on the server is left in a mode.
-  7. `--all` across two floors with one busy, one current and one gone lists them in order; `--go`
-     restarts the rest, leaves those three, and exits 1 for the busy one alone; a second `--go`
-     after the busy one goes idle restarts it alone.
+  7. `--all` across two floors with one busy and one gone lists them in order; `--go` restarts the
+     rest, leaves those two, and exits 1 for the busy one alone; a second `--go` after the busy one
+     goes idle restarts every live idle session again, the busy one included.
   8. A floor session whose window stands in another floor's host is restarted into its own floor's
      host, and the old host loses the window.
-  9. `--upgrade` with no `harnesses.claude.upgrade` configured exits 1 before any host read; with
-     one configured that exits 3, nothing is restarted.
-  10. Each flag refusal exits 1 with empty stdout and no commit.
+  9. Each flag refusal exits 1 with empty stdout and no commit.
 
 ## Design
 
@@ -172,21 +164,95 @@ caller is itself standing in, and recording which harness version each launch ra
   behind the turn, as an ordinary message does ([0067](../0067-floor-dispatch/README.md)) — it ends
   the run at once, exit 0, the turn abandoned. So a restart that guessed wrong about idle would
   silently cut off work, and a wait has to guess when a turn has really ended: an agent's turn is
-  tool call after tool call, idle for a moment between none of them, and a queued message or a
-  background notice can start the next turn the instant one ends. Refusing names the session and
-  leaves the call to whoever can see the work. The cost: a sweep run while floors are busy needs a
-  second run later, which the plan makes cheap to judge.
-- **Idle is read from the harness's own busy marker, before anything is typed.** The input line
-  alone cannot say it: measured, Claude Code draws the same empty input line mid-turn as at rest,
-  and `claudeInputLine` reads `""` on both. While a turn runs, its status row under the line ends
-  `· esc to interrupt`, and a spinner row stands above the line; at rest the status row has no such
-  clause. The adapter's new `busy(screen)` reads that row. It has to be read before typing, because
-  typing the exit line hides it: with the slash menu open the status row drops the clause and the
-  menu covers the spinner, mid-turn or not (measured). A screen that shows no input line at all — a
-  permission question, which is a turn waiting on its human, or the startup trust question — is
-  `no-prompt`, refused for the same reason 0067 never types into one: Enter there answers the
-  question (measured here again, by accident: a stand-in helper that typed `/exit` and Enter into a
-  run still showing the trust question made it exit 1, "No, exit").
+  tool call after tool call, and a queued message or a background notice can start the next turn the
+  instant one ends. Refusing names the session and leaves the call to whoever can see the work. The
+  cost: a sweep run while floors are busy needs a second run later, which the plan makes cheap to
+  judge.
+- **Restart does not upgrade, and records no version.** An upgrade step (`--upgrade`, running a
+  per-machine command from the global configuration) was designed and dropped. How a harness is
+  installed is the machine's own business — a cask, a package manager, a launcher such as `npx` —
+  and a human who wants the new build has just installed it, by the means they know. Folding that in
+  gave Ward a command to run and a failure mode to report for no act it could do better. With it
+  went recording the harness version on each launch: it existed to report before and after across an
+  upgrade and to let a sweep skip runs already current, and without the upgrade step a sweep simply
+  restarts every live idle run. The cost: a sweep restarts runs that were already on the installed
+  build, one needless restart each, and the record does not say which build a conversation ran on.
+- **The busy signal: the run's own program-status report, read through the host; the screen until
+  the host keeps one.** The screen reading — the `· esc to interrupt` clause of Claude Code's status
+  row — works, and is the fragile kind of evidence: a wording or layout change in any release turns
+  it into a wrong answer or no answer. The candidates that do not read the drawn UI were looked up
+  and measured on Claude Code 2.1.332, pi 1.4.0 and tmux 3.8, each run on a private tmux server with
+  its raw output captured by `pipe-pane`:
+  - **OSC 7501, the Program Status Protocol**
+    ([spec rev 0.4, 2026-10-10](https://www.superlogical.com/rex/docs/build/program-status)): a
+    program reports `state=idle|working|done|blocked|error` (with `kind=permission|question|auth`
+    when blocked) after the terminal answers `ESC ] 7501 ; ? ST`; on interrupt or cancel it reports
+    `idle`. It is the one candidate that names a permission question as such and turns idle on an
+    interrupt. Claude Code has emitted it since 2.1.295 (its changelog: "Added Program Status
+    Protocol (OSC 7501) support"); its code maps a turn in progress to `working`, a question waiting
+    on the human to `blocked` with its kind, a finished turn to `done`, and an interrupted one to
+    `idle`. pi 1.4.0 emits it too (`program-status-reporter.js`), and `PI_PROGRAM_STATUS=1` makes it
+    report without asking. **Through tmux 3.8 it cannot be seen.** Measured: Claude Code sends the
+    query (`ESC ] 7501 ; ? BEL`, then the other probes and a DA1 barrier) at start; tmux 3.8 answers
+    DA1 and not the query, so Claude Code records the protocol unsupported and never reports.
+    Answering the query from outside, on the pane's input, was tried at once and after 0.6 s, and
+    changed nothing: tmux has already answered DA1, which settles the probe. tmux 3.8 drops an OSC
+    7501 report it does not know, so pi's reports reach no format either; only a `pipe-pane` tap saw
+    them. **tmux's development branch keeps it**: commit
+    [434ab3a](https://github.com/tmux/tmux/commit/434ab3a250) (2026-11-12, "Minimal support for OSC
+    7501 program status", issue 5830) answers the query and stores a pane's root report as
+    `pane_program_state`, `pane_program_name` and `pane_program_message` (the man page there
+    documents them; reports carrying an `id` are ignored), and
+    [9e5702f](https://github.com/tmux/tmux/commit/9e5702fbb7) (2026-11-23) forwards the active
+    pane's status to the outer terminal. No tmux release carries it yet. Building that branch here
+    to measure it was not done (the toolchain it needs is not installed, and installing one was not
+    within this work), so its behavior with Claude Code is read from both sources and is
+    [open question 3](#open-questions).
+  - **OSC 9;4 progress** (ConEmu's, adopted by Windows Terminal, Ghostty and iTerm2). Claude Code
+    emits it only when it recognizes the terminal (`terminalProgressBarEnabled`, default on: ConEmu,
+    Ghostty 1.2.0 or later, iTerm2 3.6.6 or later), and inside tmux wraps it in tmux's DCS
+    passthrough for the outer terminal. tmux 3.8 does keep 9;4 as `#{pane_pb_state}` (since 3.7),
+    but only when the sequence reaches it bare. Measured: as Ward launches it (TMUX set, no
+    recognized terminal) Claude Code emits no 9;4 at all; with `ConEmuPID` set it emits
+    `ESC P tmux; ESC ESC ] 9;4;3; BEL ESC \` mid-turn and `9;4;0;` at rest, and `pane_pb_state`
+    stays `hidden` throughout; only with `ConEmuPID` set and `TMUX` removed does `pane_pb_state`
+    read `indeterminate` mid-turn and `hidden` at rest. That means lying to the harness about both
+    its terminal and its multiplexer, which changes what else it emits (passthrough, notifications,
+    clipboard). And it cannot tell a permission question from rest: measured, Claude Code clears the
+    bar (`9;4;0;`) while it waits on a question. Rejected.
+  - **OSC 133 semantic prompt.** Claude Code has turn marks (`133;A` at a turn's start, `133;C` and
+    `133;D` at its end), emitted only in its screen-reader mode, by its code; none were seen in any
+    capture. tmux 3.8 fires hooks on OSC 133. Rejected: a mode the human did not ask for.
+  - **OSC 9, 99 and 777 notifications, and the bell.** One-shot events, not a state that can be read
+    later; a Ward that missed one cannot recover it. Rejected.
+  - **A tap of Ward's own** (`pipe-pane` into a reader that keeps the last report). It would see
+    pi's 7501 reports on tmux 3.8, but not Claude Code's (it sends none there), it costs a process
+    per window reading every byte the run draws, and a pane holds one pipe, which a human using
+    `pipe-pane` would take. Rejected.
+  - **Claude Code hooks**, passed by Ward at launch with `--settings` (it already passes one), each
+    writing the session's state to a file Ward reads. Measured: `UserPromptSubmit` at a submitted
+    prompt, `PreToolUse` and `PermissionRequest` before a question, `Notification` 6.5 s into one,
+    `Stop` at a turn's end. But neither an interrupted turn (Esc) nor a cancelled question fires any
+    hook, so the file goes on saying working, and the session reads busy until its next finished
+    turn — after an interrupt, the common case of a run a human stopped and left. It is also
+    Claude-only, spawns a process per event, and would mix Ward's hooks into the human's own.
+    Rejected as the baseline; it is the strongest alternative if a non-UI signal on tmux 3.8 matters
+    more than the interrupt gap ([open question 4](#open-questions)).
+  - **The harness's own session files.** Claude Code's transcript is an undocumented format whose
+    record types change between releases, and it shows a question as an unanswered tool call, like a
+    tool still running. Rejected.
+
+  So the preferred technique is the run's own report, read where the host keeps it: harness-neutral
+  (Claude Code and pi both speak it), it names a question as blocked, and it is the format a host
+  exposes rather than a picture Ward interprets. Until the host keeps it, the baseline is the
+  adapter's screen reading, which on tmux 3.8 is the only signal measured to be right for a turn in
+  progress, a question, and an interrupt alike. **The convergence rule** (principle §19): where the
+  host reports a program state for the pane, it decides, and the screen is not read for it; where it
+  reports none — an older host, or a harness that sent nothing — the screen decides. The two are
+  compared in real use by reading both wherever both answer and logging a disagreement, and the
+  screen technique is retired once Ward's floor version keeps program status. Whichever decides,
+  typing the exit line keeps the read-back discipline: the line is still read off the screen before
+  Enter, which is also what finds a `draft`.
 - **Restart in place, not close and place.** The obvious build is `close` then `resumeSession`: the
   exit closes the window (0070), the resume places a new one. It lost three ways. A non-attending
   window would move to the end of its host. Anyone attached through a view would be moved off it,
@@ -224,36 +290,14 @@ caller is itself standing in, and recording which harness version each launch ra
   The helper must print nothing and always exit 0: measured, run-shell shows a command's output, or
   a non-zero exit status, in view mode over a pane — which would put the restarted run's pane in a
   mode, where `typeLine` and the human both lose it. So the helper's command redirects to
-  `/dev/null` and ends `; exit 0`, and reports only through the record.
+  `/dev/null` and ends `; exit 0`.
 - **What "mid-turn" means when the caller is the run itself.** From inside, the run is mid-turn by
   construction — its turn is the one running the verb — so the inside check comes first and the busy
   check is the helper's, after the turn. Waiting there does not contradict refusing a busy run: the
   turn being waited out is the requester's own, and its ending is what the request means. What the
-  helper cannot know is whether the idle screen it sees is the end of _that_ turn or a pause before
-  the next one the agent chose to start. It takes the first idle screen. The two readings — wait for
-  the requesting turn, or refuse self-restart — are laid out in [open question 1](#open-questions);
-  this entry builds the first.
-- **`harnesses.<name>.upgrade`, global layer only.** `agent.upgrade` beside `agent.command` was the
-  first candidate, since the command is "how this harness is installed here". It lost twice. The
-  agent block is also read from `workspace.md`, and a command stored in a record that travels by git
-  is a command a pull can change and Ward then runs — the trust model
-  [0065](../0065-external-checkouts-and-repo-commands/README.md) set for
-  `repositories.<name>.update`. And a sweep crosses harnesses: handles route by prefix, so one
-  workspace can hold claude and pi sessions, and one `agent.upgrade` could only upgrade the
-  configured one. The key is the adapter's name, the same string as the handle prefix. Ward never
-  guesses: no `brew` or `npm` is assumed, and `--upgrade` with nothing configured is refused.
-- **Record the version at every launch.** The run's own version cannot be read from outside it: the
-  argv names a symlink that has since moved, macOS does not let `ps` read another process's
-  environment (where Claude Code's `CLAUDE_CODE_EXECPATH` names its versioned path), and the text
-  mapping `lsof` reports is the package manager's layout, which Ward would be parsing per install
-  method. Asking the binary at launch is one spawn — measured 0.02 s for `claude --version`, 0.13 s
-  for `pi --version` — and it answers for exactly the command about to run. The cost: a launch takes
-  that much longer, and a version read fails soft (absent, never a refused launch).
-- **`current` is a sweep's word, not a single restart's.** A sweep after an upgrade wants the runs
-  that are behind; a run already on the installed version is left. A single named restart does what
-  it is told — it may be wanted for a changed setting or plugin, not a version — so it restarts a
-  current run too. The cost: `--all` cannot be used to restart everything regardless; naming them
-  one by one can.
+  helper cannot know is whether the idle state it sees is the end of _that_ turn or a pause before
+  the next one. It takes the first idle reading; the alternatives are
+  [open question 1](#open-questions).
 - **A restart of a run that is not running is refused, not turned into a resume.** It would be one
   less command. It lost because the two verbs would then overlap without a rule a reader could hold:
   `resume` already brings back a run that is down, onto whatever binary is installed. Restart is the
@@ -268,105 +312,112 @@ caller is itself standing in, and recording which harness version each launch ra
 `src/agent/restart.ts` owns the step vocabulary, the plan, the shutdown and the relaunch, as
 `resume-all.ts` owns resume's; it enacts through the record half of `resumeSession` (recording
 `resumed` under a guard) and the host seam, and nothing else knows the steps. The harness adapter
-gains three optional members, none of which the verb reads by harness name: `exitLine` (`/exit`,
-`/quit`), `busy(screen)`, and `version` (`{ argv, parse }`). The host seam gains three: `hold` (keep
-the pane on the coming exit), `relaunch` (respawn a run in a held window with new tags — the same
-invocation as placement's), and `runDetached` (the helper), plus `callerWindow` (the window the
-calling process stands in, when it stands in this host at all). The upgrade runner is the one
-`src/workspace/commands.ts` already is for repository commands. The CLI owns the flags, the refusals
-between them, and the two renderings.
+gains two optional members, neither read by harness name: `exitLine` (`/exit`, `/quit`) and
+`busy(screen)`, the baseline. The host seam gains `programState(window)` (the run's own report as
+the host keeps it, or `unreported` when the host keeps none or the run sent none), `hold` (keep the
+pane on the coming exit), `relaunch` (respawn a run in a held window with new tags — the same
+invocation as placement's), `runDetached` (the helper), and `callerWindow` (the window the calling
+process stands in, when it stands in this host at all). The CLI owns the flags, the refusals between
+them, and the two renderings.
 
 ### Mechanisms
 
+- **Reading the state.** `programState` is one
+  `display-message -p -t <pane>
+  '#{pane_program_state}'` on a host whose version keeps it; on tmux
+  3.8 an unknown format expands to nothing, indistinguishable from a run that reported nothing, so
+  the host decides by its version whether to ask at all and answers `unreported` otherwise. The
+  screen baseline is the capture `typeLine` already takes, read by the adapter's `busy`.
 - **Inside or not.** `callerWindow` answers only when the caller's `TMUX` names the host's own
   server, then asks it which window `TMUX_PANE` is in. Equal to the target's window means inside. It
   is the pane, not `WARD_AGENT`, that decides: a subagent of the run carries its own session id but
   stands in the same pane, and ending that pane ends it too.
-- **The shutdown, in host calls.** `find` → `typeLine` with an `idle` predicate (the adapter's
-  `!busy`, checked on typeLine's first screen read, so one capture serves both) and the exit line →
-  poll `#{pane_dead}` every 100 ms. Before the typing, `hold`; on any outcome that leaves the run up
-  — withheld, absent, unknown, timeout — the `failed` rule is restored, so a run that exits later
-  closes its window as usual. A pane that died non-zero is relaunched anyway, with its cause on the
-  `resumed` event, as `resumeSession` records a previous failed run.
-- **The residual race.** The busy reading comes from the screen before typing; the submit check of
-  0076 then guards the input rows, but measured, those rows look the same mid-turn and at rest once
-  the slash menu is open. A turn that starts inside the few milliseconds between the reading and the
-  Enter — a message queued by someone else, a background task's notice — would be cut off. Nothing
-  Ward types starts one: a hand-off nudge typed meanwhile makes the read-back differ, and typeLine
+- **The shutdown, in host calls.** `find` → `programState`, else the baseline's reading on
+  typeLine's first capture (an `idle` predicate on the request, so one capture serves both) → `hold`
+  → `typeLine` with the exit line → poll `#{pane_dead}` every 100 ms. On any outcome that leaves the
+  run up — withheld, absent, unknown, timeout — the `failed` rule is restored, so a run that exits
+  later closes its window as usual. A pane that died non-zero is relaunched anyway, with its cause
+  on the `resumed` event, as `resumeSession` records a previous failed run.
+- **The residual race.** The state is read before typing; the submit check of 0076 then guards the
+  input rows, but measured, those rows look the same mid-turn and at rest once the slash menu is
+  open. A turn that starts inside the few milliseconds between the reading and the Enter — a message
+  queued by someone else, a background task's notice — would be cut off. Program status narrows it
+  (the host updates the state as the run reports it, and it can be read again inside the submit's
+  own `if-shell` check, which the screen clause cannot, hidden by the menu), and nothing Ward types
+  starts a turn: a hand-off nudge typed meanwhile makes the read-back differ, and typeLine
   withholds.
 - **The helper.** `runDetached` is
-  `run-shell -b -t <the target pane> 'cd <root> && env
-  <WARD_* vars> <ward> session restart <ID> --after-turn >/dev/null 2>&1; exit 0'`,
+  `run-shell -b -t <the target pane> 'cd <root> && env <WARD_*
+  vars> <ward> session restart <ID> --after-turn >/dev/null 2>&1; exit 0'`,
   every substituted value shell-quoted and `#` doubled (run-shell expands formats). `--after-turn`
   is not in the help; it is refused unless `WARD_RESTART_OF` names the same ID, which only the
   scheduling verb sets, so the waiting form is never a public way around the busy refusal. The
-  helper polls the screen every 500 ms for idle within `TURN_GRACE_MS`, then takes the ordinary
-  path. A `self` row in a sweep is scheduled the same way after every other row has been enacted, so
-  the caller sees every other outcome before it ends its turn.
-- **Versions.** Claude Code prints `2.1.332 (Claude Code)`, pi prints `1.4.0`; each adapter's
-  `parse` takes the leading version and nothing else. The read runs the resolved command (the
-  `WARD_<HARNESS>_BIN` override, then `agent.command`, then the default) with a 5 s bound. The
-  installed version reported by a sweep is read once per harness, after any upgrade.
+  helper reads the state every 500 ms within `TURN_GRACE_MS`, then takes the ordinary path. A `self`
+  row in a sweep is scheduled the same way after every other row has been enacted, so the caller
+  sees every other outcome before it ends its turn.
 - **Shapes.** `sessionRestartShape`:
   `{ session, outcome: restarted | scheduled, window: { group,
-  window, inPlace }, version: { before, after }, upgrade? }`,
-  where `before` and `after` are strings or `null` (unrecorded) and `upgrade` is
-  `{ harness, command, exitCode, installed: { before, after
-  } }`. `sessionRestartAllShape`:
-  `{ enacted, upgrade?: [...], installed: { <harness>: version },
-  sessions: [{ id, floor, attending, step, outcome?, reason?, version: { before, after } }],
-  unhosted }`.
-- **The record.** `harnessVersion` is an optional field on `opened` and `resumed`, and
-  `restart-withheld` (with `cause`) a new event. The new event is what a Ward one level back would
-  reject, so the format level rises to 5 and `record-shapes.json` is re-pinned; the field alone
-  would not need it (an older Ward drops it when it rewrites a trail, and the only cost is a later
-  `unrecorded`).
+  window, inPlace }, signal: program-status | screen }`.
+  `sessionRestartAllShape`:
+  `{ enacted,
+  sessions: [{ id, floor, attending, step, signal?, outcome?, reason? }], unhosted }`.
+  `signal` says which technique decided the row, which is what the comparison in real use reads.
 
 ### Test plan
 
 - **Fast tier.** The adapter: `claudeBusy` and `claudeInputLine` against the screens captured for
   this entry from Claude Code 2.1.332 (idle, mid-turn, slash menu open mid-turn and at rest, after a
-  turn, trust question, API-key question), kept as fixtures; `exitLine`; `version.parse` for both
-  harnesses' outputs and for garbage. The planner in `test/agent/restart.test.ts` against the fake
-  host: the step table row by row, the order with a `self` row, `--floor`, `current` against
-  recorded and unrecorded versions, that a plan writes nothing, the exit-code verdicts, and enacting
-  with an injected relaunch. The flag refusals as a table. The config schema and doctor's line for
-  `harnesses.<name>.upgrade`. `harnessVersion` on `opened`/`resumed` and absent on a failed read.
-  The format guard: the verb in `REFUSED`, the level, the re-pinned shapes.
-  `ward schema session
-  restart`.
+  turn, permission question, trust question, API-key question), kept as fixtures; `exitLine`. The
+  program-state mapping: each OSC 7501 state to idle or busy, and `unreported` to the baseline. The
+  planner in `test/agent/restart.test.ts` against the fake host (which gains a settable program
+  state): the step table row by row, both techniques deciding and the precedence between them, the
+  order with a `self` row, `--floor`, that a plan writes nothing, the exit-code verdicts, and
+  enacting with an injected relaunch. The flag refusals as a table. The format guard: the verb in
+  `REFUSED`. `ward schema session restart`.
 - **Scenario and conformance** (`test/host/tmux-scenarios.ts`, recorded on 3.8): `holding-an-exit`
   (hold, the stand-in exits 0, the pane is dead with status 0, `relaunch` keeps the window and pane
   ids and index and sets new tags and the `failed` rule); `typing-the-exit-while-busy` (withheld
   `busy` on the first read, nothing sent); `the-exit-is-ignored` (timeout, rule restored);
   `a-detached-helper` (the `run-shell -b` argv, and that its pane is not left in a mode). Fault
   cases script a pane that dies a poll late and a window that goes between the hold and the typing.
+  The program-state read is recorded once a pinned tmux keeps it.
 - **Live tier** (`test/host/tmux-restart-live.test.ts`): acceptance checks 2 to 8 against the sh
-  stand-in of 0067, extended to draw a busy status row on cue, to ignore its exit line on cue, and
-  to run a command as a child (the inside case). The attach-view case: a pty client attached through
-  a view is still looking at the same window after the restart.
-- **Against the real harness, by hand, before each build that touches the busy reader:** the probe
+  stand-in of 0067, extended to draw a busy status row on cue, to ignore its exit line on cue, to
+  run a command as a child (the inside case), and to print OSC 7501 reports on cue for the
+  program-status technique. The attach-view case: a pty client attached through a view is still
+  looking at the same window after the restart.
+- **Against the real harness, by hand, before each build that touches the busy reading:** the probe
   this entry was designed from — Claude Code under `env -i` with a scratch `CLAUDE_CONFIG_DIR`, a
   dummy key and `ANTHROPIC_BASE_URL` pointed at a local stub that can hold a turn open and can
-  answer with a `Bash` tool call — re-run on the new version, its screens re-captured as fixtures.
-  It never runs at the workspace root and never with a real account.
+  answer with a `Bash` tool call, its output tapped with `pipe-pane` — re-run on the new version,
+  its screens re-captured as fixtures and its control strings listed. It never runs at the workspace
+  root and never with a real account.
 
 ## Open questions
 
-1. **Self-restart: wait for the requesting turn, or refuse it?** Built here: the helper waits up to
-   ten minutes for the first idle screen. The risk is the one in _The residual race_, larger: an
-   agent that calls the verb and keeps working through more tool calls is idle for no moment between
-   them, so the restart lands when it finally stops, which is what was asked — but if the agent
-   stops and a queued message starts a new turn, the restart may land on that turn's first instant.
-   The alternative is to refuse self-restart and print the command to run from another window; it is
-   simpler and never cuts a turn, and it gives up the case that most wants the verb. A third: the
-   scheduling verb tells the agent to end its turn now, and the helper waits only a short grace (30
-   s) before giving up. Recommendation: the built behavior with the short grace — the agent is told,
-   in the verb's output, that the restart happens when its turn ends.
-2. **Where a helper that gives up says so.** Built here: a new `restart-withheld` event, which
-   raises the format level for one rarely written event. The alternative is to write nothing, as
-   every other refusal does, and accept that an agent told `scheduled` may find itself still on the
-   old build with no trace why. Recommendation: the event; the sweep already reads events, and the
-   format level is cheap now that every machine upgrades through `ward workspace upgrade`.
-3. **Should `--all` be able to restart current runs?** A `--force` (or `--even-current`) would make
-   the sweep useful for a changed setting or plugin. Left out until wanted.
+1. **Self-restart timing: wait for the requesting turn, or refuse it?** Built here: the helper waits
+   up to `TURN_GRACE_MS` for the first idle reading. An agent that calls the verb and keeps working
+   through more tool calls is idle for no moment between them, so the restart lands when it finally
+   stops, which is what was asked; but if a queued message starts a new turn at that instant, the
+   restart may land on its first moment. The alternatives: refuse self-restart and print the command
+   to run from another window (simpler, never cuts a turn, gives up the case that most wants the
+   verb); or the scheduling verb tells the agent to end its turn now and the helper waits only a
+   short grace (30 s) before giving up. Recommendation: the built behavior with the short grace, the
+   agent told in the verb's output that the restart happens when its turn ends.
+2. **Whether a helper that gives up records anything.** This version records nothing, as every other
+   refusal does: no event, no format level. The cost is that an agent told `scheduled` may find
+   itself still on the old build with no trace why. A `restart-withheld` event would leave that
+   trace and raise the format level for one rarely written event. Recommendation: nothing in the
+   first version; add the event if a withheld self-restart is ever seen to puzzle someone.
+3. **Program status through a tmux that keeps it, unmeasured.** Read from tmux's development branch
+   and Claude Code 2.1.332's code, not run: that tmux answers the 7501 query ahead of DA1 (it
+   handles OSC and DA1 in order, so Claude Code should enable reports under it), and that Claude
+   Code writes its root report bare rather than in tmux passthrough (its 9;4 progress goes through
+   passthrough; its 7501 writer did not appear to). If the second does not hold, a tmux-hosted
+   Claude Code never reaches `pane_program_state`, and the baseline stays the only signal for it. To
+   be measured on the first tmux release that carries the feature, before that technique is built.
+4. **The interim signal: screen or hooks?** On tmux 3.8 the choice is the screen's busy clause
+   (fragile to a layout change, right on interrupt) or Claude Code hooks (no UI reading, measured
+   working, but stuck on busy after an Esc until the next finished turn, and Claude-only).
+   Recommendation: the screen, for the interrupt case, until program status arrives through the
+   host.
