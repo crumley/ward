@@ -64,6 +64,14 @@ that survives reboots ([`../00-foundation/01-principles.md`](../00-foundation/01
   vocabulary must be free to evolve (§13, §14) — a reflection can propose a new artifact type
   without waiting on a CLI release
   ([`../01-concepts/04-reflection-and-evolution.md`](../01-concepts/04-reflection-and-evolution.md)).
+- **Records are open to read, and closed to writes beside Ward by guidance, not by a lock.** An
+  agent is invited to read any record directly; that it must never change one except through Ward is
+  carried by the guidance Ward installs, not by a mechanism that refuses the write. _Why:_ the
+  guidance reaches every harness and every agent the same way, where a blocking hook would be one
+  harness's or one tool's and would stand between the human and their own files — which is the
+  defence Ward deliberately does not mount
+  ([`../01-concepts/06-workspace-lifecycle.md`](../01-concepts/06-workspace-lifecycle.md), _Ward
+  does not defend its own presence_).
 
 ## What this is NOT
 

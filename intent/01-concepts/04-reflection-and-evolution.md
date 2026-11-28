@@ -51,6 +51,10 @@ Whatever its goal, a reflection proposes improvements to how the workspace works
   `01-scopes-and-personas.md`).
 - **Standards** — capture and evolve the **standards** work is held to (the bar the attending and
   residents set and refine), so a lesson learned once raises the bar for future sessions.
+- **The repositories the work touched** — a lesson true of a repository (its guidance, its
+  standards, its intent, its code) is carried into that repository as ordinary work, through its own
+  review. _Why:_ what is true of a repository holds for everyone working in it, with Ward or
+  without, and a lesson kept only in the workspace reaches only the sessions that read it there.
 - **Ward itself** — surface improvements that belong upstream in the Ward CLI.
 
 Reflection is **asynchronous and non-blocking**: it runs on its cadence or at a boundary and

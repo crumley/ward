@@ -125,7 +125,11 @@ defaults. **Why:** workspaces are long-lived and customized; they must keep work
 moves without being clobbered. Almost everything Ward installs is **meant** to be changed by the
 human and their agents, so an upgrade **proposes** rather than overwrites: divergence is reconciled
 as its own recorded work, and the version advances when that reconciliation lands
-(`../01-concepts/06-workspace-lifecycle.md`).
+(`../01-concepts/06-workspace-lifecycle.md`). Of the migrations that would bring state an older Ward
+left forward, the one that leaves the least behind wins, and letting harmless old state age out —
+read where it stands, never rewritten — is a legitimate answer. **Why:** every migration is code the
+CLI carries for as long as any workspace might need it, and a step written for a shape that ages out
+on its own is cost paid forever for a problem that ends by itself.
 
 ## 15. The workspace is versionable and recoverable
 
