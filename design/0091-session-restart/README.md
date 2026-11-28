@@ -96,13 +96,21 @@ restarting the run the caller itself stands in.
     floor's host (first, for the attending), and the held window closed once the new one stands.
   - **Restarting from inside.** When the caller's process stands in the target's own pane, the verb
     does every check that does not need the run idle, then hands the restart to a detached helper
-    owned by the host server and returns `scheduled` at once. The helper waits for the run to read
-    idle — the requesting turn to end — at most `TURN_GRACE_MS`, then does the shutdown and relaunch
-    above. A helper that gives up writes nothing ([open question 2](#open-questions)).
+    owned by the host server and returns `scheduled` at once, its output telling the agent to end
+    its turn now. The helper waits for the run to read idle — the requesting turn to end — at most
+    `TURN_GRACE_MS` (30 s), then does the shutdown and relaunch above.
+  - **A withheld restart is never silent.** A helper that gives up — the turn did not end within the
+    grace, or the shutdown was refused or timed out — writes a **restart notice** to this machine's
+    Ward state (`WARD_STATE_DIR/restarts/<workspace-id>/<session-id>.md`): when, which step stopped
+    it, and the command that retries. `ward session show ID` prints it, and its `--json` carries it
+    as `restartWithheld`; `ward doctor` reports it as a finding with that command. The next launch,
+    resume or restart of the session, or its close, removes it. The scheduling verb's output says
+    where to look. The notice is not a workspace record, so it travels nowhere and changes no record
+    shape.
   - **Events.** A restart writes what a resume writes: `resumed`, or `resume-failed` with its cause
-    when the relaunch fails after the run went down. A refusal writes nothing. The record shape does
-    not change, so the format level ([0066](../0066-workspace-format-guard/README.md)) stays where
-    it is.
+    when the relaunch fails after the run went down. A refusal writes no event. The record shape
+    does not change, so the format level ([0066](../0066-workspace-format-guard/README.md)) stays
+    where it is.
   - **Exit codes.** The single verb exits 0 for `restarted` or `scheduled`, 1 for a refusal or a
     failure, with no document on stdout for a refusal (the CLI's rule). The plan exits 0. An enacted
     sweep exits 1 when any row ended `failed` or `timeout`, or was left `busy`, `no-prompt`, `draft`
@@ -121,8 +129,9 @@ restarting the run the caller itself stands in.
   - **Program status on tmux 3.8.** tmux 3.8, the pinned and current release, does not keep a pane's
     OSC 7501 report; tmux's development branch does, since 2026-11-12 (_The busy signal_). Safe to
     defer because the technique is detected per host and the baseline covers Claude Code meanwhile;
-    nothing is recorded that the switch would have to migrate. The program-status technique is built
-    and proven against the first tmux release that carries it.
+    nothing is recorded that the switch would have to migrate. The program-status technique is the
+    intended destination: it is built and proven against the first tmux release that carries it,
+    after the measurements in the [open item](#open-item).
   - **pi.** Measured on pi 1.4.0: `/quit` exits 0 at an idle prompt, and with `PI_PROGRAM_STATUS=1`
     it writes `ESC ] 7501 ; state=idle:app=pi ESC \` at start and `state=clear` at exit. It has no
     screen reader in its adapter and its busy screen was not measured (a turn needs a model, and
@@ -146,7 +155,9 @@ restarting the run the caller itself stands in.
      live, and the window's exit rule is `failed` again.
   6. From inside: a stand-in that runs `ward session restart $WARD_AGENT` as a child, then stays
      busy for two seconds, receives `scheduled`; the run is then restarted in place by the helper,
-     and no pane on the server is left in a mode.
+     and no pane on the server is left in a mode. A stand-in that stays busy past `TURN_GRACE_MS` is
+     left running, and `ward session show ID` and `ward doctor` both name the withheld restart, its
+     step and the retry command, until the next successful restart removes the notice.
   7. `--all` across two floors with one busy and one gone lists them in order; `--go` restarts the
      rest, leaves those two, and exits 1 for the busy one alone; a second `--go` after the busy one
      goes idle restarts every live idle session again, the busy one included.
@@ -206,8 +217,8 @@ restarting the run the caller itself stands in.
     [9e5702f](https://github.com/tmux/tmux/commit/9e5702fbb7) (2026-11-23) forwards the active
     pane's status to the outer terminal. No tmux release carries it yet. Building that branch here
     to measure it was not done (the toolchain it needs is not installed, and installing one was not
-    within this work), so its behavior with Claude Code is read from both sources and is
-    [open question 3](#open-questions).
+    within this work), so its behavior with Claude Code is read from both sources and is the
+    [open item](#open-item) left for that release.
   - **OSC 9;4 progress** (ConEmu's, adopted by Windows Terminal, Ghostty and iTerm2). Claude Code
     emits it only when it recognizes the terminal (`terminalProgressBarEnabled`, default on: ConEmu,
     Ghostty 1.2.0 or later, iTerm2 3.6.6 or later), and inside tmux wraps it in tmux's DCS
@@ -236,8 +247,7 @@ restarting the run the caller itself stands in.
     hook, so the file goes on saying working, and the session reads busy until its next finished
     turn — after an interrupt, the common case of a run a human stopped and left. It is also
     Claude-only, spawns a process per event, and would mix Ward's hooks into the human's own.
-    Rejected as the baseline; it is the strongest alternative if a non-UI signal on tmux 3.8 matters
-    more than the interrupt gap ([open question 4](#open-questions)).
+    Rejected: the screen is right on an interrupt, and the hooks are not.
   - **The harness's own session files.** Claude Code's transcript is an undocumented format whose
     record types change between releases, and it shows a question as an unanswered tool call, like a
     tool still running. Rejected.
@@ -249,10 +259,13 @@ restarting the run the caller itself stands in.
   progress, a question, and an interrupt alike. **The convergence rule** (principle §19): where the
   host reports a program state for the pane, it decides, and the screen is not read for it; where it
   reports none — an older host, or a harness that sent nothing — the screen decides. The two are
-  compared in real use by reading both wherever both answer and logging a disagreement, and the
-  screen technique is retired once Ward's floor version keeps program status. Whichever decides,
-  typing the exit line keeps the read-back discipline: the line is still read off the screen before
-  Enter, which is also what finds a `draft`.
+  compared in real use by reading both wherever both answer and logging a disagreement. **Program
+  status is the intended destination, and the screen an interim.** The program-status technique is
+  built once a tmux release carries it, and from then on it is used wherever the running host is
+  that release or later — detected at runtime from the host's version, as `check()` already reads
+  it; the screen technique is removed once Ward's floor (3.2 today) is raised to that release.
+  Whichever decides, typing the exit line keeps the read-back discipline: the line is still read off
+  the screen before Enter, which is also what finds a `draft`.
 - **Restart in place, not close and place.** The obvious build is `close` then `resumeSession`: the
   exit closes the window (0070), the resume places a new one. It lost three ways. A non-attending
   window would move to the end of its host. Anyone attached through a view would be moved off it,
@@ -296,8 +309,30 @@ restarting the run the caller itself stands in.
   check is the helper's, after the turn. Waiting there does not contradict refusing a busy run: the
   turn being waited out is the requester's own, and its ending is what the request means. What the
   helper cannot know is whether the idle state it sees is the end of _that_ turn or a pause before
-  the next one. It takes the first idle reading; the alternatives are
-  [open question 1](#open-questions).
+  the next one, so the wait is kept short and the agent is told to end its turn: the scheduling
+  verb's output says the restart happens when this turn ends and asks for it to end now, and the
+  helper waits at most 30 s for the first idle reading. Two alternatives lost. Refusing
+  self-restart, printing the command to run from another window, is simpler and never cuts a turn,
+  and gives up the case that most wants the verb. Waiting for as long as the agent keeps working (a
+  grace of minutes) lets the restart land long after anyone expects it, at the first idle instant of
+  whatever is then going on, possibly a turn a queued message has just started. The cost of 30 s: an
+  agent that ignores the instruction and goes on working past it gets its restart withheld, which
+  the notice then says.
+- **A withheld restart leaves a notice in machine state, not an event or a message on screen.** The
+  helper has no terminal of its own, so whatever it says must outlive it and be found by both the
+  human and the agent that asked. Three forms were weighed. A `restart-withheld` session event is
+  the most durable, and raises the format level for one rarely written event, about a run on one
+  machine, travelling to every clone. A tmux `display-message` on the window's host is shown only to
+  a client looking at that host at that instant, for the status line's display time (750 ms by
+  default), and never to the agent, which does not read its own status line. Output from the
+  helper's `run-shell` would be shown, but measured, run-shell shows it in view mode over the pane:
+  the run's own screen covered and its pane put in a mode, so `typeLine` refuses it and the human
+  has to dismiss a mode they did not open — the helper must stay silent instead. A notice under
+  `WARD_STATE_DIR` is where Ward already keeps what is true of this machine only (the pinned machine
+  name, external checkouts), keyed by the workspace's id as those are; it is read by the two verbs a
+  human or an agent asks first about a session, and it is gone as soon as anything launches the run
+  again, so it never says something stale. The cost: it is seen only when asked for, and only on the
+  machine that ran the helper — which is the only machine where the run is.
 - **A restart of a run that is not running is refused, not turned into a resume.** It would be one
   less command. It lost because the two verbs would then overlap without a rule a reader could hold:
   `resume` already brings back a run that is down, onto whatever binary is installed. Restart is the
@@ -317,8 +352,10 @@ gains two optional members, neither read by harness name: `exitLine` (`/exit`, `
 the host keeps it, or `unreported` when the host keeps none or the run sent none), `hold` (keep the
 pane on the coming exit), `relaunch` (respawn a run in a held window with new tags — the same
 invocation as placement's), `runDetached` (the helper), and `callerWindow` (the window the calling
-process stands in, when it stands in this host at all). The CLI owns the flags, the refusals between
-them, and the two renderings.
+process stands in, when it stands in this host at all). The restart notice is a small document in
+`src/global/` beside the machine and checkout state, written only by `restart.ts` and read by
+`session show` and doctor; launch, resume and close remove it through one call. The CLI owns the
+flags, the refusals between them, and the two renderings.
 
 ### Mechanisms
 
@@ -352,9 +389,10 @@ them, and the two renderings.
   every substituted value shell-quoted and `#` doubled (run-shell expands formats). `--after-turn`
   is not in the help; it is refused unless `WARD_RESTART_OF` names the same ID, which only the
   scheduling verb sets, so the waiting form is never a public way around the busy refusal. The
-  helper reads the state every 500 ms within `TURN_GRACE_MS`, then takes the ordinary path. A `self`
-  row in a sweep is scheduled the same way after every other row has been enacted, so the caller
-  sees every other outcome before it ends its turn.
+  helper reads the state every 500 ms within `TURN_GRACE_MS`, then takes the ordinary path; on any
+  outcome but `restarted` it writes the restart notice before it exits. A `self` row in a sweep is
+  scheduled the same way after every other row has been enacted, so the caller sees every other
+  outcome before it ends its turn.
 - **Shapes.** `sessionRestartShape`:
   `{ session, outcome: restarted | scheduled, window: { group,
   window, inPlace }, signal: program-status | screen }`.
@@ -372,8 +410,11 @@ them, and the two renderings.
   planner in `test/agent/restart.test.ts` against the fake host (which gains a settable program
   state): the step table row by row, both techniques deciding and the precedence between them, the
   order with a `self` row, `--floor`, that a plan writes nothing, the exit-code verdicts, and
-  enacting with an injected relaunch. The flag refusals as a table. The format guard: the verb in
-  `REFUSED`. `ward schema session restart`.
+  enacting with an injected relaunch. The flag refusals as a table. The restart notice: written on
+  each give-up outcome with its step and retry command, shown by `session show` (human and
+  `restartWithheld` in `--json`) and as a doctor finding, removed by a launch, a resume, a restart
+  and a close, kept per workspace id, and never written into the workspace. The format guard: the
+  verb in `REFUSED`. `ward schema session restart` and the updated `session show` schema.
 - **Scenario and conformance** (`test/host/tmux-scenarios.ts`, recorded on 3.8): `holding-an-exit`
   (hold, the stand-in exits 0, the pane is dead with status 0, `relaunch` keeps the window and pane
   ids and index and sets new tags and the `failed` rule); `typing-the-exit-while-busy` (withheld
@@ -385,7 +426,10 @@ them, and the two renderings.
   stand-in of 0067, extended to draw a busy status row on cue, to ignore its exit line on cue, to
   run a command as a child (the inside case), and to print OSC 7501 reports on cue for the
   program-status technique. The attach-view case: a pty client attached through a view is still
-  looking at the same window after the restart.
+  looking at the same window after the restart. The give-up case: an inside stand-in that stays busy
+  past the grace (with `TURN_GRACE_MS` shortened for the test) is left running, no pane on the
+  server is in a mode, and `ward session show ID --json` carries `restartWithheld` with step `busy`
+  until the next `ward session restart ID` succeeds, after which it is gone.
 - **Against the real harness, by hand, before each build that touches the busy reading:** the probe
   this entry was designed from — Claude Code under `env -i` with a scratch `CLAUDE_CONFIG_DIR`, a
   dummy key and `ANTHROPIC_BASE_URL` pointed at a local stub that can hold a turn open and can
@@ -393,31 +437,14 @@ them, and the two renderings.
   its screens re-captured as fixtures and its control strings listed. It never runs at the workspace
   root and never with a real account.
 
-## Open questions
+## Open item
 
-1. **Self-restart timing: wait for the requesting turn, or refuse it?** Built here: the helper waits
-   up to `TURN_GRACE_MS` for the first idle reading. An agent that calls the verb and keeps working
-   through more tool calls is idle for no moment between them, so the restart lands when it finally
-   stops, which is what was asked; but if a queued message starts a new turn at that instant, the
-   restart may land on its first moment. The alternatives: refuse self-restart and print the command
-   to run from another window (simpler, never cuts a turn, gives up the case that most wants the
-   verb); or the scheduling verb tells the agent to end its turn now and the helper waits only a
-   short grace (30 s) before giving up. Recommendation: the built behavior with the short grace, the
-   agent told in the verb's output that the restart happens when its turn ends.
-2. **Whether a helper that gives up records anything.** This version records nothing, as every other
-   refusal does: no event, no format level. The cost is that an agent told `scheduled` may find
-   itself still on the old build with no trace why. A `restart-withheld` event would leave that
-   trace and raise the format level for one rarely written event. Recommendation: nothing in the
-   first version; add the event if a withheld self-restart is ever seen to puzzle someone.
-3. **Program status through a tmux that keeps it, unmeasured.** Read from tmux's development branch
-   and Claude Code 2.1.332's code, not run: that tmux answers the 7501 query ahead of DA1 (it
-   handles OSC and DA1 in order, so Claude Code should enable reports under it), and that Claude
-   Code writes its root report bare rather than in tmux passthrough (its 9;4 progress goes through
-   passthrough; its 7501 writer did not appear to). If the second does not hold, a tmux-hosted
-   Claude Code never reaches `pane_program_state`, and the baseline stays the only signal for it. To
-   be measured on the first tmux release that carries the feature, before that technique is built.
-4. **The interim signal: screen or hooks?** On tmux 3.8 the choice is the screen's busy clause
-   (fragile to a layout change, right on interrupt) or Claude Code hooks (no UI reading, measured
-   working, but stuck on busy after an Esc until the next finished turn, and Claude-only).
-   Recommendation: the screen, for the interrupt case, until program status arrives through the
-   host.
+**Program status through a tmux that keeps it, unmeasured.** Tied to the first tmux release that
+carries OSC 7501 (today only on tmux's development branch, from commit 434ab3a, 2026-11-12), and
+measured on it before the program-status technique is built. Two things were read from tmux's source
+and Claude Code 2.1.332's code, not run: that tmux answers the 7501 query ahead of DA1 (it handles
+them in the order they arrive, so Claude Code should turn its reports on under it), and that Claude
+Code writes its root report bare rather than through tmux passthrough (its 9;4 progress goes through
+passthrough; its 7501 writer did not appear to). If the second does not hold, a tmux-hosted Claude
+Code never reaches `pane_program_state`, and the screen stays its signal until Claude Code changes.
+Nothing else in this entry waits on a ruling.
