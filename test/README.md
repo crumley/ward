@@ -57,5 +57,26 @@ where they are:
   tmux is installed. A plain `bun test` with no arguments runs both tiers in one process, live files
   among the rest: use the mise tasks, or name a file.
 
+## Writing a case that stays isolated
+
+- **Get a workspace from [`prepared.ts`](prepared.ts)** — `preparedWorkspace(path)`, and a seeded
+  bare remote from `preparedRemote(path, {branch, files})`. Keep `createWorkspace` for cases where
+  creation is the subject. A test workspace's main line is `master`: ask `workspaceMainLine(ws)`.
+- **Isolate global state per case.** A case that configures repository commands, or blanks
+  `WARD_MACHINE`, points `WARD_CONFIG_DIR` and `WARD_STATE_DIR` at its own directories in
+  `beforeEach`; otherwise the first verb pins a machine name into the shared state. Call
+  `applyGitTestEnv()` in `afterAll`. Two simulated machines need two `WARD_MACHINE` values.
+- **Give every workspace or floor session its own `--handle`**: one conversation is one open
+  workspace or floor session. A floor's attending is refused a task, so a case that needs a floor
+  session working a task opens a second general one first.
+- **A history "found"** is a file at `transcriptPath(nativeId, ws, env)` under a scratch
+  `CLAUDE_CONFIG_DIR`.
+- **When the suite misbehaves under load** — the every-verb case in
+  [`cli/schema.test.ts`](cli/schema.test.ts) timing out, or a live case failing with
+  `fork failed: Device not configured` (pty exhaustion) — it is contention, not a regression: rerun
+  that tier alone. A worker hung at full CPU beside a zombie `git` is an old Bun missing a child's
+  exit; check `bun --version` against the pin first. Reproduce a CI-only failure with `CI=true`,
+  which changes colour output and makes the tmux pin check fatal.
+
 **How we write tests** — high assertion density, cases first and setup at the bottom, table-driven
 where it fits, and a fast write→fail→fix loop — is in [`../CONTRIBUTING.md`](../CONTRIBUTING.md).

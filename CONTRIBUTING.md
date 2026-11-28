@@ -37,16 +37,27 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
   libevent and utf8proc, each by sha256); `mise run tmux:pinned` builds it from source into
   `~/.cache/ward/tmux/<version>/`, and `mise run test:live` puts it first on PATH whenever it is
   there. CI builds it once per change to `mise.toml` and caches it, on both platforms, and the live
-  tier refuses to run in CI against any other tmux. Ward itself still runs on any tmux from 3.2; the
-  pin is what the gate proves, so that a runner image moving its tmux cannot turn a PR red. A
-  nightly workflow ([`nightly.yml`](.github/workflows/nightly.yml)) runs the live tier against each
-  runner's own tmux instead, so drift away from the pin is seen without blocking anyone.
+  tier refuses to run in CI against any other tmux. Ward itself still runs on any tmux from 3.2, and
+  builds no fallback for a release between that floor and the pin
+  ([ADR 0007](design/decisions/0007-tmux-floor-no-fallbacks.md)); the pin is what the gate proves,
+  so that a runner image moving its tmux cannot turn a PR red. A nightly workflow
+  ([`nightly.yml`](.github/workflows/nightly.yml)) runs the live tier against each runner's own tmux
+  instead, so drift away from the pin is seen without blocking anyone.
 - **Pins are kept moving.** [`.github/dependabot.yml`](.github/dependabot.yml) opens weekly, grouped
   PRs for the two machine-updatable pinning homes — the GitHub Actions and the JS dependencies in
   `bun.lock`. The binaries in `mise.toml`, and the tmux pin, are outside Dependabot's reach and stay
   a deliberate hand-reviewed bump. Bumping tmux: change `tmux_version` and `tmux_sha256` in
   `mise.toml` (the sha256 of the release's `tmux-<version>.tar.gz`), run `mise run tmux:pinned` and
   `mise run test:live`, and push; CI's cache key is `mise.toml`'s hash, so it rebuilds.
+
+- **Every tier gates.** The live tier is not advisory: a red live job blocks a PR exactly as a red
+  type check does, on both platforms, on every PR.
+- **Run the gate as it will run in CI.** Run it with `WARD_AGENT` unset
+  (`env -u WARD_AGENT
+  mise run check`): a session Ward launched carries it, and tests that drive
+  `ward` read it. A fresh checkout or worktree needs `mise run deps` before any test. After a
+  rebase, rerun the whole gate and push only on its success, joined so a failure stops the push:
+  `env -u WARD_AGENT mise run check && git push --force-with-lease`.
 
 **Why so strict:** an automated check is feedback an agent gets in seconds, on every iteration; a
 convention enforced only by review is feedback it gets late, inconsistently, or never. Strong
@@ -130,6 +141,43 @@ is wired up:
 
 **Why:** you read a test to learn what it guarantees; dense-first, boilerplate-last makes that fast,
 and table tests keep the density while staying easy to grow.
+
+## Changes the gate pins
+
+Some changes fail a test on purpose until the change says it meant them:
+
+- **An installed default** (the root `AGENTS.md` template, the floor manifest, the `.ward` README,
+  the catalog): append the outgoing default's sha256 to its history (`src/workspace/lineage.ts`,
+  `FLOOR_AGENTS_MD_HISTORY` in `src/workspace/floor-manifest.ts`) and re-pin the current hash in
+  `test/workspace/lineage.test.ts` or `test/workspace/floor-manifest.test.ts`. A workspace still
+  carrying the old bytes would otherwise read as customized and stop upgrading.
+- **A record shape**: re-pin with `WARD_PIN_SHAPES=1 bun test test/store/format.test.ts`, after
+  adding any new record type to `recordShapes()`. A raised format level is appended to
+  `FORMAT_LEVELS` in `src/store/format.ts`.
+- **A new CLI verb** is listed in `REFUSED` or `STILL_RUNS` in `test/cli/format-guard.test.ts`, and
+  a verb that reads a new process global adds a step to `test/cli/parity.test.ts`.
+- **A convergence step** changes the step counts the create and upgrade tests assert.
+- **An argv builder or tmux format**: re-record the host transcripts with
+  `WARD_RECORD_TMUX=1 bun test --preload ./test/live-tier.ts test/host/tmux-conformance-live.test.ts`
+  (the pinned tmux first on PATH), and review the JSON diff. Append new format fields last.
+
+## Conventions in the code
+
+- **The CLI runs in-process in tests**, so CLI code reads its process through `invocation()`
+  (`readStdin()`, `stdinIsTTY`, `stdoutIsTTY`) and leaves through `exitWhenFlushed`, never through
+  `Bun.stdin`, `process.stdout.isTTY` or `process.exit`. Per-invocation setup belongs in `answer()`,
+  not at module top level. Pass `env` explicitly to `Bun.spawn`, `homeDir(env)` and `Bun.which`: Bun
+  ignores a runtime change to `process.env` for them.
+- **A module-level `const` below the CLI's top-level run, or below a `test.each` table, is in its
+  temporal dead zone** when the run reads it. Declare it above, or inline it.
+- **Floor arguments** parse through `floorNumber()` and are resolved once (`resolveFloorArgs`), so a
+  new floor option accepts slugs for free. A refusal that depends on the record is a `WardError`
+  after parsing, not a parse failure, which would print the whole usage.
+- **Paths come from their accessors.** A repository's checkout through `src/workspace/checkouts.ts`
+  (`resolveCheckout`, `checkoutPath`), never by spelling `repos/<name>`; a worktree's directory from
+  `worktreeDir(root, record)`, since its recorded path may be absolute.
+- **Code that moves a task directory** rewrites `tasks[].dir` in every floor's reflections: the
+  reflection cursor is the union of all of them.
 
 ## Markdown conventions (recap)
 
