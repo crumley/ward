@@ -118,6 +118,15 @@ operated with the \`ward\` CLI and tracked in git.
 - When a main line moves under work in progress, \`ward worktree rebase\` replays the task's
   worktrees onto the refreshed tip — never through a dirty tree, and a conflict aborts cleanly,
   leaving the worktree exactly as it was.
+- **Two machines on one floor sync first.** Pull the workspace's main line before opening tasks on
+  a floor another machine also works, and close a task on one machine only: a room handed out on
+  both, or a task closed on both, meets the other as a collision or a conflict at the next sync.
+- **An upgrade writes in two places.** \`ward workspace upgrade\` first converges the record —
+  record shapes, the format level, the workspace id, floor identities, worktrees moved to where
+  this Ward keeps them — and commits that straight to the workspace's own main line, as
+  \`Converge Ward workspace\` and similar journal commits. Only Ward's installed defaults (this
+  file among them) travel on the stewardship branch, for review and the gated merge, so a
+  stewardship branch with no commits means no default moved, not that the upgrade did nothing.
 
 ## Sessions — Ward opens them, and starts the agent
 
@@ -300,6 +309,10 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   steps, per-item outcomes, and any named trusts — as one document on stdout. A refusal (a gated
   close, a bad argument) emits no document: the error stays on stderr with a nonzero exit, so
   parse stdout only when the exit code says the verb ran.
+- **Run a mutation on its own, then what depends on it.** A pipeline reports its last command's
+  exit, so \`ward workspace upgrade … | tail -5 && ward task close …\` closes the task even when
+  the upgrade failed. Run the mutation by itself (with \`--json\` when you will read its report),
+  read its exit and its result, and only then run the command that depends on it.
 - **Discover the contract from the tool.** \`ward schema\` emits the JSON Schema of every
   \`--json\` verb's output (one verb: \`ward schema task list\`). The shapes ship inside the
   binary, so they are always current for the \`ward\` you are running — no repo reading needed.
@@ -342,7 +355,10 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   reflection: a ground-floor task and a worktree of the workspace's own repository. Read what the
   packet names, a chunk at a time when it is large. Then, in that worktree and nowhere else, edit
   the floor's \`notes.md\` (and the ground floor's, for what holds across the workspace): rewrite,
-  merge and prune as well as add. \`ward reflection record FLOOR FILE\` takes your summary, writes
+  merge and prune as well as add. A lesson true of a repository the floor works on — its guidance,
+  intent, skills or code — belongs in that repository too, where every agent working there meets
+  it: deliver it as a task and pull request on the floor, outside the reflection's worktree, and
+  name it in the summary. \`ward reflection record FLOOR FILE\` takes your summary, writes
   the reflection record, and commits the branch. The summary is committed to the record: say what
   you could not read, and quote no transcript in it. Landing is the human's act —
   \`ward workspace merge BRANCH --preview\`, then the merge. Left unmerged, nothing has changed, and
@@ -432,7 +448,9 @@ the task's sessions, commits, and pull requests, which already carry it.
   the file directly: it sits in the record tree, where every write goes through \`ward\`.
 - **A reflection is how the notes are rewritten.** \`ward reflection open FLOOR\` gives a worktree
   of the workspace's own repository; the copy of this floor's notes in it is a proposal, edited
-  directly, and reaches this file only when the human merges it.
+  directly, and reaches this file only when the human merges it. A lesson true of one of the
+  floor's repositories goes into that repository as well, as a task and pull request on this floor,
+  so every agent working there meets it and not only this floor's sessions.
 
 The notes follow. A harness that expands imports loads them from the next line; any other harness
 reads that line as a pointer to \`notes.md\` beside this file.

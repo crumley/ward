@@ -87,8 +87,13 @@ export const FLOOR_AGENTS_MD_HISTORY: readonly DefaultVersion[] = [
     sha256: '13957e84d33b1b1d328d53a84d99a47f948e568660872dc947ab7fbe17dbcae7',
     era: 'design 0057 (context from the root)',
   },
-  // Current since design 0069: a reflection's worktree is where the notes
-  // are rewritten.
+  // design 0069 — a reflection's worktree is where the notes are rewritten.
+  {
+    sha256: '414567edb7eb172df1f5e64dc12e227b7f1e5033d66a4c5733f4845231385941',
+    era: 'design 0069 (floor reflection)',
+  },
+  // Current since design 0092: a reflection's repository lessons go into
+  // the repository as a task and pull request.
 ];
 
 /**

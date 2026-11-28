@@ -431,8 +431,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '5be5a3cd7ee174f0c002539b1bdb5e422f8839b86b014cfe1f72707bf57fc3d1',
         era: "design 0089 (the floor's attending)",
       },
-      // Current since design 0082: a task is moved to another floor with
-      // ward task move.
+      // design 0082 — a task is moved to another floor with ward task move.
+      {
+        sha256: 'f627f8a1dcc7ec3dd0cc5317959e458dc267bd89eb2c330736cfe352a3cfc778',
+        era: 'design 0082 (task move)',
+      },
+      // Current since design 0092: a mutation runs on its own before what
+      // depends on it, an upgrade's two commit homes, syncing two machines,
+      // and a reflection's repository lessons.
     ],
   },
 ];

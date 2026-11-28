@@ -216,6 +216,27 @@ function editablePaths(project: FoundProject): string[] {
   return [...new Set([...own, ground])];
 }
 
+/**
+ * The act that carries a lesson out of the notes and into a repository the
+ * floor works on, where every agent working there meets it
+ * (design/0092-reflection-repository-lessons/). It travels as ordinary work
+ * on the floor — a task and a pull request — never on the reflection's
+ * branch, which may change the notes alone. The floor's claims name where to
+ * look first; with none, the act names no repository.
+ */
+function repositoryAct(project: FoundProject): ReflectionAct {
+  const floor = project.record.floor;
+  const claims = project.record.repositories ?? [];
+  const repos = claims.length === 0 ? 'a repository the floor works on' : claims.join(', ');
+  return {
+    step: 'deliver',
+    detail:
+      `carry what is true of ${repos} into it — its guidance, intent, skills or code — as a ` +
+      `task and pull request on floor ${floor}, and name each in the summary`,
+    command: `ward task open SLUG --project ${floor} --repo ${claims.length === 1 ? claims[0] : 'NAME'}`,
+  };
+}
+
 /** One act left for someone after a verb ran, with its exact command. */
 export interface ReflectionAct {
   readonly step: string;
@@ -306,6 +327,7 @@ export async function openReflection(root: string, floor: number): Promise<Refle
         step: 'propose',
         detail: `edit ${editablePaths(project).join(' and ')} in ${worktree.path}`,
       },
+      repositoryAct(project),
       {
         step: 'record',
         detail: 'hand Ward the summary; it writes the record and commits the branch',

@@ -194,6 +194,11 @@ test('the AGENTS.md 0029 supersedes is in history — every workspace still on i
   expect(lineageOf('AGENTS.md').history.map((v) => v.sha256)).toContain(
     '5be5a3cd7ee174f0c002539b1bdb5e422f8839b86b014cfe1f72707bf57fc3d1', // design 0089
   );
+  // …and the 0082 manifest, superseded by design 0092's guidance from the
+  // first reflections.
+  expect(lineageOf('AGENTS.md').history.map((v) => v.sha256)).toContain(
+    'f627f8a1dcc7ec3dd0cc5317959e458dc267bd89eb2c330736cfe352a3cfc778', // design 0082
+  );
 });
 
 // The maintenance guard-rail: the lineage's history is maintained by hand, so
@@ -203,7 +208,7 @@ test('the AGENTS.md 0029 supersedes is in history — every workspace still on i
 // exactly the bookkeeping that keeps every shipped default recognizable.
 test('the current defaults are pinned; changing one must move its old hash into history', () => {
   expect(sha256OfText(AGENTS_MD)).toBe(
-    'f627f8a1dcc7ec3dd0cc5317959e458dc267bd89eb2c330736cfe352a3cfc778', // since design 0082 (task move)
+    '5a28d7426e4c24e5d75296afcf2448de2b56a79f64cd8aa574cb917821e6c524', // since design 0092
   );
   expect(sha256OfText(WARD_INTERNAL_README)).toBe(
     '6f10845611635508f006727f83bdc2222d840a9da972393781662c9f6ff04ac4', // since 65f1e8b (0013)
