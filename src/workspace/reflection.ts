@@ -580,8 +580,13 @@ export interface ReflectionRecordReport {
   readonly slug: string;
   /** This floor's Nth reflection. */
   readonly number: number;
-  /** `recorded` the first time; `replaced` when this vehicle had already recorded one. */
-  readonly outcome: 'recorded' | 'replaced';
+  /**
+   * `recorded` the first time; `replaced` when a summary was given and this
+   * vehicle had already recorded one; `revised` when no summary was given and
+   * the notes' revision was committed under the record as written;
+   * `unchanged` when there was no revision to commit.
+   */
+  readonly outcome: 'recorded' | 'replaced' | 'revised' | 'unchanged';
   /** The stewardship task's address. */
   readonly task: string;
   readonly branch: string;
@@ -612,32 +617,23 @@ export interface ReflectionRecordReport {
  * in a stewardship copy is the rule working rather than an exception to it
  * (intent/01-concepts/06-workspace-lifecycle.md, journal and stewardship).
  *
+ * With no summary (`summaryInput` undefined) it revises instead
+ * (design/0098-reflection-revision/): the vehicle must have recorded already,
+ * its record stays exactly as written, and the notes' changes since are
+ * checked against the same list and committed on the branch.
+ *
  * A change outside the files a reflection may touch is refused before
  * anything is written, naming each path.
  */
 export async function recordReflection(
   root: string,
   floor: number,
-  summaryInput: string,
+  summaryInput: string | undefined,
   declared: string | undefined,
   now: Date = new Date(),
 ): Promise<ReflectionRecordReport> {
   refuseStewardshipCopy(root);
-  const summary = summaryInput.trim();
-  if (summary === '') throw new WardError('a reflection needs a summary — the file is empty');
-  const size = Buffer.byteLength(summary, 'utf8');
-  if (size > REFLECTION_SUMMARY_LIMIT) {
-    throw new WardError(
-      `the summary is ${size} bytes and a reflection's summary holds at most ` +
-        `${REFLECTION_SUMMARY_LIMIT} — it is the distilled result, committed to the record; ` +
-        'quote no transcript in it, and put durable facts in the notes instead',
-    );
-  }
-  if (summary.startsWith('---\n')) {
-    throw new WardError(
-      'the file opens with front matter — pass the summary text alone; Ward writes the front matter',
-    );
-  }
+  const summary = summaryInput === undefined ? undefined : checkedSummary(summaryInput);
   const session = declared === undefined ? undefined : await recordedSession(root, declared);
   const project = await resolveProject(root, floor);
 
@@ -658,6 +654,12 @@ export async function recordReflection(
     }
     const copy = worktreeDir(root, worktree);
     const own = await ownRecord(copy, project.dir, vehicle.task.dir);
+    if (summary === undefined && own === undefined) {
+      throw new WardError(
+        `floor ${floor}'s reflection has not been recorded yet — the first recording needs the ` +
+          `summary: ward reflection record ${floor} FILE`,
+      );
+    }
     const last = (await readCursor(copy, project.dir)).last;
     const number = own?.record.number ?? (last?.record.number ?? 0) + 1;
     const type = reflectionRecordType(project.dir, number);
@@ -675,6 +677,36 @@ export async function recordReflection(
           `${editable.join(' and ')}; nothing was recorded. Take the other changes off the ` +
           `branch (in ${worktree.path}), or carry them in a task of their own`,
       );
+    }
+    const changed = touched.filter((path) => editable.includes(path));
+    const dirty = changedSince(copy, 'HEAD').filter((path) => editable.includes(path));
+    const facts = {
+      floor,
+      slug: project.record.slug,
+      number,
+      task: address,
+      branch: worktree.branch,
+      path: type.relPath,
+      changed,
+      remaining: afterRecording(floor, worktree, address, editable),
+    };
+
+    if (summary === undefined && own !== undefined) {
+      // The revision: the record stands as written — the reading it describes
+      // has not been done again — and only the notes move.
+      const recorded = own.record;
+      const outcome = dirty.length === 0 ? ('unchanged' as const) : ('revised' as const);
+      if (dirty.length > 0) {
+        commitRecords(copy, `Revise reflection ${number} of floor ${floor}`, ...dirty);
+      }
+      return {
+        ...facts,
+        outcome,
+        commit: gitOrThrow(copy, 'rev-parse', '--short', 'HEAD').stdout.trim(),
+        tasks: recorded.tasks.length,
+        sessions: recorded.sessions.length,
+        unread: recorded.sessions.filter((s) => s.history !== 'found').map((s) => s.id),
+      };
     }
 
     // The window, read past the vehicle's own earlier record: re-recording
@@ -702,47 +734,80 @@ export async function recordReflection(
         history: found.history.standing,
       })),
     };
-    await writeDocument(copy, type, { data: record, body: summary });
-    const changed = touched.filter((path) => editable.includes(path));
-    const dirty = changedSince(copy, 'HEAD').filter((path) => editable.includes(path));
+    await writeDocument(copy, type, { data: record, body: summary ?? '' });
     commitRecords(copy, `Reflect on floor ${floor} (reflection ${number})`, type.relPath, ...dirty);
     return {
-      floor,
-      slug: project.record.slug,
-      number,
+      ...facts,
       outcome: own === undefined ? ('recorded' as const) : ('replaced' as const),
-      task: address,
-      branch: worktree.branch,
-      path: type.relPath,
       commit: gitOrThrow(copy, 'rev-parse', '--short', 'HEAD').stdout.trim(),
       tasks: record.tasks.length,
       sessions: record.sessions.length,
       unread: record.sessions.filter((s) => s.history !== 'found').map((s) => s.id),
-      changed,
-      remaining: [
-        {
-          step: 'review',
-          detail: 'read the proposal before landing it',
-          command: `ward workspace merge ${worktree.branch} --preview`,
-        },
-        {
-          step: 'merge',
-          detail: "land it on the workspace's own main line — the gated act, and the human's",
-          command: `ward workspace merge ${worktree.branch}`,
-        },
-        {
-          step: 'close',
-          detail: 'close the task once it has landed; the close verifies the branch reached main',
-          command: `ward task close ${address}`,
-        },
-        {
-          step: 'decline',
-          detail: 'or leave it unmerged: the floor stays unreflected and nothing else changes',
-          command: `ward task close ${address} --outcome abandoned`,
-        },
-      ],
     };
   });
+}
+
+/** A summary as given, trimmed, or a refusal saying what is wrong with it. */
+function checkedSummary(input: string): string {
+  const summary = input.trim();
+  if (summary === '') throw new WardError('a reflection needs a summary — the file is empty');
+  const size = Buffer.byteLength(summary, 'utf8');
+  if (size > REFLECTION_SUMMARY_LIMIT) {
+    throw new WardError(
+      `the summary is ${size} bytes and a reflection's summary holds at most ` +
+        `${REFLECTION_SUMMARY_LIMIT} — it is the distilled result, committed to the record; ` +
+        'quote no transcript in it, and put durable facts in the notes instead',
+    );
+  }
+  if (summary.startsWith('---\n')) {
+    throw new WardError(
+      'the file opens with front matter — pass the summary text alone; Ward writes the front matter',
+    );
+  }
+  return summary;
+}
+
+/**
+ * What is left once a reflection is on its branch. Review comes first, and a
+ * review that asks for changes is answered on the branch: the notes edited in
+ * the worktree, then `record` again with no summary (design/0098-reflection-revision/).
+ */
+function afterRecording(
+  floor: number,
+  worktree: WorktreeRecord,
+  address: string,
+  editable: readonly string[],
+): ReflectionAct[] {
+  return [
+    {
+      step: 'review',
+      detail: 'read the proposal before landing it',
+      command: `ward workspace merge ${worktree.branch} --preview`,
+    },
+    {
+      step: 'revise',
+      detail:
+        `answer the review on the branch: edit ${editable.join(' and ')} in ${worktree.path}, ` +
+        'then record again with no FILE — the record stays as written and the revision is ' +
+        'committed beside it',
+      command: `ward reflection record ${floor}`,
+    },
+    {
+      step: 'merge',
+      detail: "land it on the workspace's own main line — the gated act, and the human's",
+      command: `ward workspace merge ${worktree.branch}`,
+    },
+    {
+      step: 'close',
+      detail: 'close the task once it has landed; the close verifies the branch reached main',
+      command: `ward task close ${address}`,
+    },
+    {
+      step: 'decline',
+      detail: 'or leave it unmerged: the floor stays unreflected and nothing else changes',
+      command: `ward task close ${address} --outcome abandoned`,
+    },
+  ];
 }
 
 /** The reflection this vehicle already recorded in its copy, if it has. */

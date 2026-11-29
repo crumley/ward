@@ -140,10 +140,13 @@ test('close, packet, open, propose, record, preview, merge: the cursor advances 
   expect(recorded.unread).toEqual(before.unread);
   expect(recorded.remaining.map((act) => act.step)).toEqual([
     'review',
+    'revise',
     'merge',
     'close',
     'decline',
   ]);
+  expect(recorded.remaining[1]?.command).toBe('ward reflection record 1');
+  expect(recorded.remaining[1]?.detail).toContain(`in ${COPY}`);
 
   // One commit on the branch carries the notes and the record together; the
   // main line holds neither yet, and the root is clean.
@@ -198,6 +201,37 @@ test('close, packet, open, propose, record, preview, merge: the cursor advances 
   );
   expect(again).toMatchObject({ number: 1, outcome: 'replaced', tasks: 2, sessions: 5 });
   expect(again.changed).toEqual([NOTES]);
+
+  // The review asks for a change: the notes are revised in the copy and
+  // recorded with no summary (0098). The record stays byte for byte as it
+  // was, and the revision is one more commit beside it.
+  const written = readFileSync(join(ws, COPY, RECORD), 'utf8');
+  const reviewed = readFileSync(join(ws, COPY, NOTES), 'utf8');
+  writeFileSync(join(ws, COPY, NOTES), `${reviewed}- 2026-11-16 — Say who reviews, too.\n`);
+  const revised = reflectionRecordShape.parse(await json(['reflection', 'record', '1', '--json']));
+  expect(revised).toMatchObject({
+    number: 1,
+    outcome: 'revised',
+    path: RECORD,
+    tasks: 2,
+    sessions: 5,
+    changed: [NOTES],
+  });
+  expect(revised.unread).toEqual(before.unread);
+  expect(readFileSync(join(ws, COPY, RECORD), 'utf8')).toBe(written);
+  expect(gitOrThrow(join(ws, COPY), 'status', '--porcelain').stdout).toBe('');
+  expect(gitOrThrow(join(ws, COPY), 'log', '-1', '--format=%s').stdout).toStartWith(
+    'Revise reflection 1 of floor 1 (ward ',
+  );
+  expect(gitOrThrow(join(ws, COPY), 'show', '--name-only', '--format=', 'HEAD').stdout.trim()).toBe(
+    NOTES,
+  );
+  // Asked again with nothing new: no commit, and it says so.
+  const tip = gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout;
+  const idle = await callWard(['reflection', 'record', '1'], ws);
+  expect(idle.exitCode).toBe(0);
+  expect(idle.stdout).toContain('nothing to revise');
+  expect(gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout).toBe(tip);
 
   // The human's two acts: preview, then the gated merge.
   const preview = await callWard(['workspace', 'merge', BRANCH, '--preview'], ws);
@@ -315,6 +349,21 @@ test.each([
   expect(refused.stdout).toBe('');
   expect(refused.stderr).toContain(says);
   expect(existsSync(join(ws, COPY, RECORD))).toBe(false);
+});
+
+test('record with no summary refuses until the reflection has been recorded once (0098)', async () => {
+  await floorWithHistory();
+  expect((await callWard(['reflection', 'open', '1'], ws)).exitCode).toBe(0);
+  const head = gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout;
+  const refused = await callWard(['reflection', 'record', '1', '--json'], ws);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stdout).toBe('');
+  expect(refused.stderr).toContain(
+    "floor 1's reflection has not been recorded yet — the first recording needs the summary: " +
+      'ward reflection record 1 FILE',
+  );
+  expect(existsSync(join(ws, COPY, RECORD))).toBe(false);
+  expect(gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout).toBe(head);
 });
 
 test('record refuses a branch that changes anything but the notes, committed or not', async () => {

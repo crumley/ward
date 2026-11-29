@@ -955,7 +955,11 @@ export const reflectionRecordShape = z.strictObject({
   floor: z.number().int().nonnegative(),
   slug: z.string(),
   number: z.number().int().positive(),
-  outcome: z.enum(['recorded', 'replaced']),
+  /**
+   * `revised`: no summary was given, and the notes' revision was committed
+   * under the record as written; `unchanged`: there was no revision (0098).
+   */
+  outcome: z.enum(['recorded', 'replaced', 'revised', 'unchanged']),
   task: z.string(),
   branch: z.string(),
   /** The record's path, relative to the workspace and to the worktree. */
