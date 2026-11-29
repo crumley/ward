@@ -96,7 +96,7 @@ function sessionLines(report: Whoami, paint: Paint): string[] {
         paint.yellow(
           `${count(report.waiting.length, 'hand-off')} not picked up` +
             `${report.floor === undefined ? '' : ` on floor ${report.floor.floor}`}: ` +
-            `${report.waiting.map((standing) => handOff(standing, 'from')).join(', ')}`,
+            named(report.waiting, 'from'),
         ) + ' — read one: ward task show ADDRESS',
       ),
     );
@@ -105,8 +105,7 @@ function sessionLines(report: Whoami, paint: Paint): string[] {
     lines.push(
       row(
         'sent',
-        `${count(report.sent.length, 'hand-off')} not picked up yet: ` +
-          report.sent.map((standing) => handOff(standing, 'to')).join(', '),
+        `${count(report.sent.length, 'hand-off')} not picked up yet: ` + named(report.sent, 'to'),
       ),
     );
   }
@@ -158,6 +157,21 @@ function handOff(standing: DispatchStanding, direction: 'from' | 'to'): string {
       ? `from ${describeSender(standing.record)}`
       : `to floor ${standing.floor ?? standing.record.to}`;
   return `${standing.address} ${standing.task.record.slug} ${other}${waited === undefined ? '' : ` (${waited})`}`;
+}
+
+/**
+ * The most hand-offs a row names. The answer is read at the start of a
+ * session (design/0106-whoami-at-start/), so a floor with a long queue gets
+ * the oldest few and a count of the rest; `--json` and `ward task dispatches`
+ * carry them all.
+ */
+const NAMED_HAND_OFFS = 4;
+
+/** The oldest hand-offs by name, then how many more there are. */
+function named(handOffs: readonly DispatchStanding[], direction: 'from' | 'to'): string {
+  const shown = handOffs.slice(0, NAMED_HAND_OFFS).map((standing) => handOff(standing, direction));
+  const rest = handOffs.length - shown.length;
+  return rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
 }
 
 function count(n: number, noun: string): string {

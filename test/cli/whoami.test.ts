@@ -316,6 +316,22 @@ test('--at-start: the same answer under one line that says what it is', async ()
   expect(result.stdout.length).toBeLessThan(700);
 });
 
+test('a long queue is named by its oldest four and a count, so the answer stays short', async () => {
+  const attending = await floorSession(2);
+  const sender = await floorSession(1);
+  for (const slug of ['one', 'two', 'three', 'four', 'five', 'six']) {
+    expect((await as(sender, dispatch(slug, 2))).exitCode).toBe(0);
+  }
+  const result = await as(attending, ['whoami', '--at-start']);
+  expect(result.stdout).toContain(
+    '6 hand-offs not picked up on floor 2: f2t1 one from floor 1 (session f1-1@test), ' +
+      'f2t2 two from floor 1 (session f1-1@test), f2t3 three from floor 1 (session f1-1@test), ' +
+      'f2t4 four from floor 1 (session f1-1@test), and 2 more — read one: ward task show ADDRESS',
+  );
+  expect(result.stdout.length).toBeLessThan(900);
+  expect((await whoami({ WARD_AGENT: attending })).waiting).toHaveLength(6); // the document has them all
+});
+
 test('--at-start says nothing to a caller the record cannot vouch for, and never fails', async () => {
   const silent = async (env: Record<string, string>, cwd: string) => {
     const result = await callWardEnv(['whoami', '--at-start'], cwd, { NO_COLOR: '1', ...env });
