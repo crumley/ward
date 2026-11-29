@@ -781,11 +781,11 @@ const reflection = command(
       object({
         action: constant('reflection-record'),
         floor: argument(floorNumber('any')),
-        file: argument(string({ metavar: 'FILE' })),
+        file: optional(argument(string({ metavar: 'FILE' }))),
         json: jsonFlag(),
       }),
       {
-        brief: message`Record a floor's reflection from the summary in FILE (- for stdin) and commit it, with the notes changes, on its branch.`,
+        brief: message`Record a floor's reflection from the summary in FILE (- for stdin) and commit it, with the notes changes, on its branch; with no FILE, commit a revision of the notes under the record as written.`,
       },
     ),
   ),
@@ -1573,9 +1573,11 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'reflection-record': {
           const root = await requireMutableWorkspace();
           const text =
-            result.file === '-'
-              ? await invocation().readStdin()
-              : await readSummaryFile(result.file);
+            result.file === undefined
+              ? undefined
+              : result.file === '-'
+                ? await invocation().readStdin()
+                : await readSummaryFile(result.file);
           const report = await recordReflection(root, result.floor, text, declaredSession());
           if (result.json) {
             printJson(reflectionRecordJson(report));
@@ -1590,6 +1592,9 @@ async function answer(invoked: Invocation): Promise<void> {
               (report.unread.length === 0
                 ? ''
                 : `; ${report.unread.length} with no history readable here`) +
+              (report.outcome === 'unchanged'
+                ? '\n  nothing to revise — the notes are as last committed'
+                : '') +
               (report.changed.length === 0
                 ? '\n  proposes no change to the notes'
                 : `\n  proposes changes to ${report.changed.join(', ')}`),
