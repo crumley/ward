@@ -92,6 +92,16 @@ test('close, packet, open, propose, record, preview, merge: the cursor advances 
     path: COPY,
     tasks: 2,
   });
+  // The acts: read, rewrite the notes, carry repository lessons out as work on
+  // the floor, then record.
+  expect(opened.remaining.map((act) => act.step)).toEqual(['read', 'propose', 'deliver', 'record']);
+  expect(opened.remaining[2]).toEqual({
+    step: 'deliver',
+    detail:
+      'carry what is true of a repository the floor works on into it — its guidance, intent, ' +
+      'skills or code — as a task and pull request on floor 1, and name each in the summary',
+    command: 'ward task open SLUG --project 1 --repo NAME',
+  });
   expect(
     readFileSync(join(ws, 'projects/0-workspace/tasks/t1-reflect-floor-1/task.md'), 'utf8'),
   ).toContain('stewardship: reflection\nreflects: 1\n');
