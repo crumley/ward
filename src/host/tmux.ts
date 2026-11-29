@@ -231,10 +231,12 @@ export function detachedLine(
   cwd: string,
   env: Readonly<Record<string, string>>,
 ): string {
-  const assignments = Object.entries(env).map(([key, value]) => shellQuote(`${key}=${value}`));
+  // Every word quoted, safe or not: one spelling whatever the value holds.
+  const quote = (word: string) => `'${word.replace(/'/g, `'\\''`)}'`;
+  const assignments = Object.entries(env).map(([key, value]) => quote(`${key}=${value}`));
   const line =
-    `cd ${shellQuote(cwd)} && env -i ${assignments.join(' ')} ` +
-    `${command.map(shellQuote).join(' ')} >/dev/null 2>&1; exit 0`;
+    `cd ${quote(cwd)} && env -i ${assignments.join(' ')} ` +
+    `${command.map(quote).join(' ')} >/dev/null 2>&1; exit 0`;
   return line.replaceAll('#', '##');
 }
 

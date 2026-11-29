@@ -146,6 +146,20 @@ export class RestartRefused extends WardError {
   }
 }
 
+/**
+ * A restart that ended the run and could not bring it back. The session is
+ * open and its run is down: `resume` is what brings it back, so that is the
+ * command this error carries.
+ */
+export class RestartBroke extends WardError {
+  readonly retry: string;
+  constructor(message: string, retry: string) {
+    super(message);
+    this.name = 'RestartBroke';
+    this.retry = retry;
+  }
+}
+
 /** How long a typed exit line is given to end the run. Measured: 0.1 s. */
 export const EXIT_WAIT_MS = 5000;
 const EXIT_POLL_MS = 100;
@@ -387,11 +401,24 @@ export async function restartSession(
       },
     });
   } catch (error) {
-    if (!wrote) throw error;
-    await appendSessionEvent(root, id, 'resume-failed', `restart: ${messageOf(error)}`);
-    throw new WardError(
+    const resume = `ward session resume ${id}`;
+    if (!wrote) {
+      if (held === undefined) throw error;
+      // Ended, and the record of the restart could not be written: the run
+      // is down with its window kept, and nothing says it was brought back.
+      throw new RestartBroke(
+        `session ${id}'s run was ended, but its restart could not be recorded — ` +
+          `${messageOf(error)}. Its window is kept; bring it back with: ${resume}`,
+        resume,
+      );
+    }
+    await appendSessionEvent(root, id, 'resume-failed', `restart: ${messageOf(error)}`).catch(
+      () => {},
+    );
+    throw new RestartBroke(
       `session ${id}'s run was ended but did not start again — ${messageOf(error)}. The session ` +
-        `is still open and the failure is recorded on it (resume-failed): ward session resume ${id}`,
+        `is still open and the failure is recorded on it (resume-failed): ${resume}`,
+      resume,
     );
   }
   clearRestartNotice(ctx0.workspace, id);
@@ -596,7 +623,7 @@ export async function restartAfterTurn(
       at: new Date().toISOString(),
       step,
       reason: messageOf(error),
-      retry: `ward session restart ${id}`,
+      retry: error instanceof RestartBroke ? error.retry : `ward session restart ${id}`,
     });
     throw error;
   }

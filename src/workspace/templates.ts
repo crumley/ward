@@ -251,6 +251,15 @@ instead of in the foreground.
   a session whose run had ended but that was never closed comes back too: close what should not.
   A second run finds them running and starts nothing. An agent runs the bare plan freely, and
   \`--go\` only when asked to bring the workspace back.
+- **A running harness never picks up a newer build; \`ward session restart ID\` moves it on.**
+  Upgrade the harness first, by whatever installs it here. The restart then ends the live run
+  cleanly — the harness's own exit typed at its idle prompt — and starts the same conversation
+  again in the same window (the attending stays window 1). A run in the middle of a turn, at a
+  question, or with a draft on its line is refused, never waited for: try again when it is idle.
+  \`--all\` plans the sweep and restarts nothing; \`--go\` restarts every idle hosted run, one
+  after another. Asked from inside the run being restarted, it is handed to a helper and happens
+  once that turn ends — so end it; if the turn does not end within 30 s the restart is withheld,
+  and \`ward session show ID\` and \`ward doctor\` say so and why.
 - \`ward session observe ID\` watches instead: a read-only view of that one window alone
   (\`<host>-o<n>\`) — your keys go nowhere, and observe never starts or re-creates anything.
 - **Sizing.** A window has one size, set by the most recently active client

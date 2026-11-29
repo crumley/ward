@@ -48,6 +48,8 @@ const screenOf = (name: string) => readFileSync(join(FIXTURES, `${name}.txt`), '
 test.each<[string, boolean, boolean]>([
   // [screen, reads an input line, busy]
   ['idle', true, false],
+  // A named run (every hosted run since 0078) draws its name into the upper rule.
+  ['named-idle', true, false],
   ['after-turn', true, false],
   ['mid-turn', true, true],
   // Typing hides the clause: the busy check is made before anything is typed.
@@ -224,28 +226,34 @@ test.each<[string, FakeHostOptions['typing'], RestartStep]>([
   ],
   ['a turn that began', { outcome: 'withheld', reason: 'mid-turn', why: 'busy' }, 'busy'],
   ['a screen the host could not read', { outcome: 'unknown', reason: 'no answer' }, 'unknown'],
-])('restart: the exit line withheld (%s) refuses, puts the exit rule back, records nothing', async (_, typing, step) => {
-  const session = await hosted({});
-  fabricateTranscript(session);
-  const fake = fakeHost({
-    windows: [own(session)],
-    screens: { [session.id]: screenOf('idle') },
-    ...(typing === undefined ? {} : { typing }),
-  });
-  const before = head();
+])(
+  'restart: the exit line withheld (%s) refuses, puts the exit rule back, records nothing',
+  async (_, typing, step) => {
+    const session = await hosted({});
+    fabricateTranscript(session);
+    const fake = fakeHost({
+      windows: [own(session)],
+      screens: { [session.id]: screenOf('idle') },
+      ...(typing === undefined ? {} : { typing }),
+    });
+    const before = head();
 
-  await expect(restartSession(ws, session.id, { host: fake })).rejects.toMatchObject({ step });
+    await expect(restartSession(ws, session.id, { host: fake })).rejects.toMatchObject({ step });
 
-  expect(fake.holds).toEqual(['hold @1', 'release @1']);
-  expect(fake.relaunched).toEqual([]);
-  expect(await events(session.id)).toEqual(['opened']);
-  expect(head()).toBe(before);
-});
+    expect(fake.holds).toEqual(['hold @1', 'release @1']);
+    expect(fake.relaunched).toEqual([]);
+    expect(await events(session.id)).toEqual(['opened']);
+    expect(head()).toBe(before);
+  },
+);
 
 test('restart: refused busy before anything is held or typed', async () => {
   const session = await hosted({});
   fabricateTranscript(session);
-  const fake = fakeHost({ windows: [own(session)], screens: { [session.id]: screenOf('mid-turn') } });
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+  });
 
   await expect(restartSession(ws, session.id, { host: fake })).rejects.toMatchObject({
     step: 'busy',
@@ -272,13 +280,35 @@ test('restart: a run that does not end after /exit times out, is left going, and
   expect(await events(session.id)).toEqual(['opened']);
 });
 
+test('restart: a run ended and not started again is recorded resume-failed, and named for resume', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('idle') },
+    onTyped: 'exit',
+  });
+  fake.relaunch = () => {
+    throw new Error('tmux could not start the run in @1: no room');
+  };
+
+  await expect(restartSession(ws, session.id, { host: fake })).rejects.toMatchObject({
+    retry: `ward session resume ${session.id}`,
+  });
+  const after = (await findSession(ws, session.id)).record;
+  expect(after.events?.map((e) => e.event)).toEqual(['opened', 'resumed', 'resume-failed']);
+  expect(after.events?.at(-1)?.cause).toContain('restart: tmux could not start the run');
+});
+
 test('restart: a window standing in another floor’s host is placed fresh in its own, the old one closed', async () => {
   await openProject(ws, 'alpha');
   const session = await openFloorSession(ws, 1, 'alpha', launch('a'));
   fabricateTranscript(session);
   // Its window stands in floor 0's host: misplaced (design/0090).
   const fake = fakeHost({
-    windows: [{ ...own(session), groups: [{ name: 'host-0', stamp: { workspace: id, floor: 0 } }] }],
+    windows: [
+      { ...own(session), groups: [{ name: 'host-0', stamp: { workspace: id, floor: 0 } }] },
+    ],
     screens: { [session.id]: screenOf('idle') },
     onTyped: 'exit',
   });
@@ -343,7 +373,10 @@ test('helper: refused unless the scheduling verb named the session', async () =>
 test('helper: a turn that does not end within the grace is withheld — and the notice says so until a restart', async () => {
   const session = await hosted({});
   fabricateTranscript(session);
-  const busy = fakeHost({ windows: [own(session)], screens: { [session.id]: screenOf('mid-turn') } });
+  const busy = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+  });
   const env = { ...process.env, [RESTART_OF_ENV]: session.id, WARD_RESTART_GRACE_MS: '600' };
 
   await expect(restartAfterTurn(ws, session.id, { host: busy, env })).rejects.toMatchObject({

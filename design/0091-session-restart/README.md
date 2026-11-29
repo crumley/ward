@@ -4,7 +4,7 @@
 > conversation again in the same window, so the run is on whatever harness build is installed now;
 > `--all` does the same for every live hosted run.
 >
-> **Status:** proposed · **Started:** 2026-11-28
+> **Status:** built — awaiting review · **Started:** 2026-11-28
 
 A running harness never picks up a newer binary. The process keeps the build it started with in
 memory, even after the package manager has replaced it on disk: on the development machine a floor's
@@ -68,13 +68,16 @@ restarting the run the caller itself stands in.
     | `no-prompt`   | live, state not reported, and the screen shows no input line (a question, a dialog) | refused     | left               |
     | `draft`       | live and idle, and its input line holds someone's words                             | refused     | left               |
     | `unsupported` | live, and neither technique can read this harness's state, or it has no exit line   | refused     | left               |
+    | `no-history`  | live, but its harness has written no history to resume from yet                     | refused     | left               |
     | `not-running` | no live window: an exited one kept, or none (`gone` in host terms)                  | refused     | left               |
     | `elsewhere`   | the record names another machine                                                    | refused     | left               |
     | `unknown`     | the host did not answer                                                             | refused     | left               |
 
     `draft` is only known once the exit line has been typed and read back, so a plan cannot show it;
-    a plan shows `restart` and the enacted row says `refused: draft`. Sessions whose latest run was
-    in the foreground, or that recorded themselves, are one count line, as in 0068.
+    a plan shows `restart` and the enacted row says `refused: draft`. `no-history` was added by the
+    build ([build log](build-log.md)): Claude Code writes no transcript before a run's first
+    message, so ending such a run would leave nothing to resume. Sessions whose latest run was in
+    the foreground, or that recorded themselves, are one count line, as in 0068.
   - **Order** under `--all`: as 0068 — the coordinator, then floors ascending, each floor's
     attending first, then its other sessions in the order they were opened — except that a `self`
     row always goes last. **`--floor N`** keeps the sessions whose window belongs in floor N's host.
@@ -114,15 +117,20 @@ restarting the run the caller itself stands in.
   - **Exit codes.** The single verb exits 0 for `restarted` or `scheduled`, 1 for a refusal or a
     failure, with no document on stdout for a refusal (the CLI's rule). The plan exits 0. An enacted
     sweep exits 1 when any row ended `failed` or `timeout`, or was left `busy`, `no-prompt`, `draft`
-    or `unknown` — the things a rerun may change — and 0 otherwise; `not-running`, `elsewhere` and
-    `unsupported` are standing facts and leave the code alone, as 0068's `gone` does.
-  - **`--json`** emits `sessionRestartShape` for the single verb and `sessionRestartAllShape` for
+    `unknown` or `no-history` — the things a rerun may change — and 0 otherwise; `not-running`,
+    `elsewhere` and `unsupported` are standing facts and leave the code alone, as 0068's `gone`
+    does.
+  - **`--json`** emits `sessionRestartOneShape` for the single verb and `sessionRestartAllShape` for
     the sweep (shapes in _Mechanisms_); `ward schema session restart` is their union, told apart by
     `sessions`, as 0068 did for `session resume`.
   - **Flag refusals**, before anything is read: an ID beside `--all`; neither; `--go` or `--floor`
     without `--all`.
-  - **The run's environment** gains `PI_PROGRAM_STATUS=1` for pi runs, so pi reports its state
-    without waiting on a support query a host may not answer.
+  - **A restart that ended the run and could not bring it back** — its record could not be written,
+    or the relaunch failed — says so with `ward session resume ID` (`resume-failed` is on the trail
+    when the record was written), and a helper's notice names the same command.
+  - **Test seams**, read from the environment like `WARD_LOCK_TIMEOUT_MS`:
+    `WARD_RESTART_EXIT_WAIT_MS`, `WARD_RESTART_GRACE_MS`, and `WARD_RESTART_HELPER` (the program a
+    helper runs Ward with).
   - **The workspace's `AGENTS.md`** gains one bullet under _Detached sessions_, which says the
     harness is upgraded by hand first; the outgoing default goes in the lineage.
 - **Deferred:**
@@ -137,7 +145,10 @@ restarting the run the caller itself stands in.
     screen reader in its adapter and its busy screen was not measured (a turn needs a model, and
     none was reachable offline). Safe to defer because a pi session reads `unsupported` on a host
     without program status, and is refused by name with its manual path (`/quit` in its window, then
-    `ward session attach ID`); on a host with program status it needs nothing more.
+    `ward session attach ID`); on a host with program status it needs nothing more. Setting
+    `PI_PROGRAM_STATUS=1` in a pi run's environment waits for that technique too (build log): on
+    tmux 3.8 the reports go nowhere, and in a foreground terminal that does not know the sequence
+    they are bytes it may draw.
   - **Waiting for another session's turn to end.** Refused, not waited for (_Decisions_). Safe to
     defer for good: the sweep is rerun at the human's pace, and its plan shows who is busy.
   - **Foreground runs.** Ward cannot type into a terminal it does not own. Safe to defer because
@@ -393,12 +404,14 @@ flags, the refusals between them, and the two renderings.
   outcome but `restarted` it writes the restart notice before it exits. A `self` row in a sweep is
   scheduled the same way after every other row has been enacted, so the caller sees every other
   outcome before it ends its turn.
-- **Shapes.** `sessionRestartShape`:
-  `{ session, outcome: restarted | scheduled, window: { group,
-  window, inPlace }, signal: program-status | screen }`.
-  `sessionRestartAllShape`:
-  `{ enacted,
-  sessions: [{ id, floor, attending, step, signal?, outcome?, reason? }], unhosted }`.
+- **Shapes.** One row shape serves both forms:
+  `{ id, scope, purpose, floor, coordinator,
+  attending, step, detail, signal?, outcome?, refusedAt?, reason?, window?: { group, window,
+  inPlace } }`
+  — `sessionRestartOneShape` is that row; `sessionRestartAllShape` is
+  `{ machine,
+  enacted, kind, floor?, sessions: [row], notHosted, outside }`. `refusedAt` is the
+  step a row was stopped at under the lock, which can differ from the plan's (`draft`, `timeout`).
   `signal` says which technique decided the row, which is what the comparison in real use reads.
 
 ### Test plan

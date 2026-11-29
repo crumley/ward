@@ -441,6 +441,7 @@ export function normalize(
       .join(SCRATCH)
       .replace(socketRe, SOCKET)
       .replace(EPOCH, '1')
+      .replace(DEAD_AT, '$1<date>)')
       .replace(ID, (whole) => ids.get(whole) ?? whole);
   const out: Step[] = [];
   for (const step of steps) {
@@ -482,6 +483,13 @@ function isScreenRead(argv: readonly string[]): boolean {
 }
 
 /** A tmux session's creation time: seconds since the epoch, as tmux prints them. */
+/**
+ * The line tmux draws over a kept, dead pane names the time it died
+ * (`Pane is dead (status 0, Sat Nov 28 20:47:22 2026)`): a wall clock, kept
+ * as `<date>` (design/0091-session-restart/, whose held pane is read).
+ */
+const DEAD_AT = /(Pane is dead \([^,)]*, )[^)]*\)/g;
+
 const EPOCH = /\b1[6-9]\d{8}\b/g;
 
 /** An id tmux hands out: `@N` a window, `%N` a pane, `$N` a session. */

@@ -199,8 +199,13 @@ export function locateClaudeRun(
 }
 
 /** Claude Code as a harness adapter — the seam's surface, over the functions above. */
-/** A full-width rule, as Claude Code draws above and below its input line. */
-const INPUT_RULE = /^[─━]{8,}$/;
+/**
+ * A full-width rule, as Claude Code draws above and below its input line —
+ * the upper one carrying the session's name near its right end when the run
+ * was given one (`──── ws coord ─`, measured on 2.1.332 with `--name`, which
+ * every hosted run has since design/0078-task-named-windows/).
+ */
+const INPUT_RULE = /^[─━]{8,}(?: \S(?:.*\S)? [─━]{1,8})?$/u;
 
 /** The most rows an input line is read across — a typed notice wraps onto a few. */
 const INPUT_ROWS_MAX = 8;
