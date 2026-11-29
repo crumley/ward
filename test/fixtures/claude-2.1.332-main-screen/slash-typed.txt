@@ -1,0 +1,57 @@
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/probe/work
+
+
+❯ hello
+
+⏺ ok
+
+✻ Brewed for 0s · done 10:31 AM
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────── f7 main332 ─
+❯ /
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ /add-dir                    Add a working directory
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+    /bug                        Report a bug or share your session
+    /cd                         Move this session to a new working directory
+    /clear                      Start a new session with empty context; loops carry over, and the old one stays in /resume
+    /color                      Set the prompt bar color for this session
+    /compact                    Free up context by summarizing the conversation so far
+    /config                     Open settings
+    /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+    /diff                       Toggle the diff panel showing uncommitted changes
+    /effort                     Set the model's effort level
+    /exit                       Exit the CLI
+    /export                     Export this session to a file or clipboard
+    /fast                       Toggle fast mode (Opus 5.5)
+    /feedback                   Send feedback to Anthropic or report a bug
+    /focus                      Toggle focus view: just your prompt, summary, and response
+    /fork                       Copy this conversation into a new background session and keep working here
+    /goal                       Set a goal Claude checks before stopping
+    /help                       Show help and available commands
+    /hooks                      View hook configurations for tool events
+    /ide                        Manage IDE integrations and show status
+    /keybindings                Open your keyboard shortcuts file
+    ↓ 53 more
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

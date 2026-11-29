@@ -255,7 +255,9 @@ instead of in the foreground.
   Upgrade the harness first, by whatever installs it here. The restart then ends the live run
   cleanly — the harness's own exit typed at its idle prompt — and starts the same conversation
   again in the same window (the attending stays window 1). A run in the middle of a turn, at a
-  question, or with a draft on its line is refused, never waited for: try again when it is idle.
+  question, or with a draft on its line is refused, never waited for: try again when it is idle. So
+  is a run holding background work its exit would stop (a shell, an agent): Ward never stops it, so
+  finish or stop that work in its window first. A refused restart leaves the prompt as it was.
   \`--all\` plans the sweep and restarts nothing; \`--go\` restarts every idle hosted run, one
   after another. Asked from inside the run being restarted, it is handed to a helper and happens
   once that turn ends — so end it; if the turn does not end within 30 s the restart is withheld,

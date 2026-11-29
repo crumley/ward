@@ -1,0 +1,56 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+⏺ The pending upgrade raises the format and delivers the new guidance to every session.
+
+✻ Cogitated for 14s · done 10:01 AM
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────── f7 ward-development ─
+❯ /exit
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                             Exit the CLI
+    /context                          Visualize current context usage as a colored grid
+    /usage-credits                    Configure usage credits or request them from your admin when you hit a limit
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

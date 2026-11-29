@@ -13,7 +13,7 @@
 // that hosts sessions itself) is one more implementation of this interface
 // beside src/host/tmux.ts, selected by `agent.host`, and the Ward side does
 // not change.
-import type { InputLine } from '../harness/adapter.ts';
+import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import type { HostedKind } from '../store/types.ts';
 import type { FloorColor } from '../theme/palette.ts';
 
@@ -329,18 +329,50 @@ export interface TypeRequest {
  * Why a line was withheld, where the caller acts on the reason: the screen
  * shows no input line (`no-prompt`), the `ready` check said the run is busy
  * (`busy`), or the line already held someone's words and was put back
- * (`draft`). Absent for every other reason.
+ * (`draft`). Absent for every other reason — a line typed and taken back
+ * because it did not read back as one to submit says so in its reason.
  */
 export type WithheldWhy = 'no-prompt' | 'busy' | 'draft';
 
 export type TypeResult =
   /** Typed, seen alone on the input line, and submitted. */
   | { readonly outcome: 'typed' }
-  /** Not typed, or typed and taken back: the run is as it was. */
+  /**
+   * Not typed, or typed and taken back — erased, and the line seen as it was
+   * (design/0102-restart-at-real-prompts/): the run is as it was.
+   */
   | { readonly outcome: 'withheld'; readonly reason: string; readonly why?: WithheldWhy }
   /** No such window, or no server: nothing to type into. */
   | { readonly outcome: 'absent' }
-  /** The host could not say what happened; `reason` says what may be left behind. */
+  /**
+   * The host could not say what happened, or typed and could not take it back;
+   * `reason` says what may be left behind.
+   */
+  | { readonly outcome: 'unknown'; readonly reason: string };
+
+/**
+ * A question on a session's run screen to dismiss with one key
+ * (design/0102-restart-at-real-prompts/): the key goes only while the rows the
+ * question stands on read as they did when it was recognized.
+ */
+export interface DismissRequest {
+  readonly window: string;
+  /** The session the window must still be tagged with. */
+  readonly session: string;
+  /** The key that dismisses the question — the harness's cancel key, never Enter. */
+  readonly key: 'Escape';
+  /** Recognizes the question on a screenful: the rows it stands on, or null. */
+  readonly question: (screen: string) => ExitQuestion | null;
+}
+
+export type DismissResult =
+  /** The key went while the question stood, and the question is gone. */
+  | { readonly outcome: 'dismissed' }
+  /** No such question on the screen: no key was sent. */
+  | { readonly outcome: 'none' }
+  /** The window or its run is gone. */
+  | { readonly outcome: 'absent' }
+  /** The key was held back, or went and the question stayed: `reason` says which. */
   | { readonly outcome: 'unknown'; readonly reason: string };
 
 /** One read of a session's run screen: what it shows, or why there is none. */
@@ -415,6 +447,14 @@ export interface SessionHost {
    * showing an input line is never sent the submitting key. Never throws.
    */
   typeLine(request: TypeRequest): TypeResult;
+  /**
+   * Dismiss the question a session's run shows with its cancel key
+   * (design/0102-restart-at-real-prompts/) — only in a window still tagged with
+   * `session`, whose run is alive, and only while the question's rows still
+   * read as recognized; then see the question gone. Never sends Enter. Never
+   * throws.
+   */
+  dismiss(request: DismissRequest): DismissResult;
   /**
    * Bring names and titles up to date in place: rename each group to the name
    * wanted (left as it is when another group already wears that name), title

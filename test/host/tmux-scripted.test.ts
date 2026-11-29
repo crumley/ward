@@ -12,7 +12,7 @@
 // - the mechanism itself: a host that strays from its script, or stops short
 //   of it, fails naming the step; the normalizer.
 import { describe, expect, test } from 'bun:test';
-import { claudeInputLine } from '../../src/harness/claude.ts';
+import { claudeExitQuestion, claudeInputLine } from '../../src/harness/claude.ts';
 import type { SessionHost } from '../../src/host/host.ts';
 import {
   attachViewArgv,
@@ -24,6 +24,7 @@ import {
   enterArgv,
   eraseArgv,
   HELD,
+  keyWhileArgv,
   killWindowArgv,
   leftViewsArgv,
   listGroupsArgv,
@@ -302,6 +303,8 @@ describe('typeLine', () => {
     call(windowRunArgv('@2'), { stdout: '@2\ttarget\t%1\n' }),
     call(paneStateArgv('%1'), { stdout: '@2\t0\t0\n' }),
   ];
+  // The run's pane read again, alive, where its line is still seen after the key.
+  const alive = (): Step => call(paneStateArgv('%1'), { stdout: '@2\t0\t0\n' });
   // A screen read, answered again for as long as the host keeps asking.
   const capture = (screen: string): Step => call(['-u', ...captureArgv('%1')], { stdout: screen });
   // The guarded key over the reading of `screen`, and what tmux said it did.
@@ -368,7 +371,9 @@ describe('typeLine', () => {
       [...tagged(), capture(prompt('')), call(typeArgv('%1', TEXT)), capture(prompt('goodbye'))],
       {
         outcome: 'unknown',
-        reason: 'its input line did not read back as typed — not submitted; the text may remain',
+        reason:
+          'its input line did not read back as typed — not submitted; ' +
+          'the typed text may remain on its input line',
       },
       20,
     ],
@@ -383,7 +388,9 @@ describe('typeLine', () => {
       ],
       {
         outcome: 'unknown',
-        reason: 'its input line did not read back as typed — not submitted; the text may remain',
+        reason:
+          'its input line did not read back as typed — not submitted; ' +
+          'the typed text may remain on its input line',
       },
       20,
     ],
@@ -399,7 +406,9 @@ describe('typeLine', () => {
       ],
       {
         outcome: 'unknown',
-        reason: 'its input line did not read back as typed — not submitted; the text may remain',
+        reason:
+          'its input line did not read back as typed — not submitted; ' +
+          'the typed text may remain on its input line',
       },
       40,
     ],
@@ -422,10 +431,23 @@ describe('typeLine', () => {
         call(typeArgv('%1', TEXT)),
         capture(prompt(TEXT)),
         submit(prompt(TEXT)),
-        capture(prompt(TEXT)),
+        ...Array.from({ length: 21 }, () => [capture(prompt(TEXT)), alive()]).flat(),
       ],
       { outcome: 'unknown', reason: 'typed and submitted, but the line is still there' },
       20,
+    ],
+    [
+      'the line still reads in the pane its run left dead (0102): typed',
+      [
+        ...tagged(),
+        capture(prompt('')),
+        call(typeArgv('%1', TEXT)),
+        capture(prompt(TEXT)),
+        submit(prompt(TEXT)),
+        capture(prompt(TEXT)),
+        call(paneStateArgv('%1'), { stdout: '@2\t1\t0\n' }),
+      ],
+      { outcome: 'typed' },
     ],
     [
       'tmux holds the key back: a question took the screen after the read-back',
@@ -467,18 +489,74 @@ describe('typeLine', () => {
         capture(prompt('')),
         call(typeArgv('%1', TEXT)),
         capture(prompt(TEXT)),
-        ...Array.from({ length: 21 }, () => [
-          submit(prompt(TEXT), HELD),
-          capture(prompt(TEXT)),
-        ]).flat(),
-      ].slice(0, -1),
+        ...Array.from({ length: 21 }, () => [submit(prompt(TEXT), HELD), capture(prompt(TEXT))])
+          .flat()
+          .slice(0, -1),
+        // Not submitted, so taken back (0102): erased, and the line seen empty.
+        call(eraseArgv('%1', TEXT.length)),
+        capture(prompt('')),
+      ],
+      {
+        outcome: 'withheld',
+        reason:
+          'its screen changed before the line could be submitted — not submitted, and taken back',
+      },
+      20,
+    ],
+    // design/0102-restart-at-real-prompts/: a line that reads back with a
+    // slash menu open against it is never submitted — Enter would take the
+    // menu's highlighted entry — and is taken back.
+    [
+      'a menu stays open against the line: taken back, its placeholder read as empty',
+      [
+        ...tagged(),
+        capture(prompt('')),
+        call(typeArgv('%1', TEXT)),
+        ...Array.from({ length: 21 }, () => capture(menu(TEXT))),
+        call(eraseArgv('%1', TEXT.length)),
+        capture(prompt('Try "fix lint errors"')),
+      ],
+      {
+        outcome: 'withheld',
+        reason: 'a menu stayed open against its input line — not submitted, and taken back',
+      },
+      20,
+    ],
+    [
+      'a menu stays open over a draft: put back as it was',
+      [
+        ...tagged(),
+        capture(prompt('draft')),
+        call(typeArgv('%1', TEXT)),
+        capture(menu(`draft ${TEXT}`)),
+        call(eraseArgv('%1', TEXT.length)),
+        capture(menu('draft')),
+      ],
+      {
+        outcome: 'withheld',
+        reason: 'its input line already held text — put back as it was',
+        why: 'draft',
+      },
+      20,
+    ],
+    [
+      'an erase that leaves part of the line is not believed',
+      [
+        ...tagged(),
+        capture(prompt('')),
+        call(typeArgv('%1', TEXT)),
+        capture(menu(TEXT)),
+        ...Array.from({ length: 20 }, () => capture(menu(TEXT))),
+        call(eraseArgv('%1', TEXT.length)),
+        ...Array.from({ length: 21 }, () => capture(prompt('he'))),
+      ],
       {
         outcome: 'unknown',
         reason:
-          'its screen changed before the line could be submitted — not submitted; ' +
+          'a menu stayed open against its input line — not submitted; ' +
           'the typed text may remain on its input line',
       },
-      20,
+      40,
     ],
     // A pane answers keys a moment after they are sent; under load the
     // host's first read can come before the answer, and it polls on. (The
@@ -508,6 +586,7 @@ describe('typeLine', () => {
         capture(prompt(TEXT)),
         submit(prompt(TEXT)),
         capture(prompt(TEXT)),
+        alive(),
         capture(prompt('')),
       ],
       { outcome: 'typed' },
@@ -548,6 +627,79 @@ describe('typeLine', () => {
     expect(type(host)).toEqual(expected);
     played.finish();
     // Each wait is bounded: 2s of 100ms polls, never longer.
+    expect(played.pauses).toBe(pauses);
+  });
+});
+
+// -- dismissing a question (design/0102-restart-at-real-prompts/) ---------------------
+
+describe('dismiss', () => {
+  const ASKED = [
+    RULE,
+    '  Background work is running',
+    '  The following will stop when you exit:',
+    '  shell · sleep 900',
+    '  ❯ 1. Exit and stop tasks',
+    '    2. Move to background and exit',
+    '    3. Stay',
+    '  Enter to confirm · Esc to cancel',
+    '',
+  ].join('\n');
+  const rowsOf = (screen: string) => {
+    const asked = claudeExitQuestion(screen);
+    if (asked === null) throw new Error('no question on that screen');
+    return asked.rows;
+  };
+  const dismiss = (host: SessionHost) =>
+    host.dismiss({ window: '@2', session: 'target', key: 'Escape', question: claudeExitQuestion });
+  const tagged = (): Step[] => [
+    call(windowRunArgv('@2'), { stdout: '@2\ttarget\t%1\n' }),
+    call(paneStateArgv('%1'), { stdout: '@2\t0\t0\n' }),
+  ];
+  const capture = (screen: string): Step => call(['-u', ...captureArgv('%1')], { stdout: screen });
+  const cancelling = (answer = SUBMITTED): Step =>
+    call(keyWhileArgv('%1', ASKED, rowsOf(ASKED), 'Escape'), { stdout: `${answer}\n` });
+
+  test('the cancel key is guarded as the submitting key is, and only the key differs', () => {
+    const rows = rowsOf(ASKED);
+    expect(keyWhileArgv('%1', ASKED, rows, 'Enter')).toEqual(submitArgv('%1', ASKED, rows));
+    expect(keyWhileArgv('%1', ASKED, rows, 'Escape')[5]).toBe(
+      `send-keys -t %1 Escape ; display-message -p ${SUBMITTED}`,
+    );
+  });
+
+  test.each<[string, Step[], ReturnType<SessionHost['dismiss']>, number?]>([
+    ['no question on the screen: no key', [...tagged(), capture(prompt(''))], { outcome: 'none' }],
+    [
+      'the question, cancelled: gone from the screen',
+      [...tagged(), capture(ASKED), cancelling(), capture(prompt(''))],
+      { outcome: 'dismissed' },
+    ],
+    [
+      'tmux holds the key back: the screen moved',
+      [...tagged(), capture(ASKED), cancelling(HELD)],
+      { outcome: 'unknown', reason: 'its screen changed before the key could go' },
+    ],
+    [
+      'the key went and the question stayed',
+      [
+        ...tagged(),
+        capture(ASKED),
+        cancelling(),
+        ...Array.from({ length: 20 }, () => capture(ASKED)),
+      ],
+      { outcome: 'unknown', reason: 'Escape was sent and the question stayed' },
+      20,
+    ],
+    [
+      'the window is gone',
+      [call(windowRunArgv('@2'), { exit: 1, stderr: "can't find window: @2" })],
+      { outcome: 'absent' },
+    ],
+  ])('%s', (_, steps, expected, pauses = 0) => {
+    const { host, played } = scripted(steps);
+    expect(dismiss(host)).toEqual(expected);
+    played.finish();
     expect(played.pauses).toBe(pauses);
   });
 });
@@ -826,6 +978,11 @@ const SEEN = new Set(
 /** A screen with the stand-in's input line holding `text`. */
 function prompt(text: string, status = 'stub status'): string {
   return `${RULE}\n❯ ${text}\n${RULE}\n  ${status}\n${'\n'.repeat(36)}`;
+}
+
+/** A screen with the input line holding `text` and Claude Code's slash menu open beneath it. */
+function menu(text: string): string {
+  return `${RULE}\n❯ ${text}\n${RULE}\n  ❯ /exit   Exit the CLI\n    /context   Show the context\n${'\n'.repeat(35)}`;
 }
 
 /** The rows a screen's input line rests on, as the claude reader finds them. */

@@ -3,6 +3,8 @@
 // and records every request — what was placed, closed, viewed, and entered — so a test can assert what Ward ASKED of a host without a real one.
 import type {
   CloseResult,
+  DismissRequest,
+  DismissResult,
   FindResult,
   FoundWindow,
   HostCheck,
@@ -33,6 +35,8 @@ export interface FakeHost extends SessionHost {
   /** Every restamp asked: the group by name, and the floor it was stamped with. */
   readonly restamps: { group: string; floor: number }[];
   readonly typed: TypeRequest[];
+  /** Every `dismiss` asked. */
+  readonly dismissed: DismissRequest[];
   /** Every `lead` asked: the window, and the group it was moved to the front of. */
   readonly leads: { window: string; group: string }[];
   readonly finds: number;
@@ -65,9 +69,15 @@ export interface FakeHostOptions {
   readonly caller?: string;
   /**
    * What happens to a window once a line is typed into it: `exit` ends its run
-   * (status 0), as a harness given its exit line would; `stay` leaves it going.
+   * (status 0), as a harness given its exit line would; `stay` leaves it going;
+   * `ask` leaves it going with its screen showing `asked` — a question the
+   * exit raised — until a `dismiss` puts the screen back as it was.
    */
-  readonly onTyped?: 'exit' | 'stay';
+  readonly onTyped?: 'exit' | 'stay' | 'ask';
+  /** The screen an `ask` shows, whoever the session. */
+  readonly asked?: string;
+  /** What `dismiss` answers, when it finds the question — dismissed, when nothing is said. */
+  readonly dismissing?: DismissResult;
 }
 
 export function fakeHost(options: FakeHostOptions = {}): FakeHost {
@@ -78,6 +88,9 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
   const entered: View[] = [];
   const renames: RenameRequest[] = [];
   const typed: TypeRequest[] = [];
+  const dismissed: DismissRequest[] = [];
+  // Sessions whose screen shows the question an `ask` raised.
+  const asking = new Set<string>();
   const restamps: { group: string; floor: number }[] = [];
   // A restamp changes the stamp the group answers with, as a real host's would.
   const restamped = new Map<string, number>();
@@ -131,6 +144,7 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
     renames,
     restamps,
     typed,
+    dismissed,
     leads,
     holds,
     relaunched,
@@ -180,12 +194,20 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
       typed.push(request);
       const result = options.typing ?? { outcome: 'typed' };
       if (result.outcome === 'typed' && options.onTyped === 'exit') end(request.window);
+      if (result.outcome === 'typed' && options.onTyped === 'ask') asking.add(request.session);
+      return result;
+    },
+    dismiss(request: DismissRequest): DismissResult {
+      dismissed.push(request);
+      if (!asking.has(request.session)) return { outcome: 'none' };
+      const result = options.dismissing ?? { outcome: 'dismissed' };
+      if (result.outcome === 'dismissed') asking.delete(request.session);
       return result;
     },
     screen(window: string, session: string): ScreenResult {
       const own = windows.find((w) => w.window === window && w.tags.session === session);
       if (own === undefined || own.dead) return { outcome: 'absent', reason: 'no live run' };
-      const screen = options.screens?.[session];
+      const screen = asking.has(session) ? options.asked : options.screens?.[session];
       return screen === undefined
         ? { outcome: 'absent', reason: 'no screen' }
         : { outcome: 'read', screen };

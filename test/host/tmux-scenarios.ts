@@ -11,7 +11,7 @@
 // the transcript too. Waits go through `stage.waitFor`, which only a real
 // tmux needs.
 import { expect } from 'bun:test';
-import { claudeBusy, claudeInputLine } from '../../src/harness/claude.ts';
+import { claudeBusy, claudeExitQuestion, claudeInputLine } from '../../src/harness/claude.ts';
 import type { GroupIdentity, PlaceRequest, SessionHost } from '../../src/host/host.ts';
 import { eraseArgv, typeArgv } from '../../src/host/tmux.ts';
 import type { Scenario, Stage } from './scripted-tmux.ts';
@@ -118,6 +118,34 @@ export function questioning(stage: Stage): string[] {
       `printf '\\033[2J\\033[H${RULE}\\n Bash command\\n Do you want to proceed?\\n ❯ 1. Yes\\n   2. No\\n'`,
       'while IFS= read -r line; do',
       `  echo "$WARD_AGENT: $line" >> '${stage.scratch}/typed.log'`,
+      'done',
+    ].join('\n'),
+  );
+  return ['sh', stub];
+}
+
+/**
+ * A stand-in showing Claude Code's background-work question — the one `/exit`
+ * raises while background shells run (design/0102-restart-at-real-prompts/) —
+ * reading single keys: Escape cancels it and draws the prompt again, logged as
+ * `cancelled`; any other key is logged as what it would have taken.
+ */
+export function askingToStop(stage: Stage): string[] {
+  const stub = stage.stub(
+    'asking-to-stop',
+    [
+      `rule='${RULE}'`,
+      "q='  Background work is running\\n  The following will stop when you exit:\\n  shell · sleep 900\\n  ❯ 1. Exit and stop tasks\\n    2. Move to background and exit\\n    3. Stay\\n  Enter to confirm · Esc to cancel\\n'",
+      `printf "\\033[2J\\033[H%s\\n$q" "$rule"`,
+      'stty -icanon -echo min 1',
+      'while :; do',
+      '  c=$(dd bs=1 count=1 2>/dev/null | od -An -c | tr -d " ")',
+      '  if [ "$c" = "033" ]; then',
+      `    echo cancelled >> '${stage.scratch}/typed.log'`,
+      `    printf '\\033[2J\\033[H%s\\n❯ \\n%s\\n  stub status\\n\\033[2;3H' "$rule" "$rule"`,
+      '  else',
+      `    echo "key $c" >> '${stage.scratch}/typed.log'`,
+      '  fi',
       'done',
     ].join('\n'),
   );
@@ -950,6 +978,47 @@ export const SCENARIOS: readonly Scenario[] = [
       expect(stage.tmux('display-message', '-p', '-t', target.window, '#{pane_dead}').trim()).toBe(
         '0',
       );
+    },
+  },
+  {
+    // design/0102-restart-at-real-prompts/: the background-work question an
+    // exit raised is dismissed with Escape alone, guarded as the submitting
+    // key is, and seen gone; a screen without it is sent no key.
+    name: 'dismissing-a-question',
+    run(stage) {
+      const host = stage.host();
+      host.prepare();
+      const target = host.place(request(stage, 'target', { command: askingToStop(stage) }));
+      const pane = windowOption(stage, target.window, '@ward_pane');
+      const screen = () => stage.peek('capture-pane', '-p', '-t', pane);
+      stage.waitFor('the question', () => claudeExitQuestion(screen()) !== null);
+      stage.settleAfter(
+        (argv) => argv[0] === 'if-shell' && argv.some((word) => word.includes(' Escape')),
+        () => claudeInputLine(screen()) !== null,
+      );
+      const dismiss = () =>
+        host.dismiss({
+          window: target.window,
+          session: 'target',
+          key: 'Escape',
+          question: claudeExitQuestion,
+        });
+      expect(dismiss()).toEqual({ outcome: 'dismissed' });
+      stage.waitFor('the cancel to be read', () => stage.read('typed.log') !== '');
+      if (stage.live) expect(stage.read('typed.log')).toBe('cancelled\n');
+      expect(claudeInputLine(stage.tmux('capture-pane', '-p', '-t', pane))?.text).toBe('');
+      // Nothing left to dismiss: no key is sent.
+      expect(dismiss()).toEqual({ outcome: 'none' });
+      // Another session's tag is no question of this one.
+      expect(
+        host.dismiss({
+          window: target.window,
+          session: 'someone-else',
+          key: 'Escape',
+          question: claudeExitQuestion,
+        }),
+      ).toEqual({ outcome: 'absent' });
+      if (stage.live) expect(stage.read('typed.log')).toBe('cancelled\n');
     },
   },
   {

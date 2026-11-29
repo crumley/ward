@@ -1,0 +1,57 @@
+ ▐▛███▛█   Claude Code v2.1.325
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/probe/work
+
+
+❯ hello
+
+⏺ ok
+
+✻ Brewed for 0s · done 10:31 AM
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────── f7 main325 ─
+❯ 
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 | medium | Ctx 13% | $1.00                                Update available! Run: brew upgrade claude-code@latest
+  11111111-1111-4111-8111-111111111111 | …/work                                                                        /rc
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                       tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

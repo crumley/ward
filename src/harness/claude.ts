@@ -19,6 +19,7 @@ import { homeDir } from '../global/paths.ts';
 import {
   type CommandSource,
   type Env,
+  type ExitQuestion,
   flag,
   type HarnessAdapter,
   type HarnessCommand,
@@ -278,6 +279,37 @@ const INPUT_ROWS_MAX = 8;
 const BELOW_INPUT_MAX = 6;
 
 /**
+ * One row of Claude Code's slash-command menu (design/0102-restart-at-real-prompts/):
+ * a command, indented two columns and led by the mark of the highlighted entry
+ * or by two spaces in its place — a description's wrapped continuation, or
+ * the menu's scroll hint (`↓ 53 more`).
+ * Measured on 2.1.325 and 2.1.332 in both renderers: the main-screen renderer
+ * draws the menu beneath the input line, in place of the status rows; the
+ * fullscreen renderer draws it above the upper rule.
+ */
+const MENU_ROW = /^ {2}(?:❯ | {2})\/\S/u;
+const MENU_MORE = /^ {4}[↑↓] \d+ more$/u;
+/** A description too long for its row wraps onto the next, indented past the command column. */
+const MENU_WRAP = /^ {6,}\S/u;
+const MENU_HIGHLIGHT = /^ {2}❯ /u;
+/** The most rows the menu takes: it shows a screenful of commands and a scroll hint. */
+const MENU_ROWS_MAX = 40;
+
+const isMenuRow = (row: string): boolean =>
+  MENU_ROW.test(row) || MENU_MORE.test(row) || MENU_WRAP.test(row);
+
+/** Rows that are a slash-command menu and nothing else: one highlighted entry among them. */
+function isMenu(rows: readonly string[]): boolean {
+  return (
+    rows.length > 0 &&
+    rows.length <= MENU_ROWS_MAX &&
+    MENU_ROW.test(rows[0] ?? '') &&
+    rows.every(isMenuRow) &&
+    rows.filter((row) => MENU_HIGHLIGHT.test(row)).length === 1
+  );
+}
+
+/**
  * What Claude Code's input line holds, from a screenful of it
  * (design/0067-floor-dispatch/): the rows between the last two full-width
  * rules on the screen, when the first of them opens with the prompt mark, any
@@ -292,13 +324,20 @@ const BELOW_INPUT_MAX = 6;
  * screen is the input line's, and nothing above it, where the transcript
  * scrolls while a turn runs (design/0076-tmux-remaining-races/).
  *
+ * A slash-command menu open against the line — beneath it, where the
+ * main-screen renderer puts it in place of the status rows, or right above
+ * the upper rule, where the fullscreen renderer does — still reads as the
+ * line, marked `completing`: Enter there takes the menu's highlighted entry,
+ * so such a line is read (to be taken back) and never submitted
+ * (design/0102-restart-at-real-prompts/).
+ *
  * Null for every screen that is not that one. A permission question is drawn
  * under ONE rule with its options beneath — no second rule, no prompt mark at
  * the left edge — and so are the trust question at startup and the pickers:
  * each is a screen where Enter answers a question rather than sending a
- * message. Measured against Claude Code 2.1.325; a later layout that draws
- * the line differently reads as null, which withholds a notice and loses
- * nothing.
+ * message. Measured against Claude Code 2.1.325 and 2.1.332; a later layout
+ * that draws the line differently reads as null, which withholds a notice
+ * and loses nothing.
  */
 export function claudeInputLine(screen: string): InputLine | null {
   const rows = screen.split('\n').map((row) => row.replace(/\s+$/u, ''));
@@ -313,31 +352,106 @@ export function claudeInputLine(screen: string): InputLine | null {
   // the rules is a transcript that happens to sit between two of them.
   if (box.slice(1).some((row) => !/^ {2}\S/u.test(row))) return null;
   const below = rows.slice(lower + 1).filter((row) => row !== '');
+  const menuBelow = isMenu(below);
   // Beneath the line is the status area and nothing else: a question's
   // options are longer, and carry the mark that says which one Enter takes.
-  if (below.length > BELOW_INPUT_MAX || below.some((row) => row.includes('❯'))) return null;
+  if (!menuBelow && (below.length > BELOW_INPUT_MAX || below.some((row) => row.includes('❯')))) {
+    return null;
+  }
+  let top = upper;
+  while (top > 0 && isMenuRow(rows[top - 1] ?? '')) top -= 1;
+  const menuAbove = top < upper && isMenu(rows.slice(top, upper));
   const text = box
     .map((row, index) => (index === 0 ? row.slice(1) : row).trim())
     .filter((row) => row !== '')
     .join(' ');
   const status = rows.slice(lower + 1).findLastIndex((row) => row !== '');
-  return { text, rows: { first: upper, last: lower + 1 + status } };
+  const read = { text, rows: { first: upper, last: lower + 1 + status } };
+  return menuBelow || menuAbove ? { ...read, completing: true } : read;
 }
 
 /**
- * Whether Claude Code is in the middle of a turn (design/0091-session-restart/):
- * its status rows beneath the input line end `· esc to interrupt` while a
- * turn runs — streaming, thinking, or running a tool — and drop the clause at
- * rest. Measured on 2.1.332. Typing hides it (the slash menu replaces the
- * status row), so it is read only off a screen nothing has been typed into.
- * A screen with no input line is not read as busy here: it is the caller's
- * `no-prompt`, a question waiting on its human.
+ * Claude Code's spinner row, drawn just above its input line while a turn
+ * runs: a glyph, a word ending in an ellipsis, and its timer
+ * (`✳ Churning… (2s · ↓ 2 tokens)`). At rest the same place says what the
+ * turn took (`✻ Worked for 0s · done 10:34 AM`), with no ellipsis.
+ */
+const SPINNER = /^[^\s\p{L}\p{N}] \p{L}[^\s…]*…(?:\s|$)/u;
+/** How many non-blank rows above the input line are looked at for the spinner. */
+const SPINNER_ROWS = 4;
+
+/**
+ * Whether Claude Code is in the middle of a turn (design/0091-session-restart/,
+ * design/0102-restart-at-real-prompts/): either of two marks, since a build
+ * may draw one without the other. Its status rows beneath the input line end
+ * `· esc to interrupt` (2.1.332), and its spinner row stands just above the
+ * line (2.1.325 and 2.1.332 — 2.1.325's main-screen renderer draws no
+ * clause, so the spinner is its only mark). Typing hides the clause (the
+ * slash menu replaces the status rows), so it is read only off a screen
+ * nothing has been typed into. A screen with no input line is not read as
+ * busy here: it is the caller's `no-prompt`, a question waiting on its human.
  */
 export function claudeBusy(screen: string): boolean {
   const read = claudeInputLine(screen);
   if (read === null) return false;
-  const rows = screen.split('\n').slice(read.rows.first, read.rows.last + 1);
-  return rows.some((row) => /\besc to interrupt\b/u.test(row));
+  const all = screen.split('\n');
+  const rows = all.slice(read.rows.first, read.rows.last + 1);
+  if (rows.some((row) => /\besc to interrupt\b/u.test(row))) return true;
+  const above = all
+    .slice(0, read.rows.first)
+    .map((row) => row.replace(/\s+$/u, ''))
+    .filter((row) => row !== '' && !isMenuRow(row))
+    .slice(-SPINNER_ROWS);
+  return above.some((row) => SPINNER.test(row));
+}
+
+/**
+ * The background work Claude Code's status rows name
+ * (design/0102-restart-at-real-prompts/): `· 1 shell`, `· 2 shells`, and the
+ * `↓ to manage` hint it shows whenever a background shell or agent is held.
+ * Measured on 2.1.325 and 2.1.332, both renderers. Null when none is named.
+ */
+export function claudeBackgroundWork(screen: string): string | null {
+  const read = claudeInputLine(screen);
+  if (read === null) return null;
+  const all = screen.split('\n').map((row) => row.replace(/\s+$/u, ''));
+  const lower = all.findLastIndex((row, index) => index <= read.rows.last && INPUT_RULE.test(row));
+  const status = all.slice(lower + 1, read.rows.last + 1).join('\n');
+  const counted = status.match(/\b\d+ (?:shells?|agents?|tasks?)\b/gu);
+  if (counted !== null) return counted.join(', ');
+  return /↓ to manage\b/u.test(status) ? 'background tasks' : null;
+}
+
+/** How far below its heading the exit question's cancel hint may stand. */
+const EXIT_QUESTION_ROWS = 16;
+
+/**
+ * The question Claude Code asks when `/exit` is submitted while background
+ * work runs (design/0102-restart-at-real-prompts/), measured on 2.1.325 and
+ * 2.1.332 in both renderers:
+ *
+ *     Background work is running
+ *     The following will stop when you exit:
+ *     shell · sleep 900
+ *     ❯ 1. Exit and stop tasks
+ *       2. Move to background and exit
+ *       3. Stay
+ *     Enter to confirm · Esc to cancel
+ *
+ * Enter takes the highlighted "Exit and stop tasks"; Esc cancels and leaves
+ * the run at its prompt with every task still running.
+ */
+export function claudeExitQuestion(screen: string): ExitQuestion | null {
+  const rows = screen.split('\n').map((row) => row.replace(/\s+$/u, ''));
+  const first = rows.findLastIndex((row) => /^\s*Background work is running$/u.test(row));
+  if (first === -1) return null;
+  const tail = rows.slice(first, first + EXIT_QUESTION_ROWS);
+  const end = tail.findIndex((row) => /\bEsc to cancel\b/u.test(row));
+  if (end === -1) return null;
+  const body = tail.slice(0, end + 1);
+  if (!body.some((row) => /\bStay$/u.test(row))) return null;
+  const stopping = body.map((row) => row.trim()).filter((row) => /^\S+ · \S/u.test(row));
+  return { rows: { first, last: first + end }, stopping };
 }
 
 export const claudeAdapter: HarnessAdapter = {
@@ -356,6 +470,13 @@ export const claudeAdapter: HarnessAdapter = {
   locate: locateClaudeRun,
   readableHistory: claudeReadableHistory,
   inputLine: claudeInputLine,
-  exitLine: '/exit',
+  // The trailing space completes the command's name, so the slash-command
+  // menu that `/exit` alone raises never stands open when Enter goes
+  // (design/0102-restart-at-real-prompts/): Enter then sends the line as typed
+  // — measured on 2.1.325 and 2.1.332, both renderers, exit 0.
+  exitLine: '/exit ',
   busy: claudeBusy,
+  backgroundWork: claudeBackgroundWork,
+  exitQuestion: claudeExitQuestion,
+  cancelKey: 'Escape',
 };

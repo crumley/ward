@@ -4,7 +4,10 @@
 > conversation again in the same window, so the run is on whatever harness build is installed now;
 > `--all` does the same for every live hosted run.
 >
-> **Status:** built — awaiting review · **Started:** 2026-11-28
+> **Status:** built — awaiting review; partly superseded by
+> [`0102-restart-at-real-prompts/`](../0102-restart-at-real-prompts/README.md) (the exit line, the
+> screen readers, a withheld line's take-back, and the background-work question) · **Started:**
+> 2026-11-28
 
 A running harness never picks up a newer binary. The process keeps the build it started with in
 memory, even after the package manager has replaced it on disk: on the development machine a floor's
