@@ -60,7 +60,7 @@ test('the noun/verb tree completes itself — the commands, from the parser', as
       'schema',
     ]),
   );
-  expect(await words(['w'])).toEqual(['workspace', 'worktree']);
+  expect(await words(['w'])).toEqual(['whoami', 'worktree', 'workspace']);
 });
 
 test('task-addressed verbs complete to OPEN task codes, the slug as the cue', async () => {

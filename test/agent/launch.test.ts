@@ -12,8 +12,9 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { AT_START_COMMAND } from '../../src/agent/at-start.ts';
 import { sessionLocateShape, sessionMutationShape } from '../../src/cli/schema.ts';
-import { KEEP_DESCRIPTIVE_TITLE, mungeCwd } from '../../src/harness/claude.ts';
+import { claudeSettings, KEEP_DESCRIPTIVE_TITLE, mungeCwd } from '../../src/harness/claude.ts';
 import { readDocument, writeDocument } from '../../src/store/document.ts';
 import { type SessionRecord, workspaceRecordType } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
@@ -30,7 +31,14 @@ import {
 import { preparedWorkspace } from '../prepared.ts';
 
 /** Ward's name flags for a run (design/0078-task-named-windows/). */
-const named = (name: string) => ['--name', name, '--settings', KEEP_DESCRIPTIVE_TITLE];
+// A launched run's name, then the one `--settings` Ward passes it: the title
+// setting and the at-start command (design/0106-whoami-at-start/).
+const named = (name: string) => [
+  '--name',
+  name,
+  '--settings',
+  claudeSettings(name, AT_START_COMMAND) ?? '',
+];
 const wsName = () => `ws-${caseId}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -138,6 +146,34 @@ test('the resolved configuration becomes the argv — absent keys omit their fla
   const unconfigured = (await readSessions(ws, ''))[1];
   expect(unconfigured?.model).toBeUndefined(); // nothing chosen, nothing recorded
   expect(unconfigured?.effort).toBeUndefined();
+});
+
+test('whoami.atStart: false — the run is passed its name and the title setting, and no hook', async () => {
+  // The preference is the global configuration's (design/0106-whoami-at-start/).
+  mkdirSync(configHome, { recursive: true });
+  writeFileSync(
+    join(configHome, 'config.md'),
+    '---\ntype: ward-config\nwhoami:\n  atStart: false\n---\n',
+  );
+  expect(ward(['session', 'open', '--purpose', 'unshown']).exitCode).toBe(0);
+  const [run] = runs();
+  expect(run?.argv.slice(2)).toEqual([
+    '--name',
+    `${wsName()} coord`,
+    '--settings',
+    KEEP_DESCRIPTIVE_TITLE,
+  ]);
+  // And on by default: the one --settings carries the hook beside the title setting.
+  writeGlobalConfig(undefined);
+  expect(ward(['session', 'open', '--purpose', 'shown']).exitCode).toBe(0);
+  const settings = JSON.parse(runs()[1]?.argv.at(-1) ?? '{}');
+  expect(settings.terminalTitleFromRename).toBe(false);
+  expect(settings.hooks.SessionStart[0].hooks[0]).toEqual({
+    type: 'command',
+    command: AT_START_COMMAND,
+    timeout: 5,
+  });
+  expect(AT_START_COMMAND).toBe('ward whoami --at-start 2>/dev/null || true');
 });
 
 test("agent.command is how the harness is invoked here: its words first, then Ward's flags, then args", async () => {

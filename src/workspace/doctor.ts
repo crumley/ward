@@ -853,6 +853,7 @@ async function workspaceChecks(
   const agent = resolveAgentConfig({ workspace: record?.agent, global: config.agent });
   findings.push(agentConfigFinding(agent));
   findings.push(agentCommandFinding(root, agent));
+  findings.push(atStartFinding(config.whoami.atStart, agent));
   // The detached host joined against every session record
   // (design/0031-detached-session-hosting/): reported, never repaired.
   findings.push(...(await hostFindings(root, record?.id, agent.host)));
@@ -1019,6 +1020,56 @@ function sourceWord(provenance: Exclude<AgentProvenance, 'absent'>): string {
 
 function renderArgs(args: readonly string[]): string {
   return args.length === 0 ? 'none' : args.join(' ');
+}
+
+/**
+ * Whether a session Ward launches is shown `ward whoami` at its start
+ * (design/0106-whoami-at-start/), and what would stop it. Three ways it does
+ * not happen, each one a human can otherwise only discover by noticing an
+ * absence: the preference is off; the configured harness is one Ward cannot
+ * pass a command to yet; or `agent.args` carries a `--settings` of its own,
+ * which Claude Code reads in place of the one Ward passes — and with it goes
+ * the title setting a named run relies on (design/0078-task-named-windows/).
+ */
+function atStartFinding(on: boolean, agent: ResolvedAgentConfig): Finding {
+  const check = 'whoami at start';
+  const off = `whoami.atStart: false in ${globalConfigPath()}`;
+  if (!on) {
+    return {
+      check,
+      severity: 'info',
+      message: `off (${off}) — a launched session is not shown ward whoami, and asks for itself`,
+    };
+  }
+  const harness = agent.harness.provenance === 'absent' ? 'claude' : agent.harness.value;
+  if (harness !== 'claude') {
+    return {
+      check,
+      severity: 'info',
+      message:
+        `not passed to the ${harness} harness yet — a ${harness} session runs ward whoami ` +
+        'itself, as the workspace guidance asks',
+    };
+  }
+  const args = agent.args.provenance === 'absent' ? [] : agent.args.value;
+  if (args.some((arg) => arg === '--settings' || arg.startsWith('--settings='))) {
+    return {
+      check,
+      severity: 'warn',
+      message:
+        'agent.args passes --settings, and Claude Code reads only the last --settings it is ' +
+        'given: the settings Ward passes a run (ward whoami at start, and the title setting of ' +
+        'a named run) are dropped — move those settings into a settings file of your own, or ' +
+        'accept the loss',
+    };
+  }
+  return {
+    check,
+    severity: 'ok',
+    message:
+      'a session Ward launches is shown ward whoami when it starts, resumes, or loses its ' +
+      `earlier turns to a clear or a compaction — turn it off with ${off}`,
+  };
 }
 
 /**

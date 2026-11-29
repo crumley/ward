@@ -3,7 +3,7 @@
 // (intent/02-subsystems/07-human-shell.md): optique parses the noun/verb
 // tree, the workspace modules do the work, and this layer renders results.
 // See design/0001-dev-foundation/ and design/0002-store-and-workspace/.
-import { object, or } from '@optique/core/constructs';
+import { group, object, or } from '@optique/core/constructs';
 import { message } from '@optique/core/message';
 import { multiple, optional, withDefault } from '@optique/core/modifiers';
 import { argument, command, constant, option } from '@optique/core/primitives';
@@ -106,6 +106,14 @@ import { type Finding, runDoctor } from '../workspace/doctor.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
 import { type FloorMoveReport, renameFloor, renumberFloor } from '../workspace/floor-move.ts';
 import { type FloorsResolved, resolveFloorArgs } from '../workspace/floor-ref.ts';
+import {
+  describeInstalled,
+  GUIDE_SUMMARIES,
+  GUIDE_TOPICS,
+  type GuideTopic,
+  installedWorkspaceGuidance,
+  readGuide,
+} from '../workspace/guide.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import { discoverWorkspace } from '../workspace/layout.ts';
 import { closeCommand, rebaseCommand } from '../workspace/next.ts';
@@ -196,6 +204,7 @@ import {
   setTaskState,
 } from '../workspace/tasks.ts';
 import { selfServiceUpgrade, type UpgradeReport, upgradeWorkspace } from '../workspace/upgrade.ts';
+import { readWhoami } from '../workspace/whoami.ts';
 import {
   createWorkspaceWorktree,
   createWorktree,
@@ -218,6 +227,8 @@ import {
 import {
   contextJson,
   doctorJson,
+  guideIndexJson,
+  guideJson,
   printJson,
   projectClaimJson,
   projectIdentityJson,
@@ -251,6 +262,7 @@ import {
   taskMoveJson,
   taskMutationJson,
   taskShowJson,
+  whoamiJson,
   workspaceCreateJson,
   workspaceListJson,
   workspaceMergeJson,
@@ -277,6 +289,7 @@ import {
   workspaceIdentity,
 } from './suggest.ts';
 import { isMachineryInvocation, recordInvocation } from './telemetry.ts';
+import { atStartLead, PLAIN, whoamiLines } from './whoami.ts';
 
 // A declared agent gets deterministic output: no ANSI, whatever the terminal
 // or CI environment would otherwise negotiate (the §8 asymmetry — color is a
@@ -1089,7 +1102,7 @@ const worktree = command(
 // opens a session at WORKSPACE scope — or, with `--floor N`, at that floor's
 // (design/0051-floor-scope-sessions/) — and LAUNCHES the agent in it: Ward
 // assigns the handle before the process starts, so nothing is ever hand-copied
-// and nothing of Ward's lands in the agent's context. With a TASK it stays the
+// and the handle costs the agent's context nothing. With a TASK it stays the
 // record-only verb 0004 built (reading the handle from the harness run the
 // caller stands in); `--handle` is the record-only path at workspace and floor
 // scope, for a session Ward did not start.
@@ -1293,6 +1306,26 @@ const context = command(
   },
 );
 
+// Where the caller stands (design/0104-whoami/): the session its declaration
+// names, held against the record, with what waits on it. A read verb — no lock.
+const whoami = command(
+  'whoami',
+  object({
+    action: constant('whoami'),
+    // The form a harness runs for a session Ward launched
+    // (design/0106-whoami-at-start/): the same answer under one line saying
+    // what it is, nothing at all for a caller the record cannot vouch for,
+    // and never a failure.
+    atStart: option('--at-start', {
+      description: message`As a harness runs it when a session starts: silent unless the declared session is recorded, and never an error.`,
+    }),
+    json: jsonFlag(),
+  }),
+  {
+    brief: message`Where you stand: your session, checked against the record, its floor and task, and what waits on it.`,
+  },
+);
+
 // The record searched by content (design/0095-record-search/): a read verb —
 // no store lock — that refreshes the workspace's own qmd index, kept outside
 // the workspace, before it searches. Flags follow the precedent qmd
@@ -1312,6 +1345,21 @@ const search = command(
   }),
   {
     brief: message`Search the workspace record by content; hits name their task, floor, or session.`,
+  },
+);
+
+// The guidance this build ships (design/0105-guide/): read from the build,
+// so it matches the verbs the caller is about to run whatever the workspace's
+// installed copy says. Needs no workspace, like `schema`.
+const guide = command(
+  'guide',
+  object({
+    action: constant('guide'),
+    topic: optional(argument(choice([...GUIDE_TOPICS], { metavar: 'TOPIC' }))),
+    json: jsonFlag(),
+  }),
+  {
+    brief: message`The guidance this build ships, matched to its verbs — topics: workspace, floor, terms.`,
   },
 );
 
@@ -1337,19 +1385,11 @@ const version = object({
 });
 
 const cli = or(
-  workspace,
-  repo,
-  project,
-  reflection,
-  task,
-  worktree,
-  session,
-  status,
-  doctor,
-  context,
-  search,
-  schema,
-  shell,
+  group('Where things stand', or(status, whoami, doctor, search, context)),
+  group('Work', or(project, task, worktree, reflection)),
+  group('Sessions', session),
+  group('The workspace', or(workspace, repo, shell)),
+  group('Reference', or(guide, schema)),
   version,
 );
 
@@ -1983,8 +2023,14 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'context':
           await cmdContext(result.path, result.json);
           break;
+        case 'whoami':
+          await (result.atStart ? cmdWhoamiAtStart() : cmdWhoami(result.json));
+          break;
         case 'search':
           await cmdSearch(result.term, result.max, result.json);
+          break;
+        case 'guide':
+          await cmdGuide(result.topic, result.json);
           break;
         case 'schema':
           cmdSchema(result.verb);
@@ -2120,6 +2166,45 @@ async function cmdContext(path: string | undefined, json: boolean): Promise<void
     console.log(`  ${index + 1}. ${level.agents}${link}${state}  ${claude}`);
   });
   if (report.chain.length === 0) console.log(pc.dim('  no AGENTS.md on this path'));
+}
+
+/**
+ * `ward whoami` (design/0104-whoami/): the declared session, checked against
+ * the record, and what its scope puts in front of it. It answers a caller
+ * that declared nothing and one whose declaration names no session too, so
+ * it is never a refusal: what could not be confirmed is part of the answer.
+ */
+async function cmdWhoami(json: boolean): Promise<void> {
+  const root = await requireWorkspace();
+  const report = await readWhoami(root, declaredSession());
+  if (json) {
+    printJson(whoamiJson(report));
+    return;
+  }
+  for (const line of whoamiLines(report, pc)) console.log(line);
+}
+
+/**
+ * `ward whoami --at-start` (design/0106-whoami-at-start/): what a harness
+ * shows a launched run at its start, on resume, and after a clear or a
+ * compaction. The answer `ward whoami` gives, under one line that says what
+ * it is and how to ask again. It prints only for a session the record knows
+ * — a run that inherited a declaration naming nothing here is told nothing —
+ * and no failure of its own may reach the run: whatever goes wrong, it says
+ * nothing and exits clean.
+ */
+async function cmdWhoamiAtStart(): Promise<void> {
+  try {
+    const root = discoverWorkspace(process.cwd());
+    if (root === null) return;
+    requireReadableFormat(root);
+    const report = await readWhoami(root, declaredSession());
+    if (report.session === undefined) return;
+    const lines = whoamiLines(report, PLAIN);
+    writeOut(`${[atStartLead(pkg.version), ...lines].join('\n')}\n`);
+  } catch {
+    // Silent: the run starts without it, and `ward whoami` says why when asked.
+  }
 }
 
 /**
@@ -5256,6 +5341,42 @@ async function cmdDoctor(json: boolean): Promise<void> {
       : `\n${pc.red('unhealthy')} — problems above need attention`,
   );
   if (!report.healthy) await exitWhenFlushed(1);
+}
+
+/**
+ * `ward guide [TOPIC]` (design/0105-guide/). With no topic, the index: each
+ * topic in a line, and how this workspace's installed guidance stands. With
+ * one, its text alone on stdout — the note about the installed copy goes to
+ * stderr, so the text can be read, piped or compared as it is. The workspace
+ * is only looked for, never required: the guidance is the build's.
+ */
+async function cmdGuide(topic: GuideTopic | undefined, json: boolean): Promise<void> {
+  const root = discoverWorkspace(process.cwd());
+  if (topic === undefined) {
+    const installed = root === null ? undefined : await installedWorkspaceGuidance(root);
+    if (json) {
+      printJson(guideIndexJson(pkg.version, installed));
+      return;
+    }
+    console.log(
+      `${pc.bold('ward')} ${pc.cyan(pkg.version)} — the guidance this build ships, read from ` +
+        'the build and so matched to its verbs',
+    );
+    for (const entry of GUIDE_TOPICS) {
+      console.log(`  ${pc.bold(`ward guide ${entry}`.padEnd(22))}${GUIDE_SUMMARIES[entry]}`);
+    }
+    if (installed !== undefined) console.log(pc.dim(describeInstalled(installed)));
+    return;
+  }
+  const report = await readGuide(topic, root);
+  if (json) {
+    printJson(guideJson(pkg.version, report));
+    return;
+  }
+  if (report.installed !== undefined && report.installed.standing !== 'current') {
+    console.error(pc.dim(`ward ${pkg.version} — ${describeInstalled(report.installed)}`));
+  }
+  writeOut(report.text.endsWith('\n') ? report.text : `${report.text}\n`);
 }
 
 /**

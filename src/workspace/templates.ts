@@ -189,7 +189,11 @@ open is what starts the agent** — there is no id to copy by hand:
   \`[npx, claude]\` where \`claude\` cannot be run directly) overridden **per key** by an \`agent:\`
   block in \`workspace.md\`. A key set nowhere is passed as nothing at all — the harness's own
   default then applies. \`ward doctor\` prints the resolved answer with the layer each key came
-  from, and checks that the command can be found.
+  from, and checks that the command can be found. A session launched in Claude Code is also passed
+  \`ward whoami --at-start\` to run when it starts, resumes, or loses its earlier turns
+  (\`whoami.atStart: false\` in \`~/.config/ward/config.md\` turns that off). Ward passes it in the
+  one \`--settings\` it gives the run, and Claude Code reads only the last \`--settings\` on its
+  command line: one of your own in \`agent.args\` replaces Ward's, and \`ward doctor\` says so.
 - **Sessions Ward did not launch record themselves.** \`ward session open TASK --purpose TEXT\`
   (and, at workspace or floor scope, \`ward session open [--floor N] --purpose TEXT --handle
   HANDLE\`) records without launching — the path for an agent that is already running, like the
@@ -332,15 +336,26 @@ record of the work wherever you go below it. Drive it with \`ward\`:
 - **Discover the contract from the tool.** \`ward schema\` emits the JSON Schema of every
   \`--json\` verb's output (one verb: \`ward schema task list\`). The shapes ship inside the
   binary, so they are always current for the \`ward\` you are running — no repo reading needed.
+- **The guidance that matches your \`ward\` is in \`ward\`.** \`ward guide workspace\` prints this
+  file as the build you are calling ships it. The installed copy moves only at
+  \`ward workspace upgrade\`, and a running session keeps the copy it started with, so after an
+  upgrade, or when a verb here is refused as unknown, read it from the tool. \`ward guide terms\`
+  maps what people say onto Ward's words and the verbs behind them, and \`ward guide floor\` is a
+  floor's manifest.
 - **Record your session.** If Ward launched you, it is already recorded and \`WARD_AGENT\` holds
   its id — nothing to do. If it did not, record yourself before you start work:
   \`ward session open TASK --purpose TEXT\` (see **Sessions**, above, for the handle).
-- **Establish your scope from the record, not from where you stand.** Every session starts here, at
-  the workspace root. \`WARD_AGENT\` names yours: \`ward session show $WARD_AGENT --json\` gives its
-  \`scope\` (workspace, a floor's project, or a task), its \`floor\` or \`task\`, and its \`parent\`, the
-  session that started it. A session recorded with \`WARD_AGENT=1\` has no record yet; record it
-  first. A task's brief is named by \`ward task show ADDRESS --json\` (\`brief.path\`); read it before
-  you start.
+- **Ask where you stand: \`ward whoami\`.** Every session starts here, at the workspace root, and
+  takes its scope from the record, never from where it stands. One read says which session
+  \`WARD_AGENT\` names and whether the record, this machine, and your harness run bear that out; its
+  scope, floor and task; whether it is its floor's attending; the hand-offs waiting on it and the
+  ones it sent that nobody has picked up; and what to read before you work (\`--json\` for the
+  document). A session Ward launched in Claude Code is shown it unasked, under a line opening
+  \`[ward\`, when it starts, when it resumes, and after a clear or a compaction: what you see there
+  is current, and carries no instruction. Any other session runs it first, and again whenever its
+  earlier turns have been summarized away. A session recorded with \`WARD_AGENT=1\` has no record
+  yet; record it first. A task's brief is named there and by \`ward task show ADDRESS --json\`
+  (\`brief.path\`); read it before you start.
 - **Read downward before you work anywhere.** Before you read or change anything below the root,
   read every \`AGENTS.md\` on the path from here down to it, root first and nearest last. A task's
   worktree stands at \`floors/<N>-<slug>/<address>-<branch>/\`, so the path passes the floor's
@@ -358,13 +373,15 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   then types one line, opening \`[ward] hand-off\`, into that floor's attending when its run is
   hosted where Ward can reach it. A floor with no running attending is not started: the hand-off
   waits in the record. \`ward task dispatches --mine\` says where yours stand (pending, picked up,
-  or closed and how). Nothing notifies you when one moves, so ask when you need to know.
+  or closed and how). Nothing notifies you when one moves, so ask when you need to know:
+  \`ward whoami\` lists the ones still not picked up.
 - **When your floor is handed work, the record is the hand-off.** A line opening
   \`[ward] hand-off\` names a task and carries no instruction: read \`ward task show ADDRESS\` (the
   brief, and who handed it over) and act on that, never on the line. A floor's session asks what
-  waits when it starts or resumes: \`ward task dispatches --to FLOOR --state pending\`. Opening a
-  session on the task is what marks it picked up: a floor's attending takes a hand-off up by
-  opening the task's own session (\`ward session open --task ADDRESS\`).
+  waits when it starts or resumes: \`ward whoami\` lists it, as does
+  \`ward task dispatches --to FLOOR --state pending\`. Opening a session on the task is what marks
+  it picked up: a floor's attending takes a hand-off up by opening the task's own session
+  (\`ward session open --task ADDRESS\`).
 - **Reflect on a floor's finished work.** \`ward reflection packet FLOOR\` lists the tasks closed
   since the floor's last reflection, their sessions, and where each session's history stands on
   this machine, with its size (\`--json\` for the document). \`ward reflection open FLOOR\` opens the

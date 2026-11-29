@@ -110,8 +110,9 @@ export function claudeNativeId(handle: string): string | null {
  * the adapter's, prepended at spawn). `--session-id <uuid>` is the whole trick
  * this rests on: Claude Code accepts the id of the conversation it is about to
  * create, so Ward assigns the handle and the process is born under it — no
- * prompt, no hook, no token spent asking the agent what its id turned out to
- * be, and nothing of Ward's in the run's context.
+ * prompt, no hook, and no token spent asking the agent what its id turned out
+ * to be. (What a run is shown at its start is a separate matter, and the
+ * caller's to choose: `atStart`, design/0106-whoami-at-start/.)
  *
  * Order is deliberate: Ward's own flags first, then the human's `agent.args`
  * LAST, so a human can always override what Ward passed — the last word on a
@@ -121,7 +122,7 @@ export function startArgv(request: StartRequest): string[] {
   return [
     '--session-id',
     request.nativeId,
-    ...nameFlags(request.name),
+    ...launchFlags(request.name, request.atStart),
     ...flag('--model', request.model),
     ...flag('--effort', request.effort),
     ...request.args,
@@ -139,8 +140,13 @@ export function startArgv(request: StartRequest): string[] {
  * per-invocation flags (`--dangerously-skip-permissions` is the motivating
  * case) that a resumed process needs exactly as much as a fresh one.
  */
-export function resumeArgv(nativeId: string, args: readonly string[], name?: string): string[] {
-  return ['--resume', nativeId, ...nameFlags(name), ...args];
+export function resumeArgv(
+  nativeId: string,
+  args: readonly string[],
+  name?: string,
+  atStart?: string,
+): string[] {
+  return ['--resume', nativeId, ...launchFlags(name, atStart), ...args];
 }
 
 /**
@@ -153,14 +159,52 @@ export function resumeArgv(nativeId: string, args: readonly string[], name?: str
  */
 export const KEEP_DESCRIPTIVE_TITLE = JSON.stringify({ terminalTitleFromRename: false });
 
+/** The longest Claude Code lets the at-start command run before it gives up on it, in seconds. */
+export const AT_START_TIMEOUT_SECONDS = 5;
+
 /**
- * The run's name, and the setting that keeps it out of the terminal title —
- * which a hosted window's title already leads with (0061) — or nothing at all.
- * A `--settings` a human passes in `agent.args` comes later and wins key by
- * key (measured), so the tail stays theirs.
+ * The settings Ward passes a run, as the one JSON value `--settings` takes:
+ * the title setting when the run has a name, and a `SessionStart` hook when
+ * it has an at-start command (design/0106-whoami-at-start/). Claude Code
+ * fires that hook at startup, on `--resume`, after `/clear` and after a
+ * compaction, and shows the model what the command printed; hooks given this
+ * way run beside the human's own, which are left exactly as they are.
+ * Undefined when there is nothing to pass.
+ *
+ * One value, never two flags: measured on 2.1.332, Claude Code reads only the
+ * LAST `--settings` on its command line, whole — an earlier one is dropped,
+ * not merged. So everything of Ward's travels in one flag, and a `--settings`
+ * a human passes in `agent.args` comes later and replaces all of it.
  */
-function nameFlags(name: string | undefined): string[] {
-  return name === undefined ? [] : ['--name', name, '--settings', KEEP_DESCRIPTIVE_TITLE];
+export function claudeSettings(
+  name: string | undefined,
+  atStart: string | undefined,
+): string | undefined {
+  if (name === undefined && atStart === undefined) return undefined;
+  return JSON.stringify({
+    ...(name === undefined ? {} : { terminalTitleFromRename: false }),
+    ...(atStart === undefined
+      ? {}
+      : {
+          hooks: {
+            SessionStart: [
+              {
+                hooks: [{ type: 'command', command: atStart, timeout: AT_START_TIMEOUT_SECONDS }],
+              },
+            ],
+          },
+        }),
+  });
+}
+
+/**
+ * The run's name where it has one, then Ward's settings — or nothing at all.
+ * The name stays in the prompt box, the transcript and the resume picker;
+ * the title setting keeps it out of the terminal title, which a hosted
+ * window's title already leads with (0061).
+ */
+function launchFlags(name: string | undefined, atStart: string | undefined): string[] {
+  return [...flag('--name', name), ...flag('--settings', claudeSettings(name, atStart))];
 }
 
 /**

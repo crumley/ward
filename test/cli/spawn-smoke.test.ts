@@ -24,7 +24,8 @@ import {
 const GROUPS: ReadonlyArray<{ argv: string[]; exitCode: number; carries: string }> = [
   { argv: [], exitCode: 0, carries: `ward ${pkg.version} — ` },
   { argv: ['--version'], exitCode: 0, carries: `ward ${pkg.version}` },
-  { argv: ['--help'], exitCode: 0, carries: 'Usage: ward workspace create' },
+  // The usage block lists verbs in the order the help groups them (design/0105-guide/).
+  { argv: ['--help'], exitCode: 0, carries: 'Usage: ward status' },
   { argv: ['workspace', 'list'], exitCode: 0, carries: '' },
   { argv: ['repo', 'list', '--json'], exitCode: 0, carries: '[]' },
   { argv: ['project', 'list'], exitCode: 0, carries: 'floor 0 — 🔧 workspace (ground floor)' },
@@ -35,6 +36,8 @@ const GROUPS: ReadonlyArray<{ argv: string[]; exitCode: number; carries: string 
   { argv: ['status'], exitCode: 0, carries: 'floor 0 — 🔧 workspace' },
   { argv: ['doctor', '--json'], exitCode: 0, carries: '"healthy":true' },
   { argv: ['context'], exitCode: 0, carries: 'AGENTS.md' },
+  { argv: ['whoami'], exitCode: 0, carries: 'no session declared' },
+  { argv: ['guide'], exitCode: 0, carries: 'ward guide terms' },
   { argv: ['schema', 'status'], exitCode: 0, carries: '"$schema"' },
   { argv: ['shell', 'init', 'fish'], exitCode: 0, carries: 'function wrr' },
   { argv: ['completion', 'bash'], exitCode: 0, carries: 'complete' },

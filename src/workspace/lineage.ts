@@ -466,8 +466,15 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '3787b84a45542b3cfe7b9870c7f82ce36785a36e1adad7740562a311038535c7',
         era: 'design 0095 (record search)',
       },
-      // Current since design 0102: a restart refuses a run holding background
-      // work, and a refused restart leaves the prompt as it was.
+      // design 0102 — a restart refuses a run holding background work, and a
+      // refused restart leaves the prompt as it was.
+      {
+        sha256: '4a8c0e6b45445d164b806e2e8a9317fda090c0e87b0cbacb91beea68493ddcb6',
+        era: 'design 0102 (restart at real prompts)',
+      },
+      // Current since design 0106: a session asks where it stands with ward
+      // whoami, is shown it at its start, and reads this build's guidance
+      // with ward guide.
     ],
   },
 ];
