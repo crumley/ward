@@ -14,12 +14,14 @@
 import type { LiveState, Teardown } from '../agent/host.ts';
 import type { Dressed } from '../agent/naming.ts';
 import type { Nudge } from '../agent/nudge.ts';
+import type { RestartPlan, RestartRow } from '../agent/restart.ts';
 import { type EnactedSession, type ResumePlan, tally } from '../agent/resume-all.ts';
 import type { SessionLocation } from '../agent/run.ts';
 import type { AgentProvenance, Resolved } from '../agent/settings.ts';
 import type { PrForgeState } from '../forge/gh.ts';
 import type { RepoLocation } from '../global/locate.ts';
 import type { RegistryReport, WorkspaceListing } from '../global/registry.ts';
+import type { RestartNotice } from '../global/restart-notice.ts';
 import type { AdoptionReport } from '../shell/adopt.ts';
 import {
   type ProjectRecord,
@@ -86,6 +88,8 @@ import type {
   SessionLiveShape,
   SessionLocateShape,
   SessionMutationShape,
+  SessionRestartAllShape,
+  SessionRestartRowShape,
   SessionResumeAllShape,
   ShellAdoptShape,
   StatusSessionShape,
@@ -925,6 +929,8 @@ export interface SessionOverlay {
   readonly openedTask?: TaskMutationShape | undefined;
   /** Whether the session is its floor's attending (design/0089-floor-attending/). */
   readonly attending?: boolean | undefined;
+  /** A withheld restart's notice, standing on this machine (design/0091-session-restart/). */
+  readonly restartWithheld?: RestartNotice | undefined;
 }
 
 export function sessionMutationJson(
@@ -966,6 +972,16 @@ export function sessionMutationJson(
     ...(overlay.workingOn === undefined ? {} : { workingOn: { ...overlay.workingOn } }),
     ...(overlay.attending === true ? { attending: true as const } : {}),
     ...(overlay.openedTask === undefined ? {} : { openedTask: overlay.openedTask }),
+    ...(overlay.restartWithheld === undefined
+      ? {}
+      : {
+          restartWithheld: {
+            at: overlay.restartWithheld.at,
+            step: overlay.restartWithheld.step,
+            reason: overlay.restartWithheld.reason,
+            retry: overlay.restartWithheld.retry,
+          },
+        }),
     ...(overlay.teardown === undefined
       ? {}
       : {
@@ -976,6 +992,42 @@ export function sessionMutationJson(
             detail: overlay.teardown.detail,
           },
         }),
+  };
+}
+
+/** One restart row (design/0091-session-restart/), as `session restart` reports it. */
+export function restartRowJson(row: RestartRow): SessionRestartRowShape {
+  return {
+    id: row.record.id,
+    scope: sessionScopeOf(row.record),
+    purpose: row.record.purpose,
+    floor: row.floor,
+    coordinator: row.coordinator,
+    attending: row.attending,
+    step: row.step,
+    detail: row.detail,
+    ...(row.signal === undefined ? {} : { signal: row.signal }),
+    ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
+    ...(row.refusedAt === undefined ? {} : { refusedAt: row.refusedAt }),
+    ...(row.reason === undefined ? {} : { reason: row.reason }),
+    ...(row.placed === undefined ? {} : { window: { ...row.placed } }),
+  };
+}
+
+/** `ward session restart --all` (design/0091-session-restart/): the plan, enacted or not. */
+export function sessionRestartAllJson(
+  plan: RestartPlan,
+  rows: readonly RestartRow[],
+  enacted: boolean,
+): SessionRestartAllShape {
+  return {
+    machine: plan.machine,
+    enacted,
+    kind: plan.kind,
+    ...(plan.floor === undefined ? {} : { floor: plan.floor }),
+    sessions: rows.map(restartRowJson),
+    notHosted: plan.notHosted,
+    outside: plan.outside,
   };
 }
 

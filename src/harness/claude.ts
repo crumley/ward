@@ -255,6 +255,22 @@ export function claudeInputLine(screen: string): InputLine | null {
   return { text, rows: { first: upper, last: lower + 1 + status } };
 }
 
+/**
+ * Whether Claude Code is in the middle of a turn (design/0091-session-restart/):
+ * its status rows beneath the input line end `· esc to interrupt` while a
+ * turn runs — streaming, thinking, or running a tool — and drop the clause at
+ * rest. Measured on 2.1.332. Typing hides it (the slash menu replaces the
+ * status row), so it is read only off a screen nothing has been typed into.
+ * A screen with no input line is not read as busy here: it is the caller's
+ * `no-prompt`, a question waiting on its human.
+ */
+export function claudeBusy(screen: string): boolean {
+  const read = claudeInputLine(screen);
+  if (read === null) return false;
+  const rows = screen.split('\n').slice(read.rows.first, read.rows.last + 1);
+  return rows.some((row) => /\besc to interrupt\b/u.test(row));
+}
+
 export const claudeAdapter: HarnessAdapter = {
   name: CLAUDE_HARNESS,
   defaultCommand: DEFAULT_CLAUDE_COMMAND,
@@ -270,4 +286,6 @@ export const claudeAdapter: HarnessAdapter = {
   resumeArgv,
   locate: locateClaudeRun,
   inputLine: claudeInputLine,
+  exitLine: '/exit',
+  busy: claudeBusy,
 };

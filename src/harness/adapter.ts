@@ -133,6 +133,19 @@ export interface HarnessAdapter {
    * this build cannot read, and such a run is never typed into.
    */
   inputLine?(screen: string): InputLine | null;
+  /**
+   * The line that ends a run cleanly when typed at its idle input line
+   * (design/0091-session-restart/): `/exit`, `/quit`. Absent for a harness
+   * Ward does not know how to end, and such a run is never restarted.
+   */
+  readonly exitLine?: string;
+  /**
+   * Whether a screenful of the run shows a turn in progress — read before
+   * anything is typed (design/0091-session-restart/, the screen technique of
+   * the busy signal). Only asked of a screen {@link inputLine} reads. Absent
+   * for a harness whose busy screen this build cannot read.
+   */
+  busy?(screen: string): boolean;
   /** The handle recorded for a run: the name, then its native id. */
   handle(nativeId: string): string;
   /** The native id inside one of THIS adapter's handles — null for any other. */

@@ -136,4 +136,8 @@ export const piAdapter: HarnessAdapter = {
   startArgv: piStartArgv,
   resumeArgv: piResumeArgv,
   locate: locatePiRun,
+  // Measured on pi 1.4.0 (design/0091-session-restart/): `/quit` at an idle
+  // prompt exits 0. Without a screen reader (inputLine, busy) a pi run is
+  // never typed to, so a restart refuses it as unsupported all the same.
+  exitLine: '/quit',
 };

@@ -12,6 +12,7 @@
 import { resolve } from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
 import { WardError } from '../errors.ts';
+import { clearRestartNotice } from '../global/restart-notice.ts';
 import { harnessCommand } from '../harness/adapter.ts';
 import { withoutRunIdentity } from '../harness/index.ts';
 import type { CloseResult, FoundWindow, SessionHost } from '../host/host.ts';
@@ -435,5 +436,7 @@ export async function closeHostedSession(
   const record = await closeSession(root, id, async (closed) => {
     teardown = await teardownSession(root, closed, env);
   });
+  // A closed session has no run left to restart (design/0091-session-restart/).
+  clearRestartNotice(await workspaceId(root), id);
   return { record, ...(teardown === undefined ? {} : { teardown }) };
 }

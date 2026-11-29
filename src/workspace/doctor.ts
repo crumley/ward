@@ -29,6 +29,7 @@ import {
   registryPath,
   resolutionOrder,
 } from '../global/registry.ts';
+import { listRestartNotices } from '../global/restart-notice.ts';
 import type { GlobalRead } from '../global/store.ts';
 import { harnessCommand, locateProgram } from '../harness/adapter.ts';
 import { adapterNamed } from '../harness/index.ts';
@@ -93,6 +94,23 @@ export interface Finding {
   readonly check: string;
   readonly severity: Severity;
   readonly message: string;
+}
+
+/**
+ * Restarts a helper gave up on (design/0091-session-restart/), from this
+ * machine's Ward state: one `warn` each, with the command that asks again —
+ * a withheld restart is never silent, and it is the one place nothing else
+ * would say it.
+ */
+async function restartNoticeFindings(workspace: string | undefined): Promise<Finding[]> {
+  if (workspace === undefined) return [];
+  return (await listRestartNotices(workspace)).map((notice) => ({
+    check: 'restarts',
+    severity: 'warn' as const,
+    message:
+      `the restart of session ${notice.session} was withheld at ${notice.at} (${notice.step}): ` +
+      `${notice.reason} — ask again: ${notice.retry}`,
+  }));
 }
 
 export interface DoctorReport {
@@ -758,6 +776,7 @@ async function workspaceChecks(
   // The detached host joined against every session record
   // (design/0031-detached-session-hosting/): reported, never repaired.
   findings.push(...(await hostFindings(root, record?.id, agent.host)));
+  findings.push(...(await restartNoticeFindings(record?.id)));
 
   const ignoreFile = join(root, '.gitignore');
   const ignoreLines = existsSync(ignoreFile)

@@ -66,6 +66,8 @@ const REFUSED: ReadonlyArray<readonly [action: string, argv: readonly string[]]>
   ['session-resume', ['session', 'resume', 'workspace-1@test']],
   ['session-resume', ['session', 'resume', '--all']],
   ['session-resume', ['session', 'resume', '--all', '--go', '--json']],
+  ['session-restart', ['session', 'restart', 'workspace-1@test']],
+  ['session-restart', ['session', 'restart', '--all']],
   ['session-attach', ['session', 'attach', 'workspace-1@test']],
   ['session-observe', ['session', 'observe', 'workspace-1@test']],
   ['session-task', ['session', 'task', 'f1-1@test', 'f1t1']],
