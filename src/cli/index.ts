@@ -26,6 +26,17 @@ import { type Dressed, dressFloor, refreshHosted } from '../agent/naming.ts';
 import { dispatchNotice, type Nudge, nudgeFloor, untypedReasonHere } from '../agent/nudge.ts';
 import { isAttending } from '../agent/placement.ts';
 import {
+  assessSession,
+  enactRestartAll,
+  leftUndone,
+  planRestartAll,
+  RestartRefused,
+  type RestartRow,
+  restartAfterTurn,
+  restartSession,
+  scheduleSelfRestart,
+} from '../agent/restart.ts';
+import {
   type EnactedSession,
   enactResumeAll,
   leftBroken,
@@ -49,6 +60,7 @@ import {
   unregisterWorkspace,
   viewRegistry,
 } from '../global/registry.ts';
+import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
 import {
   type AdoptionReport,
@@ -92,6 +104,7 @@ import { type Finding, runDoctor } from '../workspace/doctor.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
 import { type FloorMoveReport, renameFloor, renumberFloor } from '../workspace/floor-move.ts';
 import { type FloorsResolved, resolveFloorArgs } from '../workspace/floor-ref.ts';
+import { workspaceId } from '../workspace/identity.ts';
 import { discoverWorkspace } from '../workspace/layout.ts';
 import { closeCommand, rebaseCommand } from '../workspace/next.ts';
 import {
@@ -217,9 +230,11 @@ import {
   repoPathJson,
   repoRefreshJson,
   repoRemoveJson,
+  restartRowJson,
   type SessionOverlay,
   sessionLocateJson,
   sessionMutationJson,
+  sessionRestartAllJson,
   sessionResumeAllJson,
   shellAdoptJson,
   statusJson,
@@ -1138,6 +1153,30 @@ const session = command(
         brief: message`Re-attach to a session's agent run, in the directory it ran in — or, with --all, plan and bring back every hosted session.`,
       },
     ),
+    command(
+      'restart',
+      object({
+        action: constant('session-restart'),
+        id: optional(argument(sessionId())),
+        all: option('--all', {
+          description: message`Every open session whose run is live in its host, instead of one ID: print the plan — which would restart and which are busy — and restart nothing.`,
+        }),
+        go: option('--go', {
+          description: message`With --all: enact the plan — restart every session it marks restart, one after another.`,
+        }),
+        floor: optional(
+          option('--floor', floorNumber(), {
+            description: message`With --all: only the sessions whose window belongs in this floor's host.`,
+          }),
+        ),
+        // The restart helper's own form (design/0091-session-restart/): never typed by hand.
+        afterTurn: option('--after-turn', { hidden: true }),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`End a session's live run cleanly while it is idle and start the same conversation again in its window — or, with --all, plan and do that for every live hosted session.`,
+      },
+    ),
     command('attach', object({ action: constant('session-attach'), id: argument(sessionId()) }), {
       brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone.`,
     }),
@@ -1842,6 +1881,12 @@ async function answer(invoked: Invocation): Promise<void> {
             result.onExit ?? 'ask',
             result.json,
           );
+          break;
+        }
+        case 'session-restart': {
+          const id = restartTarget(result);
+          if (id === undefined) await cmdSessionRestartAll(result.go, result.floor, result.json);
+          else await cmdSessionRestart(id, result.afterTurn, result.json);
           break;
         }
         case 'session-attach':
@@ -3937,6 +3982,154 @@ async function cmdSessionResume(
   if (run.exitCode !== 0) await exitWhenFlushed(run.exitCode);
 }
 
+/** What `session restart` was handed (design/0091-session-restart/). */
+interface RestartArgs {
+  readonly id: string | undefined;
+  readonly all: boolean;
+  readonly go: boolean;
+  readonly floor: number | undefined;
+  readonly afterTurn: boolean;
+}
+
+/**
+ * Which restart this is: the ID of one session, or undefined for `--all`.
+ * Every combination that means nothing is refused by name, before anything
+ * is read.
+ */
+function restartTarget(args: RestartArgs): string | undefined {
+  const plan = 'ward session restart --all';
+  if (!args.all) {
+    const stray = args.go ? '--go' : args.floor !== undefined ? '--floor' : undefined;
+    if (stray !== undefined) {
+      throw new WardError(
+        `${stray} belongs to the sweep — ${plan} prints what would restart, and ${plan} --go ` +
+          `restarts it${args.id === undefined ? '' : `; one session is ward session restart ${args.id}`}`,
+      );
+    }
+    if (args.id === undefined) {
+      throw new WardError(
+        'name the session to restart (ward session restart ID — ids are in ward status), or ' +
+          `see what a sweep would restart: ${plan}`,
+      );
+    }
+    return args.id;
+  }
+  if (args.id !== undefined) {
+    throw new WardError(
+      `--all restarts every live hosted session and ${args.id} names one — pass one or the ` +
+        `other: ward session restart ${args.id}, or ${plan}`,
+    );
+  }
+  if (args.afterTurn) {
+    throw new WardError("--after-turn is the restart helper's own form and names one session");
+  }
+  return undefined;
+}
+
+/**
+ * `session restart ID` (design/0091-session-restart/). From another terminal
+ * the run is restarted now, or refused with the step that stopped it; from
+ * inside the session's own window the restart is handed to a helper the host
+ * owns, and the caller is told to end its turn. `--after-turn` is that
+ * helper's own form.
+ */
+async function cmdSessionRestart(id: string, afterTurn: boolean, json: boolean): Promise<void> {
+  const root = await requireMutableWorkspace();
+  let row: RestartRow;
+  try {
+    if (afterTurn) row = await restartAfterTurn(root, id);
+    else {
+      const { step } = await assessSession(root, id);
+      row = step === 'self' ? await scheduleSelfRestart(root, id) : await restartSession(root, id);
+    }
+  } catch (error) {
+    if (error instanceof RestartRefused) {
+      throw new WardError(`not restarted (${error.step}): ${error.reason}`);
+    }
+    throw error;
+  }
+  if (json) {
+    printJson(restartRowJson(row));
+    return;
+  }
+  if (row.outcome === 'scheduled') {
+    console.log(
+      `${pc.cyan('scheduled')} restart of session ${pc.bold(id)} — it happens when this turn ` +
+        'ends: end your turn now. A helper waits up to 30 s for this run to go idle, then ends ' +
+        `it and starts it again in its window. If it cannot, ward session show ${id} says why.`,
+    );
+    return;
+  }
+  const where =
+    row.placed === undefined
+      ? ''
+      : pc.dim(
+          ` (${row.placed.group}, window ${row.placed.window}${row.placed.inPlace ? '' : ", placed fresh in its own floor's host"})`,
+        );
+  console.log(`${pc.green('restarted')} session ${pc.bold(id)}${where}`);
+}
+
+/**
+ * `session restart --all` (design/0091-session-restart/) — the plan, and
+ * with `--go` its enactment, in the shape of `session resume --all`.
+ */
+async function cmdSessionRestartAll(
+  go: boolean,
+  floor: number | undefined,
+  json: boolean,
+): Promise<void> {
+  const root = go ? await requireMutableWorkspace() : await requireWorkspace();
+  const plan = await planRestartAll(root, { floor });
+  const width = Math.max(0, ...plan.sessions.map(({ record }) => record.id.length));
+  const row = (session: RestartRow) => {
+    if (json) return;
+    const word = session.outcome ?? session.step;
+    const paint =
+      word === 'restarted' || word === 'restart'
+        ? pc.green
+        : word === 'scheduled' || word === 'self'
+          ? pc.cyan
+          : word === 'failed' || word === 'timeout' || word === 'refused'
+            ? pc.red
+            : pc.yellow;
+    const note = session.reason ?? session.detail;
+    console.log(`  ${paint(word.padEnd(11))} ${session.record.id.padEnd(width)}  ${pc.dim(note)}`);
+  };
+  if (!json) {
+    const where = plan.floor === undefined ? '' : `, floor ${plan.floor} only`;
+    console.log(
+      plan.sessions.length === 0
+        ? `no open session on ${plan.machine} is hosted${where} — nothing to restart`
+        : go
+          ? `restarting on ${plan.machine}${where}, one after another:`
+          : `${pc.bold('plan')} — nothing was restarted. On ${plan.machine}${where}:`,
+    );
+  }
+  const rows = go
+    ? await enactRestartAll(root, plan, { onSession: row })
+    : plan.sessions.map((session) => {
+        row(session);
+        return session;
+      });
+  if (json) printJson(sessionRestartAllJson(plan, rows, go));
+  else {
+    if (plan.notHosted > 0) {
+      console.log(
+        pc.dim(
+          `${plan.notHosted} open session${plan.notHosted === 1 ? ' was' : 's were'} not hosted — ` +
+            'restart cannot reach a run in a terminal it does not own',
+        ),
+      );
+    }
+    if (!go && plan.sessions.some((s) => s.step === 'restart' || s.step === 'self')) {
+      console.log(
+        `restart them: ward session restart --all${plan.floor === undefined ? '' : ` --floor ${plan.floor}`} --go`,
+      );
+    }
+  }
+  if (go && leftUndone(rows)) await exitWhenFlushed(1);
+}
+
 /** What `session resume` was handed, before it is known to be one session or all of them. */
 interface ResumeArgs {
   readonly id: string | undefined;
@@ -4170,6 +4363,15 @@ function resumeClosing(
  * from `session close --json` and from a later `session show --json` is one
  * shape.
  */
+/** This machine's restart notice for a session (design/0091-session-restart/), if one stands. */
+async function standingRestartNotice(root: string, id: string): Promise<RestartNotice | undefined> {
+  try {
+    return await readRestartNotice(await workspaceId(root), id);
+  } catch {
+    return undefined;
+  }
+}
+
 async function cmdSessionShow(id: string, json: boolean): Promise<void> {
   const root = await requireWorkspace();
   const listing = await findSession(root, id);
@@ -4179,8 +4381,9 @@ async function cmdSessionShow(id: string, json: boolean): Promise<void> {
   const live = await liveStateOf(root, listing);
   const workingOn = workingOnOf(record, await readTasks(root));
   const attending = isAttending(record, await readAllSessions(root));
+  const restartWithheld = await standingRestartNotice(root, record.id);
   if (json) {
-    printJson(sessionMutationJson(record, { live, workingOn, attending }));
+    printJson(sessionMutationJson(record, { live, workingOn, attending, restartWithheld }));
     return;
   }
   const state = record.state === 'open' ? pc.green('open') : pc.dim('closed');
@@ -4207,6 +4410,15 @@ async function cmdSessionShow(id: string, json: boolean): Promise<void> {
   row('opened', record.openedAt);
   if (record.closedAt !== undefined) row('closed', record.closedAt);
   if (live !== undefined) row('live', describeLive(live));
+  if (restartWithheld !== undefined) {
+    row(
+      'restart',
+      pc.yellow(
+        `withheld at ${restartWithheld.at} (${restartWithheld.step}): ${restartWithheld.reason} — ` +
+          `ask again: ${restartWithheld.retry}`,
+      ),
+    );
+  }
   if (record.events !== undefined && record.events.length > 0) {
     console.log(`\n${pc.bold('events')}`);
     for (const event of record.events) {

@@ -317,17 +317,65 @@ export interface TypeRequest {
    * those rows must still read the same as the submitting key goes.
    */
   readonly inputLine: (screen: string) => InputLine | null;
+  /**
+   * Whether the run is ready to be typed to at all, judged on the first
+   * screen read (design/0091-session-restart/): false withholds the line,
+   * untyped, as `busy`. Absent means any screen showing an input line will do.
+   */
+  readonly ready?: (screen: string) => boolean;
 }
+
+/**
+ * Why a line was withheld, where the caller acts on the reason: the screen
+ * shows no input line (`no-prompt`), the `ready` check said the run is busy
+ * (`busy`), or the line already held someone's words and was put back
+ * (`draft`). Absent for every other reason.
+ */
+export type WithheldWhy = 'no-prompt' | 'busy' | 'draft';
 
 export type TypeResult =
   /** Typed, seen alone on the input line, and submitted. */
   | { readonly outcome: 'typed' }
   /** Not typed, or typed and taken back: the run is as it was. */
-  | { readonly outcome: 'withheld'; readonly reason: string }
+  | { readonly outcome: 'withheld'; readonly reason: string; readonly why?: WithheldWhy }
   /** No such window, or no server: nothing to type into. */
   | { readonly outcome: 'absent' }
   /** The host could not say what happened; `reason` says what may be left behind. */
   | { readonly outcome: 'unknown'; readonly reason: string };
+
+/** One read of a session's run screen: what it shows, or why there is none. */
+export type ScreenResult =
+  | { readonly outcome: 'read'; readonly screen: string }
+  /** No such window, no server, or the window is no longer this session's live run. */
+  | { readonly outcome: 'absent'; readonly reason: string }
+  | { readonly outcome: 'unknown'; readonly reason: string };
+
+/**
+ * What a run says of itself through the host, where the host keeps a run's
+ * own report (design/0091-session-restart/: the Program Status Protocol,
+ * OSC 7501, as a host exposes it): `unreported` when the host keeps none or
+ * the run sent none. Reserved: no host in this build implements it.
+ */
+export type ProgramState =
+  | {
+      readonly outcome: 'reported';
+      readonly state: 'idle' | 'working' | 'done' | 'blocked' | 'error';
+    }
+  | { readonly outcome: 'unreported' };
+
+/** A new run to start in a window whose last run has ended and was kept (see `hold`). */
+export interface RelaunchRequest {
+  /** The window, by its host-assigned id. */
+  readonly window: string;
+  /** The session the window must still be tagged with. */
+  readonly session: string;
+  /** The new tags: the session, and the epoch of the launch about to run. */
+  readonly tags: WindowTags;
+  readonly label: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly command: readonly string[];
+}
 
 export type LeadResult =
   | { readonly outcome: 'moved' }
@@ -408,6 +456,44 @@ export interface SessionHost {
    * Never throws.
    */
   lead(window: string, group: string): LeadResult;
+  /**
+   * Read the visible screen of a session's run — only of a window still
+   * tagged with `session` whose run is alive. Never throws.
+   */
+  screen(window: string, session: string): ScreenResult;
+  /**
+   * What the run reports of itself, where the host keeps such a report
+   * (design/0091-session-restart/). Optional: a host that keeps none leaves
+   * it out, and Ward reads the screen instead.
+   */
+  programState?(window: string, session: string): ProgramState;
+  /**
+   * Keep the window and its ended pane whatever way the coming exit goes —
+   * a clean exit included — so a new run can be started in it (`relaunch`).
+   * Undone by `release`. True when the host took it. Never throws.
+   */
+  hold(window: string): boolean;
+  /** Put a window back to the host's exit rule (design/0070-clean-exit-closes-window/). */
+  release(window: string): boolean;
+  /**
+   * Start a new run in a held window whose last run has ended: same window,
+   * same pane, same place in its group, new tags, and the exit rule back.
+   * Throws on failure.
+   */
+  relaunch(request: RelaunchRequest): void;
+  /**
+   * Run one command in the background, owned by the host rather than by the
+   * caller, so it outlives the caller and the window the caller stands in.
+   * The command is run silently: its output goes nowhere. Throws when the
+   * host would not take it.
+   */
+  runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>): void;
+  /**
+   * The window the CALLING process stands in, when it stands in a pane of
+   * this host at all — read from the caller's `TMUX` and `TMUX_PANE` — else
+   * undefined. Never throws.
+   */
+  callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined;
   /** Every group and every tagged window, for hygiene's whole-record join. */
   inventory(): Inventory;
   /** What every new window inherits from the host — read, never changed. */

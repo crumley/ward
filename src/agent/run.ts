@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
+import { clearRestartNotice } from '../global/restart-notice.ts';
 import {
   type HarnessAdapter,
   type LocateResult,
@@ -28,6 +29,7 @@ import {
 import { adapterForHandle, adapterNamed } from '../harness/index.ts';
 import type { SessionHost } from '../host/host.ts';
 import type { SessionRecord } from '../store/types.ts';
+import { workspaceId } from '../workspace/identity.ts';
 import {
   appendSessionEvent,
   findSession,
@@ -234,6 +236,19 @@ async function titleForeground(root: string, listing: OpenSessionListing): Promi
   }
 }
 
+/**
+ * A launch of the session answers any restart notice it had
+ * (design/0091-session-restart/): the run it was about is replaced. Best
+ * effort, like the notice's removal itself.
+ */
+async function forgetRestartNotice(root: string, id: string): Promise<void> {
+  try {
+    clearRestartNotice(await workspaceId(root), id);
+  } catch {
+    // No workspace id, no notice keyed by it.
+  }
+}
+
 /** A resumed run's harness name — and a name is never why a resume does not happen. */
 async function resumeName(root: string, listing: OpenSessionListing): Promise<string | undefined> {
   try {
@@ -346,6 +361,7 @@ export async function resumeSession(
           }
         },
       });
+      await forgetRestartNotice(root, id);
       return { record, hosted: await verified(root, choice, placed) };
     } catch (error) {
       if (!wrote) throw error;
@@ -359,6 +375,7 @@ export async function resumeSession(
   }
   if (choice.notice !== undefined) launch.onNotice?.(choice.notice);
   const record = await recordResume(root, id, { guard, withinLock: async () => clearDead() });
+  await forgetRestartNotice(root, id);
   onRecorded(record);
   await titleForeground(root, { record, scopeDir: open.scopeDir });
   const run = await runHarness(adapter, {
@@ -371,6 +388,36 @@ export async function resumeSession(
     return { record: await appendSessionEvent(root, id, 'resume-failed', run.cause), run };
   }
   return { record, run };
+}
+
+/**
+ * What a resume of this session would run, worked out exactly as
+ * `resumeSession` works it out — the recorded handle's adapter, its native
+ * id, `resumeArgv` with `agent.args` and the run's name as it stands now —
+ * plus where its history is. For a caller that starts the run itself
+ * (design/0091-session-restart/, which re-creates a run in the window it
+ * already has).
+ */
+export async function resumeRunOf(
+  root: string,
+  listing: OpenSessionListing,
+): Promise<{
+  readonly adapter: HarnessAdapter;
+  readonly nativeId: string;
+  readonly argv: readonly string[];
+  readonly configuredCommand: readonly string[] | undefined;
+  readonly history: LocateResult;
+}> {
+  const { adapter, nativeId } = adapterAndIdOf(listing.record);
+  const agent = await readAgentConfig(root);
+  const argv = adapter.resumeArgv(nativeId, argsOf(agent.args), await resumeName(root, listing));
+  return {
+    adapter,
+    nativeId,
+    argv,
+    configuredCommand: commandOf(agent.command),
+    history: adapter.locate(nativeId, resolve(root, listing.record.workingDirectory)),
+  };
 }
 
 export interface SessionLocation extends LocateResult {

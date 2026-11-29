@@ -11,7 +11,7 @@
 // the transcript too. Waits go through `stage.waitFor`, which only a real
 // tmux needs.
 import { expect } from 'bun:test';
-import { claudeInputLine } from '../../src/harness/claude.ts';
+import { claudeBusy, claudeInputLine } from '../../src/harness/claude.ts';
 import type { GroupIdentity, PlaceRequest, SessionHost } from '../../src/host/host.ts';
 import { eraseArgv, typeArgv } from '../../src/host/tmux.ts';
 import type { Scenario, Stage } from './scripted-tmux.ts';
@@ -739,6 +739,7 @@ export const SCENARIOS: readonly Scenario[] = [
       expect(type('hello')).toEqual({
         outcome: 'withheld',
         reason: 'its input line already held text — put back as it was',
+        why: 'draft',
       });
       expect(claudeInputLine(stage.tmux('capture-pane', '-p', '-t', pane))?.text).toBe(
         'half a thought',
@@ -765,6 +766,7 @@ export const SCENARIOS: readonly Scenario[] = [
       expect(type('hello', 'asked', asked.window)).toEqual({
         outcome: 'withheld',
         reason: 'its screen does not show an input line',
+        why: 'no-prompt',
       });
       // A run that has ended is not typed into; a window that is gone is absent.
       const ended = host.place(request(stage, 'ended', { command: FAILING }));
@@ -832,7 +834,183 @@ export const SCENARIOS: readonly Scenario[] = [
       }
     },
   },
+  {
+    // design/0091-session-restart/: a run ended by its own exit line, kept by
+    // a hold, and started again in the very window and pane it had.
+    name: 'restarting-in-place',
+    run(stage) {
+      const host = stage.host();
+      host.prepare();
+      const target = host.place(request(stage, 'target', { command: exiting(stage) }));
+      const pane = windowOption(stage, target.window, '@ward_pane');
+      const index = () =>
+        stage.tmux('display-message', '-p', '-t', target.window, '#{window_index}').trim();
+      stage.waitFor(
+        'the prompt',
+        () => claudeInputLine(stage.peek('capture-pane', '-p', '-t', pane)) !== null,
+      );
+      const before = index();
+
+      // Read: the screen shows the stand-in's idle input line.
+      const read = host.screen(target.window, 'target');
+      expect(read.outcome).toBe('read');
+      const screen = read.outcome === 'read' ? read.screen : '';
+      expect(claudeInputLine(screen)?.text).toBe('');
+      expect(claudeBusy(screen)).toBe(false);
+      // Another session's tag is no screen of this one.
+      expect(host.screen(target.window, 'someone-else').outcome).toBe('absent');
+
+      // Hold, then end it with its exit line: the pane stays, dead, status 0.
+      expect(host.hold(target.window)).toBe(true);
+      expect(windowOption(stage, target.window, 'remain-on-exit')).toBe('on');
+      stage.settleAfter(sameCall(typeArgv(pane, '/exit')), () => {
+        const shown = stage.peek('capture-pane', '-p', '-t', pane);
+        return claudeInputLine(shown)?.text === '/exit' || paneDead(stage, target.window);
+      });
+      stage.settleAfter(submitting, () => paneDead(stage, target.window));
+      expect(
+        host.typeLine({
+          window: target.window,
+          session: 'target',
+          text: '/exit',
+          inputLine: claudeInputLine,
+          ready: (s) => !claudeBusy(s),
+        }),
+      ).toEqual({ outcome: 'typed' });
+      stage.waitFor('the run to end', () => paneDead(stage, target.window));
+      expect(
+        stage.tmux('display-message', '-p', '-t', target.window, '#{pane_dead_status}').trim(),
+      ).toBe('0');
+      expect(host.screen(target.window, 'target')).toEqual({
+        outcome: 'absent',
+        reason: 'its run has ended',
+      });
+
+      // Started again where it stood: same window, pane and index; new tags; the rule back.
+      host.relaunch({
+        window: target.window,
+        session: 'target',
+        tags: { session: 'target', epoch: epoch('target-again') },
+        label: 'target again',
+        cwd: stage.scratch,
+        env: { WARD_AGENT: 'target' },
+        command: STAYING,
+      });
+      expect(windowOption(stage, target.window, '@ward_pane')).toBe(pane);
+      expect(windowOption(stage, target.window, '@ward_epoch')).toBe(epoch('target-again'));
+      expect(windowOption(stage, target.window, 'remain-on-exit')).toBe('failed');
+      expect(index()).toBe(before);
+      expect(stage.tmux('display-message', '-p', '-t', target.window, '#{pane_dead}').trim()).toBe(
+        '0',
+      );
+      // A window no longer this session's is not started again.
+      expect(() =>
+        host.relaunch({
+          window: target.window,
+          session: 'someone-else',
+          tags: { session: 'someone-else', epoch: epoch('x') },
+          label: 'x',
+          cwd: stage.scratch,
+          env: {},
+          command: STAYING,
+        }),
+      ).toThrow("is not session someone-else's run any more");
+
+      // A hold taken back puts the window to the exit rule again.
+      expect(host.hold(target.window)).toBe(true);
+      expect(host.release(target.window)).toBe(true);
+      expect(windowOption(stage, target.window, 'remain-on-exit')).toBe('failed');
+    },
+  },
+  {
+    // design/0091-session-restart/: a busy run is never sent its exit line.
+    name: 'typing-the-exit-while-busy',
+    run(stage) {
+      const host = stage.host();
+      host.prepare();
+      stage.touch('busy');
+      const target = host.place(request(stage, 'target', { command: exiting(stage) }));
+      const pane = windowOption(stage, target.window, '@ward_pane');
+      stage.waitFor('the busy prompt', () =>
+        stage.peek('capture-pane', '-p', '-t', pane).includes('esc to interrupt'),
+      );
+      const read = host.screen(target.window, 'target');
+      expect(read.outcome === 'read' && claudeBusy(read.screen)).toBe(true);
+      expect(
+        host.typeLine({
+          window: target.window,
+          session: 'target',
+          text: '/exit',
+          inputLine: claudeInputLine,
+          ready: (s) => !claudeBusy(s),
+        }),
+      ).toEqual({ outcome: 'withheld', reason: 'its run is in the middle of a turn', why: 'busy' });
+      // Nothing was typed: the line is as it was, and the run goes on.
+      expect(claudeInputLine(stage.tmux('capture-pane', '-p', '-t', pane))?.text).toBe('');
+      expect(stage.tmux('display-message', '-p', '-t', target.window, '#{pane_dead}').trim()).toBe(
+        '0',
+      );
+    },
+  },
+  {
+    // design/0091-session-restart/: a background job of the server's own,
+    // silent whatever it does, and the window a caller's pane stands in.
+    name: 'a-detached-helper',
+    run(stage) {
+      const host = stage.host();
+      host.prepare();
+      const target = host.place(request(stage, 'target'));
+      const pane = windowOption(stage, target.window, '@ward_pane');
+      // The job runs in its directory, under exactly the environment given.
+      host.runDetached(['sh', '-c', 'echo "$GREETING #1" > ran'], stage.scratch, {
+        GREETING: 'hello',
+        PATH: '/usr/bin:/bin',
+      });
+      stage.waitFor('the job', () => stage.read('ran') !== '');
+      if (stage.live) expect(stage.read('ran')).toBe('hello #1\n');
+      // One that prints and fails leaves no pane in a mode (measured: tmux
+      // would otherwise show its output over a pane in view mode).
+      host.runDetached(['sh', '-c', 'echo noisy; echo x > failed; exit 3'], stage.scratch, {
+        PATH: '/usr/bin:/bin',
+      });
+      stage.waitFor('the failing job', () => stage.read('failed') !== '');
+      if (stage.live) Bun.sleepSync(400);
+      expect(lines(stage.tmux('list-panes', '-a', '-F', '#{pane_in_mode}'))).toEqual(['0']);
+      // The caller's pane names its window — on this server only.
+      expect(host.callerWindow({ TMUX: `${stage.socketPath},1,0`, TMUX_PANE: pane })).toBe(
+        target.window,
+      );
+      expect(host.callerWindow({ TMUX: '/tmp/elsewhere,1,0', TMUX_PANE: pane })).toBeUndefined();
+      expect(host.callerWindow({})).toBeUndefined();
+    },
+  },
 ];
+
+/**
+ * A stand-in for a harness at its prompt, as {@link asking}, that exits 0 when
+ * it is handed `/exit` — and draws its status row with Claude Code's busy
+ * clause while the file `busy` stands in the scratch directory.
+ */
+export function exiting(stage: Stage): string[] {
+  const stub = stage.stub(
+    'exiting',
+    [
+      `rule='${RULE}'`,
+      'draw() {',
+      "  st='  stub status'",
+      `  [ -e '${stage.scratch}/busy' ] && st='  stub status · esc to interrupt'`,
+      `  printf '\\033[2J\\033[H%s\\n❯ \\n%s\\n%s\\n\\033[2;3H' "$rule" "$rule" "$st"`,
+      '}',
+      'draw',
+      'while IFS= read -r line; do',
+      '  [ "$line" = "/exit" ] && exit 0',
+      `  printf '%s: %s\\n' "$WARD_AGENT" "$line" >> '${stage.scratch}/typed.log'`,
+      '  draw',
+      'done',
+    ].join('\n'),
+  );
+  return ['sh', stub];
+}
 
 // -- a pane's answers, settled ----------------------------------------------------
 

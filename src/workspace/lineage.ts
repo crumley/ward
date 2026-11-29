@@ -443,8 +443,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '5a28d7426e4c24e5d75296afcf2448de2b56a79f64cd8aa574cb917821e6c524',
         era: 'design 0092 (reflection repository lessons)',
       },
-      // Current since design 0093: the attending is the earliest open floor
-      // session not opened working a task.
+      // design 0093 — the attending is the earliest open floor session not
+      // opened working a task.
+      {
+        sha256: 'ab1fd1fb5d07884903e8dd175c37d0b196a80fc426cb3e97e6fca07f05cb081a',
+        era: 'design 0093 (the attending, by how a session opened)',
+      },
+      // Current since design 0091: a live run is moved onto a newer harness
+      // build with ward session restart.
     ],
   },
 ];

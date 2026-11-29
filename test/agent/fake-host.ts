@@ -12,9 +12,11 @@ import type {
   LeadResult,
   Placement,
   PlaceRequest,
+  RelaunchRequest,
   Renamed,
   RenameRequest,
   RestampResult,
+  ScreenResult,
   SessionHost,
   TypeRequest,
   TypeResult,
@@ -34,6 +36,13 @@ export interface FakeHost extends SessionHost {
   /** Every `lead` asked: the window, and the group it was moved to the front of. */
   readonly leads: { window: string; group: string }[];
   readonly finds: number;
+  /** Every `hold` and `release` asked, in order, as `hold @1` / `release @1`. */
+  readonly holds: string[];
+  readonly relaunched: RelaunchRequest[];
+  /** Every background command asked of `runDetached`. */
+  readonly detached: { command: readonly string[]; cwd: string; env: Record<string, string> }[];
+  /** Mark a window's run ended (as an exit the host held would leave it). */
+  end(window: string, exitStatus?: number): void;
   /** The tagged windows standing in a group, front first, by session. */
   order(group: string): string[];
 }
@@ -50,6 +59,15 @@ export interface FakeHostOptions {
   readonly typing?: TypeResult;
   /** What `enter` returns — the host client's exit code. */
   readonly exitCode?: number;
+  /** The screen `screen` answers, per session id — absent sessions read as gone. */
+  readonly screens?: Record<string, string>;
+  /** The window `callerWindow` answers, whoever asks. */
+  readonly caller?: string;
+  /**
+   * What happens to a window once a line is typed into it: `exit` ends its run
+   * (status 0), as a harness given its exit line would; `stay` leaves it going.
+   */
+  readonly onTyped?: 'exit' | 'stay';
 }
 
 export function fakeHost(options: FakeHostOptions = {}): FakeHost {
@@ -70,6 +88,14 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
       : { ...group, stamp: { ...group.stamp, floor } };
   };
   const leads: { window: string; group: string }[] = [];
+  const holds: string[] = [];
+  const relaunched: RelaunchRequest[] = [];
+  const detached: { command: readonly string[]; cwd: string; env: Record<string, string> }[] = [];
+  const end = (window: string, exitStatus = 0) => {
+    const index = windows.findIndex((w) => w.window === window);
+    const found = windows[index];
+    if (found !== undefined) windows[index] = { ...found, dead: true, exitStatus };
+  };
   let finds = 0;
   let next = 100;
   const groups = (): InventoryGroup[] => {
@@ -106,6 +132,10 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
     restamps,
     typed,
     leads,
+    holds,
+    relaunched,
+    detached,
+    end,
     order: (group: string) =>
       windows.filter((w) => w.groups.some((g) => g.name === group)).map((w) => w.tags.session),
     get finds() {
@@ -148,8 +178,38 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
     },
     typeLine(request: TypeRequest): TypeResult {
       typed.push(request);
-      return options.typing ?? { outcome: 'typed' };
+      const result = options.typing ?? { outcome: 'typed' };
+      if (result.outcome === 'typed' && options.onTyped === 'exit') end(request.window);
+      return result;
     },
+    screen(window: string, session: string): ScreenResult {
+      const own = windows.find((w) => w.window === window && w.tags.session === session);
+      if (own === undefined || own.dead) return { outcome: 'absent', reason: 'no live run' };
+      const screen = options.screens?.[session];
+      return screen === undefined
+        ? { outcome: 'absent', reason: 'no screen' }
+        : { outcome: 'read', screen };
+    },
+    hold(window: string): boolean {
+      holds.push(`hold ${window}`);
+      return true;
+    },
+    release(window: string): boolean {
+      holds.push(`release ${window}`);
+      return true;
+    },
+    relaunch(request: RelaunchRequest): void {
+      relaunched.push(request);
+      const index = windows.findIndex((w) => w.window === request.window);
+      const found = windows[index];
+      if (found === undefined) throw new Error(`window ${request.window} is gone`);
+      const { exitStatus: _status, ...rest } = found;
+      windows[index] = { ...rest, tags: request.tags, dead: false };
+    },
+    runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>) {
+      detached.push({ command, cwd, env: { ...env } });
+    },
+    callerWindow: () => options.caller,
     rename(request: RenameRequest): Renamed {
       renames.push(request);
       // Renamed in place, as a real host would: the windows follow the group.

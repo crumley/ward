@@ -1373,6 +1373,22 @@ export const sessionMutationShape = z.strictObject({
   attending: z.literal(true).optional(),
   /** On `session open --new-task` alone: the task opened for the session to work, as `task open` reports it. */
   openedTask: taskMutationShape.optional(),
+  /**
+   * A restart of this session that its helper gave up on (design/0091-session-restart/):
+   * present while this machine's restart notice stands — until the session is
+   * next launched, resumed, restarted, or closed. Read from this machine's
+   * Ward state, never from the record.
+   */
+  restartWithheld: z
+    .strictObject({
+      at: z.string(),
+      /** The restart step that stopped it: busy, no-prompt, draft, timeout, unknown, failed, … */
+      step: z.string(),
+      reason: z.string(),
+      /** The command that asks for the restart again. */
+      retry: z.string(),
+    })
+    .optional(),
   /** What `session close` did to the live half (0031): present when the latest launch was hosted. */
   teardown: z
     .strictObject({
@@ -1473,6 +1489,77 @@ export const sessionResumeAllShape = z.strictObject({
   }),
 });
 export type SessionResumeAllShape = z.infer<typeof sessionResumeAllShape>;
+
+const restartStepShape = z.enum([
+  'restart',
+  'self',
+  'busy',
+  'no-prompt',
+  'draft',
+  'unsupported',
+  'no-history',
+  'not-running',
+  'elsewhere',
+  'unknown',
+]);
+
+/** One session as a restart assessed it, and — once attempted — what became of it. */
+const restartRowShape = z.strictObject({
+  id: z.string(),
+  scope: z.enum(['workspace', 'project', 'task']),
+  purpose: z.string(),
+  /** The floor whose host its window belongs in. */
+  floor: z.number().int().nonnegative(),
+  coordinator: z.boolean(),
+  /** Its floor's attending (0089): restarted before the floor's other sessions. */
+  attending: z.boolean(),
+  step: restartStepShape,
+  /** Why the step is what it is. */
+  detail: z.string(),
+  /** Which technique decided idle or busy: the run's own report, or its screen. */
+  signal: z.enum(['program-status', 'screen']).optional(),
+  /** Present on a row that was attempted. */
+  outcome: z.enum(['restarted', 'scheduled', 'refused', 'timeout', 'failed']).optional(),
+  /** On a refused row: the step the restart was stopped at, as it was found under the lock. */
+  refusedAt: z.union([restartStepShape, z.literal('timeout')]).optional(),
+  /** Why an attempt was refused or failed. */
+  reason: z.string().optional(),
+  /** Where the run stands after a restart: `inPlace` when it kept its window. */
+  window: z
+    .strictObject({ group: z.string(), window: z.string(), inPlace: z.boolean() })
+    .optional(),
+});
+
+/**
+ * `ward session restart ID` (design/0091-session-restart/): the one session,
+ * `restarted` (its run ended and started again) or `scheduled` (handed to a
+ * helper that restarts it when the caller's own turn ends). A refusal emits
+ * no document.
+ */
+export const sessionRestartOneShape = restartRowShape;
+
+/**
+ * `ward session restart --all` (design/0091-session-restart/): the plan, and
+ * — when `enacted` — what became of it, in one document, in sweep order: the
+ * coordinator, then floor by floor, each floor's attending first; a `self`
+ * row last.
+ */
+export const sessionRestartAllShape = z.strictObject({
+  machine: z.string(),
+  enacted: z.boolean(),
+  kind: z.enum(['tmux']),
+  floor: z.number().int().nonnegative().optional(),
+  sessions: z.array(restartRowShape),
+  /** Open sessions whose latest run was not hosted — counted, never restarted. */
+  notHosted: z.number().int().nonnegative(),
+  /** Open hosted sessions the `--floor` narrowing left out. */
+  outside: z.number().int().nonnegative(),
+});
+
+/** `ward session restart`: one session (`ID`), or the sweep (`--all`), told apart by `sessions`. */
+export const sessionRestartShape = z.union([sessionRestartOneShape, sessionRestartAllShape]);
+export type SessionRestartRowShape = z.infer<typeof restartRowShape>;
+export type SessionRestartAllShape = z.infer<typeof sessionRestartAllShape>;
 
 /**
  * `ward session resume`: one session's record (`ID`), or the bulk document
@@ -1650,6 +1737,7 @@ export const mutationVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'worktree rebase': worktreeRebaseShape,
   'session open': sessionMutationShape,
   'session resume': sessionResumeShape,
+  'session restart': sessionRestartShape,
   'session task': sessionMutationShape,
   'session move': sessionMoveShape,
   'session close': sessionMutationShape,

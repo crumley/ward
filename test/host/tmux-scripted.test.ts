@@ -345,7 +345,7 @@ describe('typeLine', () => {
     [
       'the screen cannot be read',
       [...tagged(), { ...capture(''), exit: 1, stderr: 'boom' }],
-      { outcome: 'withheld', reason: 'its screen does not show an input line' },
+      { outcome: 'withheld', reason: 'its screen does not show an input line', why: 'no-prompt' },
     ],
     [
       'typing fails',
@@ -524,7 +524,11 @@ describe('typeLine', () => {
         capture(prompt(`draft ${TEXT}`)),
         capture(prompt('draft')),
       ],
-      { outcome: 'withheld', reason: 'its input line already held text — put back as it was' },
+      {
+        outcome: 'withheld',
+        reason: 'its input line already held text — put back as it was',
+        why: 'draft',
+      },
       21,
     ],
     [

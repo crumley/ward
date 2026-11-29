@@ -199,8 +199,13 @@ export function locateClaudeRun(
 }
 
 /** Claude Code as a harness adapter — the seam's surface, over the functions above. */
-/** A full-width rule, as Claude Code draws above and below its input line. */
-const INPUT_RULE = /^[─━]{8,}$/;
+/**
+ * A full-width rule, as Claude Code draws above and below its input line —
+ * the upper one carrying the session's name near its right end when the run
+ * was given one (`──── ws coord ─`, measured on 2.1.332 with `--name`, which
+ * every hosted run has since design/0078-task-named-windows/).
+ */
+const INPUT_RULE = /^[─━]{8,}(?: \S(?:.*\S)? [─━]{1,8})?$/u;
 
 /** The most rows an input line is read across — a typed notice wraps onto a few. */
 const INPUT_ROWS_MAX = 8;
@@ -255,6 +260,22 @@ export function claudeInputLine(screen: string): InputLine | null {
   return { text, rows: { first: upper, last: lower + 1 + status } };
 }
 
+/**
+ * Whether Claude Code is in the middle of a turn (design/0091-session-restart/):
+ * its status rows beneath the input line end `· esc to interrupt` while a
+ * turn runs — streaming, thinking, or running a tool — and drop the clause at
+ * rest. Measured on 2.1.332. Typing hides it (the slash menu replaces the
+ * status row), so it is read only off a screen nothing has been typed into.
+ * A screen with no input line is not read as busy here: it is the caller's
+ * `no-prompt`, a question waiting on its human.
+ */
+export function claudeBusy(screen: string): boolean {
+  const read = claudeInputLine(screen);
+  if (read === null) return false;
+  const rows = screen.split('\n').slice(read.rows.first, read.rows.last + 1);
+  return rows.some((row) => /\besc to interrupt\b/u.test(row));
+}
+
 export const claudeAdapter: HarnessAdapter = {
   name: CLAUDE_HARNESS,
   defaultCommand: DEFAULT_CLAUDE_COMMAND,
@@ -270,4 +291,6 @@ export const claudeAdapter: HarnessAdapter = {
   resumeArgv,
   locate: locateClaudeRun,
   inputLine: claudeInputLine,
+  exitLine: '/exit',
+  busy: claudeBusy,
 };

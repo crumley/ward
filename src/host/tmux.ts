@@ -50,9 +50,11 @@ import type {
   LeadResult,
   Placement,
   PlaceRequest,
+  RelaunchRequest,
   Renamed,
   RenameRequest,
   RestampResult,
+  ScreenResult,
   SessionHost,
   TypeRequest,
   TypeResult,
@@ -196,6 +198,51 @@ export function renameWindowArgv(window: string, label: string): string[] {
  */
 export function exitRuleArgv(window: string): string[] {
   return ['set-option', '-w', '-t', window, 'remain-on-exit', EXIT_RULE];
+}
+
+/**
+ * Keep a window and its pane whatever way its run exits, a clean exit
+ * included (design/0091-session-restart/): set while the run is still going,
+ * because tmux reads the option when the pane dies. Undone by
+ * {@link exitRuleArgv}.
+ */
+export function holdArgv(window: string): string[] {
+  return ['set-option', '-w', '-t', window, 'remain-on-exit', 'on'];
+}
+
+/**
+ * Run one shell line in the background as a job of the tmux server, not of
+ * the caller (design/0091-session-restart/). tmux shows a job's output, and a
+ * failed job's exit status, in view mode over a pane (measured on 3.8), so
+ * the line is built to print nothing and end 0 ({@link detachedLine}).
+ */
+export function runDetachedArgv(line: string): string[] {
+  return ['run-shell', '-b', line];
+}
+
+/**
+ * The shell line a detached job runs: into `cwd`, then the command under
+ * exactly `env`, every output thrown away and the job's own status 0 whatever
+ * the command's. run-shell expands formats in its line, so every `#` is
+ * doubled.
+ */
+export function detachedLine(
+  command: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string>>,
+): string {
+  // Every word quoted, safe or not: one spelling whatever the value holds.
+  const quote = (word: string) => `'${word.replace(/'/g, `'\\''`)}'`;
+  const assignments = Object.entries(env).map(([key, value]) => quote(`${key}=${value}`));
+  const line =
+    `cd ${quote(cwd)} && env -i ${assignments.join(' ')} ` +
+    `${command.map(quote).join(' ')} >/dev/null 2>&1; exit 0`;
+  return line.replaceAll('#', '##');
+}
+
+/** Which server and window a pane is in — asked of the caller's own `TMUX_PANE`. */
+export function paneWhereArgv(pane: string): string[] {
+  return ['display-message', '-p', '-t', pane, ['#{socket_path}', '#{window_id}'].join(FIELD)];
 }
 
 /** Every character outside `[A-Za-z0-9_-]` becomes `-`. */
@@ -1201,6 +1248,45 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
   const ours = (rows: readonly GroupRow[], workspace: string): GroupRow[] =>
     rows.filter((row) => !row.view && row.stamp?.workspace === workspace);
 
+  const gonePane = (result: CallResult) =>
+    result.noServer || /can't find (window|pane)|no such (window|pane)/.test(result.stderr);
+
+  /**
+   * The pane of a session's live run in one window: the window must still
+   * carry the session's tag and its run must be going.
+   */
+  const runPane = (
+    window: string,
+    session: string,
+  ):
+    | { outcome: 'pane'; pane: string }
+    | { outcome: 'absent'; reason: string }
+    | { outcome: 'unknown'; reason: string } => {
+    const run = call(windowRunArgv(window));
+    if (!run.ok) {
+      return gonePane(run)
+        ? { outcome: 'absent', reason: `window ${window} is gone` }
+        : { outcome: 'unknown', reason: run.stderr || 'tmux gave no reason' };
+    }
+    const [id = '', tag = '', pane = ''] = run.stdout.replace(/\n$/, '').split(FIELD);
+    if (id === '') return { outcome: 'absent', reason: `window ${window} is gone` };
+    if (tag !== session || pane === '') {
+      return { outcome: 'absent', reason: `window ${window} is not session ${session}'s run` };
+    }
+    const state = call(paneStateArgv(pane));
+    if (!state.ok) {
+      return gonePane(state)
+        ? { outcome: 'absent', reason: `window ${window} is gone` }
+        : { outcome: 'unknown', reason: state.stderr || 'tmux gave no reason' };
+    }
+    const [inWindow = '', dead = ''] = state.stdout.trim().split(FIELD);
+    if (inWindow !== window) {
+      return { outcome: 'absent', reason: `the run's pane is no longer in window ${window}` };
+    }
+    if (dead === '1') return { outcome: 'absent', reason: 'its run has ended' };
+    return { outcome: 'pane', pane };
+  };
+
   return {
     kind: 'tmux',
     check(): HostCheck {
@@ -1327,8 +1413,16 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
         return screen.ok ? { screen: screen.stdout, read: request.inputLine(screen.stdout) } : null;
       };
       const line = (): string | null => look()?.read?.text ?? null;
-      if (line() === null) {
-        return { outcome: 'withheld', reason: 'its screen does not show an input line' };
+      const first = look();
+      if (first === null || first.read === null) {
+        return {
+          outcome: 'withheld',
+          reason: 'its screen does not show an input line',
+          why: 'no-prompt',
+        };
+      }
+      if (request.ready !== undefined && !request.ready(first.screen)) {
+        return { outcome: 'withheld', reason: 'its run is in the middle of a turn', why: 'busy' };
       }
       const typed = call(typeArgv(pane, text));
       if (!typed.ok) return { outcome: 'unknown', reason: typed.stderr || 'tmux gave no reason' };
@@ -1367,6 +1461,7 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
             return {
               outcome: 'withheld',
               reason: 'its input line already held text — put back as it was',
+              why: 'draft',
             };
           }
         }
@@ -1581,6 +1676,50 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
         return { outcome: 'absent' };
       }
       return { outcome: 'unknown', reason: moved.stderr || 'tmux gave no reason' };
+    },
+    screen(window: string, session: string): ScreenResult {
+      const run = runPane(window, session);
+      if (run.outcome !== 'pane') return run;
+      // `-u`: read as UTF-8 whatever locale Ward runs in (see typeLine).
+      const screen = call(captureArgv(run.pane), ['-u']);
+      if (screen.ok) return { outcome: 'read', screen: screen.stdout };
+      return gonePane(screen)
+        ? { outcome: 'absent', reason: `window ${window} is gone` }
+        : { outcome: 'unknown', reason: screen.stderr || 'tmux gave no reason' };
+    },
+    hold(window: string): boolean {
+      return call(holdArgv(window)).ok;
+    },
+    release(window: string): boolean {
+      return call(exitRuleArgv(window)).ok;
+    },
+    relaunch(request: RelaunchRequest): void {
+      const run = call(windowRunArgv(request.window));
+      if (!run.ok) {
+        throw new WardError(`tmux could not read window ${request.window}: ${run.stderr}`);
+      }
+      const [id = '', tag = '', pane = ''] = run.stdout.replace(/\n$/, '').split(FIELD);
+      if (id === '') throw new WardError(`window ${request.window} is gone`);
+      if (tag !== request.session || pane === '') {
+        throw new WardError(
+          `window ${request.window} is not session ${request.session}'s run any more — left alone`,
+        );
+      }
+      must(startRunArgv(request.window, pane, request), `start the run in ${request.window}`);
+      call(renameWindowArgv(request.window, request.label));
+    },
+    runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>) {
+      must(runDetachedArgv(detachedLine(command, cwd, env)), 'start a background job');
+    },
+    callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined {
+      const pane = caller.TMUX_PANE;
+      if (caller.TMUX === undefined || caller.TMUX === '' || pane === undefined || pane === '')
+        return undefined;
+      const where = call(paneWhereArgv(pane));
+      if (!where.ok) return undefined;
+      const [socketPath = '', window = ''] = where.stdout.replace(/\n$/, '').split(FIELD);
+      if (window === '' || !insideServer(caller.TMUX, socketPath)) return undefined;
+      return window;
     },
     inventory(): Inventory {
       const sessions = call(listGroupsArgv());
