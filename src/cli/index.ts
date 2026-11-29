@@ -99,6 +99,7 @@ import {
   describeSender,
   dispatchTask,
   ownDispatchFilter,
+  waitedFor,
 } from '../workspace/dispatch.ts';
 import { type Finding, runDoctor } from '../workspace/doctor.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
@@ -3412,8 +3413,11 @@ function renderDispatch(standing: DispatchStanding): string {
 
 function renderDispatchState(standing: DispatchStanding): string {
   switch (standing.state) {
-    case 'pending':
-      return pc.yellow('pending');
+    case 'pending': {
+      // The age says what no daemon would (design/0100-hand-off-waiting/).
+      const age = waitedFor(standing.record.sentAt);
+      return pc.yellow(age === undefined ? 'pending' : `pending for ${age}`);
+    }
     case 'picked-up':
       return (
         pc.green('picked up') +
