@@ -35,6 +35,7 @@ const GROUPS: ReadonlyArray<{ argv: string[]; exitCode: number; carries: string 
   { argv: ['status'], exitCode: 0, carries: 'floor 0 — 🔧 workspace' },
   { argv: ['doctor', '--json'], exitCode: 0, carries: '"healthy":true' },
   { argv: ['context'], exitCode: 0, carries: 'AGENTS.md' },
+  { argv: ['whoami'], exitCode: 0, carries: 'no session declared' },
   { argv: ['schema', 'status'], exitCode: 0, carries: '"$schema"' },
   { argv: ['shell', 'init', 'fish'], exitCode: 0, carries: 'function wrr' },
   { argv: ['completion', 'bash'], exitCode: 0, carries: 'complete' },
