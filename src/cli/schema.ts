@@ -1708,6 +1708,104 @@ export const contextShape = z.strictObject({
 export type ContextShape = z.infer<typeof contextShape>;
 
 /**
+ * `ward whoami` (design/0104-whoami/): where the caller stands. `standing`
+ * is load-bearing: `human` is a caller that declared nothing, `unrecorded` a
+ * declaration that names no session in this workspace, and `open` or `closed`
+ * the state of the session it names — everything about a session is present
+ * only for the last two. `checks` says what the declaration was held against
+ * and what could not be: an id inherited through the environment is a claim
+ * until the record confirms it.
+ */
+export const whoamiShape = z.strictObject({
+  /** The workspace root, absolute. */
+  root: z.string(),
+  /** This machine's name, as session ids spell it. */
+  machine: z.string(),
+  standing: z.enum(['human', 'unrecorded', 'open', 'closed']),
+  /** `WARD_AGENT` exactly as declared — absent for a human. */
+  declared: z.string().optional(),
+  /** The harness run the caller stands in, when its harness names one. */
+  run: z.string().optional(),
+  /** The session the declaration names, without its trail (`ward session show` has that). */
+  session: z
+    .strictObject({
+      id: z.string(),
+      scope: z.enum(['workspace', 'project', 'task']),
+      state: z.enum(['open', 'closed']),
+      purpose: z.string(),
+      workingDirectory: z.string(),
+      handle: z.string().optional(),
+      machine: z.string().optional(),
+      /** The session that started it. */
+      parent: z.string().optional(),
+      /** The session whose conversation it continues (design/0084-session-move/). */
+      continues: z.string().optional(),
+      openedAt: z.string(),
+      closedAt: z.string().optional(),
+    })
+    .optional(),
+  /** The floor the session is responsible for, or works on — absent above none and for a legacy bare task. */
+  floor: z
+    .strictObject({
+      floor: z.number().int().nonnegative(),
+      slug: z.string(),
+      emoji: z.string().optional(),
+      color: z.string().optional(),
+    })
+    .optional(),
+  /** Whether the session is its floor's attending (design/0089-floor-attending/). */
+  attending: z.boolean(),
+  /** Its floor's attending on this machine, when that is another session. */
+  floorAttending: z.string().optional(),
+  /** The task it is responsible for (task scope), or is working (a floor's session). */
+  task: z
+    .strictObject({
+      /** The full address every task-addressed verb takes. */
+      address: z.string(),
+      slug: z.string(),
+      state: workStateSchema,
+      brief: z.strictObject({
+        /** Workspace-relative; named even when no brief is there. */
+        path: z.string(),
+        standing: z.enum(['absent', 'typed', 'untyped', 'invalid']),
+      }),
+      /** Each worktree at the path a session works in it through, workspace-relative. */
+      worktrees: z.array(z.strictObject({ path: z.string(), branch: z.string() })),
+    })
+    .optional(),
+  /** Hand-offs nobody has picked up on the floor this session answers for, oldest first. */
+  waiting: z.array(dispatchShape),
+  /** Hand-offs it, or its floor, sent that nobody has picked up, oldest first. */
+  sent: z.array(dispatchShape),
+  /** What to read before working where it works: workspace-relative, root first. */
+  read: z.array(z.string()),
+  /**
+   * How the installed root guidance stands against the one this build ships:
+   * `stale` is an untouched older default (`era` names it), `customized` the
+   * workspace's own text.
+   */
+  guidance: z.strictObject({
+    path: z.string(),
+    standing: z.enum(['current', 'stale', 'customized', 'missing']),
+    era: z.string().optional(),
+  }),
+  checks: z.array(
+    z.strictObject({
+      check: z.enum(['record', 'machine', 'run']),
+      outcome: z.enum(['verified', 'mismatch', 'unverified']),
+      detail: z.string(),
+    }),
+  ),
+  /** Open sessions recorded with this run — offered when the declaration names none. */
+  candidates: z.array(z.string()),
+  /** A restart withheld from the session on this machine (design/0091-session-restart/). */
+  restartWithheld: z
+    .strictObject({ at: z.string(), step: z.string(), reason: z.string(), retry: z.string() })
+    .optional(),
+});
+export type WhoamiShape = z.infer<typeof whoamiShape>;
+
+/**
  * `ward search TERM` (design/0095-record-search/). `mode` is load-bearing, as
  * in other qmd integrations' routing searches: `qmd` means the index answered
  * and `hits` holds what it found; `unavailable` means qmd is absent and
@@ -1780,6 +1878,7 @@ export const readVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'workspace list': workspaceListShape,
   doctor: doctorShape,
   context: contextShape,
+  whoami: whoamiShape,
 };
 
 /**

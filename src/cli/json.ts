@@ -65,6 +65,7 @@ import type { MergeReport } from '../workspace/steward.ts';
 import type { TaskMoveReport } from '../workspace/task-move.ts';
 import type { CloseReport } from '../workspace/tasks.ts';
 import type { UpgradeReport } from '../workspace/upgrade.ts';
+import type { Whoami } from '../workspace/whoami.ts';
 import type { RebaseReport, WorktreeListing, WorktreeStatus } from '../workspace/worktrees.ts';
 import { callerIsAgent } from './caller.ts';
 import { invocation } from './invocation.ts';
@@ -107,6 +108,7 @@ import type {
   TaskMutationShape,
   TaskShape,
   TaskShowShape,
+  WhoamiShape,
   WorkspaceCreateShape,
   WorkspaceListShape,
   WorkspaceMergeShape,
@@ -518,6 +520,70 @@ export function workspaceCreateJson(report: CreateReport): WorkspaceCreateShape 
 export function searchJson(result: SearchResult): SearchShape {
   if (result.mode === 'unavailable') return { ...result };
   return { ...result, hits: result.hits.map((hit) => ({ ...hit })) };
+}
+
+/** `ward whoami` (design/0104-whoami/): where the caller stands, without the session's trail. */
+export function whoamiJson(report: Whoami): WhoamiShape {
+  const record = report.session?.record;
+  const notice = report.restartWithheld;
+  return {
+    root: report.root,
+    machine: report.machine,
+    standing: report.standing,
+    ...(report.declared === undefined ? {} : { declared: report.declared }),
+    ...(report.run === undefined ? {} : { run: report.run }),
+    ...(record === undefined
+      ? {}
+      : {
+          session: {
+            id: record.id,
+            scope: sessionScopeOf(record),
+            state: record.state,
+            purpose: record.purpose,
+            workingDirectory: record.workingDirectory,
+            ...(record.handle === undefined ? {} : { handle: record.handle }),
+            ...(record.machine === undefined ? {} : { machine: record.machine }),
+            ...(record.parent === undefined ? {} : { parent: record.parent }),
+            ...(record.continues === undefined ? {} : { continues: record.continues }),
+            openedAt: record.openedAt,
+            ...(record.closedAt === undefined ? {} : { closedAt: record.closedAt }),
+          },
+        }),
+    ...(report.floor === undefined ? {} : { floor: { ...report.floor } }),
+    attending: report.attending,
+    ...(report.floorAttending === undefined ? {} : { floorAttending: report.floorAttending }),
+    ...(report.task === undefined
+      ? {}
+      : {
+          task: {
+            address: report.task.address,
+            slug: report.task.slug,
+            state: report.task.state,
+            brief: { ...report.task.brief },
+            worktrees: report.task.worktrees.map((worktree) => ({ ...worktree })),
+          },
+        }),
+    waiting: report.waiting.map(dispatchJson),
+    sent: report.sent.map(dispatchJson),
+    read: [...report.read],
+    guidance: {
+      path: 'AGENTS.md',
+      standing: report.guidance.standing,
+      ...(report.guidance.era === undefined ? {} : { era: report.guidance.era }),
+    },
+    checks: report.checks.map((check) => ({ ...check })),
+    candidates: [...report.candidates],
+    ...(notice === undefined
+      ? {}
+      : {
+          restartWithheld: {
+            at: notice.at,
+            step: notice.step,
+            reason: notice.reason,
+            retry: notice.retry,
+          },
+        }),
+  };
 }
 
 /** `ward context` (design/0057-context-from-root/): the chain, verbatim. */

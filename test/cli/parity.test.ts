@@ -81,6 +81,12 @@ const SCRIPT: readonly Step[] = [
   { argv: ['session', 'open', 'f1t1', '--purpose', 'parity', '--handle', 'claude:p-1'] },
   { argv: ['session', 'open', '--floor', '1', '--purpose', 'floor', '--handle', 'claude:p-2'] },
   { argv: ['session', 'show', 'f1-1@test', '--json'], env: AGENT },
+  { argv: ['whoami'] },
+  {
+    argv: ['whoami'],
+    env: { WARD_AGENT: 'f1-1@test', NO_COLOR: '1', CLAUDE_CODE_SESSION_ID: 'p-2' },
+  },
+  { argv: ['whoami', '--json'], env: AGENT },
   { argv: ['status'] },
   { argv: ['status', '--json'], env: AGENT },
   { argv: ['status'], env: COLOR },

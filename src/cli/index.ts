@@ -196,6 +196,7 @@ import {
   setTaskState,
 } from '../workspace/tasks.ts';
 import { selfServiceUpgrade, type UpgradeReport, upgradeWorkspace } from '../workspace/upgrade.ts';
+import { readWhoami } from '../workspace/whoami.ts';
 import {
   createWorkspaceWorktree,
   createWorktree,
@@ -251,6 +252,7 @@ import {
   taskMoveJson,
   taskMutationJson,
   taskShowJson,
+  whoamiJson,
   workspaceCreateJson,
   workspaceListJson,
   workspaceMergeJson,
@@ -277,6 +279,7 @@ import {
   workspaceIdentity,
 } from './suggest.ts';
 import { isMachineryInvocation, recordInvocation } from './telemetry.ts';
+import { whoamiLines } from './whoami.ts';
 
 // A declared agent gets deterministic output: no ANSI, whatever the terminal
 // or CI environment would otherwise negotiate (the §8 asymmetry — color is a
@@ -1293,6 +1296,12 @@ const context = command(
   },
 );
 
+// Where the caller stands (design/0104-whoami/): the session its declaration
+// names, held against the record, with what waits on it. A read verb — no lock.
+const whoami = command('whoami', object({ action: constant('whoami'), json: jsonFlag() }), {
+  brief: message`Where you stand: your session, checked against the record, its floor and task, and what waits on it.`,
+});
+
 // The record searched by content (design/0095-record-search/): a read verb —
 // no store lock — that refreshes the workspace's own qmd index, kept outside
 // the workspace, before it searches. Flags follow the precedent qmd
@@ -1347,6 +1356,7 @@ const cli = or(
   status,
   doctor,
   context,
+  whoami,
   search,
   schema,
   shell,
@@ -1983,6 +1993,9 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'context':
           await cmdContext(result.path, result.json);
           break;
+        case 'whoami':
+          await cmdWhoami(result.json);
+          break;
         case 'search':
           await cmdSearch(result.term, result.max, result.json);
           break;
@@ -2120,6 +2133,22 @@ async function cmdContext(path: string | undefined, json: boolean): Promise<void
     console.log(`  ${index + 1}. ${level.agents}${link}${state}  ${claude}`);
   });
   if (report.chain.length === 0) console.log(pc.dim('  no AGENTS.md on this path'));
+}
+
+/**
+ * `ward whoami` (design/0104-whoami/): the declared session, checked against
+ * the record, and what its scope puts in front of it. It answers a caller
+ * that declared nothing and one whose declaration names no session too, so
+ * it is never a refusal: what could not be confirmed is part of the answer.
+ */
+async function cmdWhoami(json: boolean): Promise<void> {
+  const root = await requireWorkspace();
+  const report = await readWhoami(root, declaredSession());
+  if (json) {
+    printJson(whoamiJson(report));
+    return;
+  }
+  for (const line of whoamiLines(report, pc)) console.log(line);
 }
 
 /**
