@@ -11,7 +11,7 @@
 // single transcript at a computed path. Model, session id, and the extra-args
 // tail map straight across, which is why parity is reached without pi-shaped
 // concepts leaking upward.
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homeDir } from '../global/paths.ts';
 import {
@@ -21,6 +21,7 @@ import {
   type LocateResult,
   type StartRequest,
 } from './adapter.ts';
+import { AT_START_FLAG } from './pi-at-start.ts';
 
 /** The harness name recorded in every handle this adapter mints, and its prefix. */
 export const PI_HARNESS = 'pi';
@@ -45,6 +46,42 @@ export function piNativeId(handle: string): string | null {
 }
 
 /**
+ * The pi extension that carries the at-start command (src/harness/pi-at-start.ts,
+ * design/0108-pi-start-statement/): a file of this build, passed by its path,
+ * so nothing is installed in pi's configuration and nothing is written. Ward
+ * runs from its source, so the file stands beside this one wherever the
+ * running Ward is; it is looked for at every launch and resume, because the
+ * path is the running build's and a resume may be by another build than the
+ * launch was.
+ */
+export const PI_AT_START_EXTENSION = join(import.meta.dir, 'pi-at-start.ts');
+
+/**
+ * The extension's path when it is there to pass, else null (not undefined,
+ * which a caller's default would read as "look for it"). Measured on
+ * pi 1.4.0: an `--extension` path that does not exist stops pi before it
+ * starts (exit 1), and so does the extension's flag without the extension —
+ * so neither is passed unless the file is there, and a run that cannot be
+ * given the statement starts without it, as the guidance alone asks.
+ */
+export function piAtStartExtension(path: string = PI_AT_START_EXTENSION): string | null {
+  return existsSync(path) ? path : null;
+}
+
+/**
+ * The flags that give a run its at-start command: the extension, and the
+ * command in the flag it registers — or nothing, when there is no command
+ * (`whoami.atStart: false`) or no extension to carry it.
+ */
+export function piAtStartFlags(
+  atStart: string | undefined,
+  extension: string | null = piAtStartExtension(),
+): string[] {
+  if (atStart === undefined || extension === null) return [];
+  return ['--extension', extension, `--${AT_START_FLAG}`, atStart];
+}
+
+/**
  * The argv of a fresh pi run, without the command that starts the CLI.
  * `--session-id <id>` is pi's externally-supplied id — "use exact project
  * session ID, creating it if missing" — so Ward assigns the handle and the
@@ -52,14 +89,22 @@ export function piNativeId(handle: string): string | null {
  * takes pi's `provider/id[:thinking]` pattern verbatim; thinking depth is a
  * separate flag here, `--thinking`, which is the one place the argv differs
  * from claude's — the vocabulary is pi's (`off … max`), passed through unread.
+ * An at-start command rides in an extension (piAtStartFlags).
  *
  * Ward's flags first, the human's `agent.args` LAST, so the tail is theirs.
+ * The extension is the one flag a human's cannot take away: pi loads every
+ * `--extension` it is given, and `--no-extensions` stops only the ones it
+ * would have discovered itself.
  */
-export function piStartArgv(request: StartRequest): string[] {
+export function piStartArgv(
+  request: StartRequest,
+  extension: string | null = piAtStartExtension(),
+): string[] {
   return [
     '--session-id',
     request.nativeId,
     ...flag('--name', request.name),
+    ...piAtStartFlags(request.atStart, extension),
     ...flag('--model', request.model),
     ...flag('--thinking', request.effort),
     ...request.args,
@@ -72,10 +117,23 @@ export function piStartArgv(request: StartRequest): string[] {
  * where `--session-id` would silently mint a fresh session under the id when
  * the history has been removed. No model or thinking: a resumed run restores
  * what it was saved with, as for claude. `args` rides along — per-invocation
- * flags a resumed process needs as much as a fresh one.
+ * flags a resumed process needs as much as a fresh one — and so does the
+ * at-start command, since an extension lasts only as long as its process.
  */
-export function piResumeArgv(nativeId: string, args: readonly string[], name?: string): string[] {
-  return ['--session', nativeId, ...flag('--name', name), ...args];
+export function piResumeArgv(
+  nativeId: string,
+  args: readonly string[],
+  name?: string,
+  atStart?: string,
+  extension: string | null = piAtStartExtension(),
+): string[] {
+  return [
+    '--session',
+    nativeId,
+    ...flag('--name', name),
+    ...piAtStartFlags(atStart, extension),
+    ...args,
+  ];
 }
 
 /**

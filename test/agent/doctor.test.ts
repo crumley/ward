@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from 'node:path';
 import type { AgentSettings } from '../../src/agent/settings.ts';
 import { doctorShape } from '../../src/cli/schema.ts';
+import { PI_AT_START_EXTENSION } from '../../src/harness/pi.ts';
 import { readDocument, writeDocument } from '../../src/store/document.ts';
 import { workspaceRecordType } from '../../src/store/types.ts';
 import { type Finding, runDoctor as runDoctorReal } from '../../src/workspace/doctor.ts';
@@ -114,7 +115,7 @@ test('doctor says a launched session is shown ward whoami, and how to turn that 
   });
 });
 
-test('whoami at start: off by preference, not passed to pi, and replaced by a --settings in agent.args', async () => {
+test('whoami at start: off by preference, carried to pi by an extension, and replaced by a --settings in agent.args', async () => {
   mkdirSync(configHome, { recursive: true });
   writeFileSync(
     join(configHome, 'config.md'),
@@ -126,10 +127,25 @@ test('whoami at start: off by preference, not passed to pi, and replaced by a --
     `off (whoami.atStart: false in ${join(configHome, 'config.md')})`,
   );
 
+  // Off is off for pi too.
+  writeFileSync(
+    join(configHome, 'config.md'),
+    '---\ntype: ward-config\nagent:\n  harness: pi\nwhoami:\n  atStart: false\n---\n',
+  );
+  expect(finding((await runDoctor(root)).workspace, 'whoami at start').severity).toBe('info');
+
+  // On, pi is passed an extension of this build (design/0108-pi-start-statement/).
   writeGlobalAgent({ harness: 'pi' });
   const pi = finding((await runDoctor(root)).workspace, 'whoami at start');
-  expect(pi.severity).toBe('info');
-  expect(pi.message).toStartWith('not passed to the pi harness yet');
+  expect(pi).toEqual({
+    check: 'whoami at start',
+    severity: 'ok',
+    message:
+      'a pi session Ward launches is shown ward whoami when it starts or resumes, after /new, ' +
+      '/resume or /fork, and after a compaction, by an extension passed with the run ' +
+      `(${PI_AT_START_EXTENSION}) — turn it off with whoami.atStart: false in ` +
+      join(configHome, 'config.md'),
+  });
 
   // Claude Code reads only the last --settings: the human's replaces Ward's, whole.
   writeGlobalAgent({ args: ['--settings', '{"theme":"dark"}'] });

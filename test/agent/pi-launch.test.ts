@@ -9,7 +9,8 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { piNativeId, piSessionDir } from '../../src/harness/pi.ts';
+import { AT_START_COMMAND } from '../../src/agent/at-start.ts';
+import { PI_AT_START_EXTENSION, piNativeId, piSessionDir } from '../../src/harness/pi.ts';
 import { readSessions } from '../../src/workspace/sessions.ts';
 import {
   applyGitTestEnv,
@@ -135,6 +136,44 @@ test('resume re-attaches with --session, no model or thinking', async () => {
   expect(resumeRun?.argv[1]).toBe(nativeId);
   expect(resumeRun?.argv).not.toContain('--model');
   expect(resumeRun?.argv).not.toContain('--thinking');
+});
+
+// -- whoami at start, carried by an extension (design/0108-pi-start-statement/) --
+
+const AT_START = ['--extension', PI_AT_START_EXTENSION, '--ward-at-start', AT_START_COMMAND];
+
+test('a launch and a resume are each passed the extension and the at-start command', async () => {
+  expect(ward(['session', 'open', '--purpose', 'run pi']).exitCode).toBe(0);
+  const [record] = await readSessions(ws, '');
+  fabricatePiHistory(piNativeId(record?.handle ?? '') ?? '');
+  expect(ward(['session', 'resume', 'workspace-1@test']).exitCode).toBe(0);
+  const [launch, resume] = runs();
+  expect(launch?.argv.slice(4)).toEqual(AT_START); // after the id and the name
+  expect(resume?.argv.slice(4)).toEqual(AT_START);
+});
+
+test('whoami.atStart: false — a pi run is passed no extension', async () => {
+  writeFileSync(
+    join(configHome, 'config.md'),
+    '---\ntype: ward-config\nagent:\n  harness: pi\nwhoami:\n  atStart: false\n---\n',
+  );
+  expect(ward(['session', 'open', '--purpose', 'run pi']).exitCode).toBe(0);
+  const [record] = await readSessions(ws, '');
+  fabricatePiHistory(piNativeId(record?.handle ?? '') ?? '');
+  expect(ward(['session', 'resume', 'workspace-1@test']).exitCode).toBe(0);
+  for (const run of runs()) {
+    expect(run.argv).not.toContain('--extension');
+    expect(run.argv).not.toContain('--ward-at-start');
+  }
+  expect(runs()).toHaveLength(2);
+});
+
+test('doctor says a pi session is shown ward whoami, by an extension of this build', () => {
+  const report = JSON.parse(ward(['doctor', '--json']).stdout);
+  const atStart = report.workspace.find((f: { check: string }) => f.check === 'whoami at start');
+  expect(atStart.severity).toBe('ok');
+  expect(atStart.message).toStartWith('a pi session Ward launches is shown ward whoami');
+  expect(atStart.message).toContain(PI_AT_START_EXTENSION);
 });
 
 test('doctor names the pi command and its own WARD_PI_BIN override', async () => {
