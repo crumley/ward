@@ -370,6 +370,54 @@ export function matchesDispatchFilter(standing: DispatchStanding, filter: Dispat
   return true;
 }
 
+// -- waiting (design/0100-hand-off-waiting/) --------------------------------
+
+/** How long a hand-off waits unpicked before doctor raises it from info to a warning. */
+export const HAND_OFF_OVERDUE_HOURS = 24;
+
+/** How long a pending hand-off has waited, said only from an hour up — undefined below it. */
+export function waitedFor(sentAt: string, now: Date = new Date()): string | undefined {
+  const minutes = Math.floor((now.getTime() - Date.parse(sentAt)) / 60_000);
+  if (!Number.isFinite(minutes) || minutes < 60) return undefined;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+/** The hand-offs no session has picked up, by the floor that has them to do now. */
+export interface WaitingFloor {
+  readonly floor: number;
+  /** Oldest first. */
+  readonly waiting: readonly DispatchStanding[];
+  /** Whether the oldest has waited past `HAND_OFF_OVERDUE_HOURS`. */
+  readonly overdue: boolean;
+}
+
+/**
+ * Every floor with a hand-off waiting, lowest floor first. Ward runs nothing
+ * between invocations, so a hand-off that reached no running attending is
+ * said where a human or an agent already looks: doctor, beside the record's
+ * other loose ends, and the age on every listing of it.
+ */
+export async function waitingHandOffs(
+  root: string,
+  now: Date = new Date(),
+): Promise<WaitingFloor[]> {
+  const byFloor = new Map<number, DispatchStanding[]>();
+  for (const standing of await readDispatches(root)) {
+    if (standing.state !== 'pending') continue;
+    const floor = standing.floor ?? standing.record.to;
+    byFloor.set(floor, [...(byFloor.get(floor) ?? []), standing]);
+  }
+  const overdueMs = HAND_OFF_OVERDUE_HOURS * 3_600_000;
+  return [...byFloor.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([floor, waiting]) => ({
+      floor,
+      waiting,
+      overdue: now.getTime() - Date.parse(waiting[0]?.record.sentAt ?? '') >= overdueMs,
+    }));
+}
+
 /**
  * The filter that selects a declared session's own hand-offs: its floor's
  * when it has one — a floor's hand-offs outlive any one of its sessions — and

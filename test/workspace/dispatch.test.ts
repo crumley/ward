@@ -22,7 +22,10 @@ import {
   pickUpOf,
   readDispatches,
   senderOf,
+  waitedFor,
+  waitingHandOffs,
 } from '../../src/workspace/dispatch.ts';
+import { runDoctor } from '../../src/workspace/doctor.ts';
 import { git, gitOrThrow } from '../../src/workspace/git.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import {
@@ -226,6 +229,63 @@ test('a hand-off moves pending → picked up → closed with no write to its own
   expect(closed?.pickedUp?.session).toBe(worker.id);
   expect(await Bun.file(file).text()).toBe(written);
   expect(report.record.sentAt).toBe(closed?.record.sentAt ?? '');
+});
+
+// -- waiting: what is said with no daemon to say it (0100) --------------------
+
+test('the age of a wait is said from an hour up, in hours and then days', () => {
+  const at = (iso: string) => new Date(iso);
+  const sent = '2026-11-16T12:00:00.000Z';
+  expect(waitedFor(sent, at('2026-11-16T12:59:59.000Z'))).toBeUndefined();
+  expect(waitedFor(sent, at('2026-11-16T13:00:00.000Z'))).toBe('1h');
+  expect(waitedFor(sent, at('2026-11-18T11:59:00.000Z'))).toBe('47h');
+  expect(waitedFor(sent, at('2026-11-18T12:00:00.000Z'))).toBe('2d');
+  expect(waitedFor('not a date', at('2026-11-18T12:00:00.000Z'))).toBeUndefined();
+});
+
+test('waiting hand-offs: per floor, oldest first, overdue from a day; doctor says each floor once', async () => {
+  const now = new Date();
+  const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000);
+  await dispatchTask(ws, 'old', { to: 2, brief: BRIEF }, hoursAgo(30));
+  await dispatchTask(ws, 'new', { to: 2, brief: BRIEF }, hoursAgo(2));
+  await dispatchTask(ws, 'fresh', { to: 1, brief: BRIEF }, now);
+  await dispatchTask(ws, 'taken', { to: 1, brief: BRIEF }, hoursAgo(50));
+  await openSession(ws, 'f1t2', 'on it', {});
+
+  const floors = await waitingHandOffs(ws, now);
+  expect(
+    floors.map(({ floor, waiting, overdue }) => [floor, waiting.map((w) => w.address), overdue]),
+  ).toEqual([
+    [1, ['f1t1'], false],
+    [2, ['f2t1', 'f2t2'], true],
+  ]);
+
+  const findings = (await runDoctor(ws)).workspace.filter((f) => f.check === 'hand-offs');
+  expect(findings).toEqual([
+    {
+      check: 'hand-offs',
+      severity: 'info',
+      message:
+        "floor 1 has 1 hand-off no session has picked up: f1t1 — the floor's attending reads " +
+        'them with ward task dispatches --to 1 --state pending, and picks one up by opening its ' +
+        'session: ward session open --task f1t1',
+    },
+    {
+      check: 'hand-offs',
+      severity: 'warn',
+      message:
+        "floor 2 has 2 hand-offs no session has picked up: f2t1 (30h), f2t2 (2h) — the floor's " +
+        'attending reads them with ward task dispatches --to 2 --state pending, and picks one up ' +
+        'by opening its session: ward session open --task f2t1',
+    },
+  ]);
+
+  // Picked up, a hand-off stops being said.
+  await openSession(ws, 'f2t1', 'on it', {});
+  await openSession(ws, 'f2t2', 'on it too', {});
+  await openSession(ws, 'f1t1', 'and this', {});
+  expect(await waitingHandOffs(ws, now)).toEqual([]);
+  expect((await runDoctor(ws)).workspace.some((f) => f.check === 'hand-offs')).toBe(false);
 });
 
 // -- the reads: status, the listing, and what is one's own --------------------

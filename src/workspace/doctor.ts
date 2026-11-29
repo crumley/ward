@@ -61,6 +61,7 @@ import { sha256OfFile } from './baselines.ts';
 import { readBrief } from './briefs.ts';
 import { checkoutLabel, resolveCheckout, unboundMessage } from './checkouts.ts';
 import { type CommandKind, unknownPlaceholders } from './commands.ts';
+import { type WaitingFloor, waitedFor, waitingHandOffs } from './dispatch.ts';
 import { identityClashes } from './floor-identity.ts';
 import { carriesManifest, floorManifestPaths } from './floor-manifest.ts';
 import { orphanFloorDirs, staleViews, strayOutsideLinks } from './floor-move.ts';
@@ -745,6 +746,7 @@ async function workspaceChecks(
   findings.push(...(await orphanFloorFindings(root)));
   findings.push(...(await staleViewFindings(root)));
   findings.push(...(await briefFindings(root)));
+  findings.push(...(await handOffFindings(root)));
 
   // The agent configuration, resolved from the record just validated above
   // and the global config already read — never from a second read of either.
@@ -811,6 +813,43 @@ async function workspaceChecks(
   findings.push(...(await strayLinkFindings(root)));
 
   return { findings, agent, workspaceId: record?.id ?? null };
+}
+
+/**
+ * Hand-offs no session has picked up (design/0100-hand-off-waiting/), one
+ * finding per floor that has them to do. A hand-off is typed to a floor's
+ * attending only when its run is live where Ward can reach it; otherwise it
+ * waits in the record, and nothing else would say so, because Ward runs
+ * nothing between invocations. Information while it is fresh, a warning once
+ * the oldest has waited a day. Never repaired: picking a hand-off up is
+ * opening its session, which is the floor's act.
+ */
+async function handOffFindings(root: string): Promise<Finding[]> {
+  const check = 'hand-offs';
+  let floors: WaitingFloor[];
+  try {
+    floors = await waitingHandOffs(root);
+  } catch {
+    return []; // a record that will not read is its own finding elsewhere
+  }
+  return floors.map(({ floor, waiting, overdue }) => {
+    const first = waiting[0];
+    const listed = waiting
+      .map((standing) => {
+        const age = waitedFor(standing.record.sentAt);
+        return age === undefined ? standing.address : `${standing.address} (${age})`;
+      })
+      .join(', ');
+    return {
+      check,
+      severity: overdue ? ('warn' as const) : ('info' as const),
+      message:
+        `floor ${floor} has ${waiting.length} hand-off${waiting.length === 1 ? '' : 's'} no ` +
+        `session has picked up: ${listed} — the floor's attending reads them with ward task ` +
+        `dispatches --to ${floor} --state pending, and picks one up by opening its session: ` +
+        `ward session open --task ${first?.address ?? 'ADDRESS'}`,
+    };
+  });
 }
 
 /**
