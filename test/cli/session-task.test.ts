@@ -132,6 +132,32 @@ test("the floor's attending is refused a task, writes nothing, and reads as the 
   expect(sessionOf(await ward(['session', 'show', second, '--json'])).attending).toBe(true);
 });
 
+test('a general session that named a task and cleared it is still general: the attending once it is the earliest (0093)', async () => {
+  // Floor 7's live case, reproduced: a general session named a task while
+  // another stood before it, the earlier one closed, and the name was cleared.
+  // Under 0089 the floor then had no attending; under 0093 it is that session.
+  const first = sessionOf(await ward(['session', 'open', '--floor', '1', ...recorded()])).id;
+  const general = sessionOf(await ward(['session', 'open', '--floor', '1', ...recorded()])).id;
+  expect((await ward(['session', 'task', general, 'f1t1'])).exitCode).toBe(0);
+  expect((await ward(['session', 'close', first])).exitCode).toBe(0);
+  // Still working the task it named, it is the earliest general session open.
+  expect(sessionOf(await ward(['session', 'show', general, '--json'])).attending).toBe(true);
+  expect((await ward(['session', 'task', general, '--clear'])).exitCode).toBe(0);
+  const shown = sessionOf(await ward(['session', 'show', general, '--json']));
+  expect(shown.attending).toBe(true);
+  expect((shown.events ?? []).map((event) => event.event)).toContain('task-cleared');
+  // The attending is refused a task again, as any attending is.
+  expect((await ward(['session', 'task', general, 'f1t2'])).exitCode).toBe(1);
+  // A later general session does not displace it; a session opened with a
+  // task, its task set down, never becomes the attending.
+  const later = sessionOf(await ward(['session', 'open', '--floor', '1', ...recorded()])).id;
+  const tasked = sessionOf(await ward(['session', 'open', '--task', 'f1t2', ...recorded()])).id;
+  expect((await ward(['session', 'task', tasked, '--clear'])).exitCode).toBe(0);
+  expect((await ward(['session', 'close', general])).exitCode).toBe(0);
+  expect(sessionOf(await ward(['session', 'show', later, '--json'])).attending).toBe(true);
+  expect(sessionOf(await ward(['session', 'show', tasked, '--json'])).attending).toBeUndefined();
+});
+
 test('status and task show report the task a floor session is working, until it closes', async () => {
   const id = sessionOf(await ward(['session', 'open', '--task', 'f1t1', ...recorded()])).id;
   const status = statusShape.parse(JSON.parse((await ward(['status', '--json'])).stdout));

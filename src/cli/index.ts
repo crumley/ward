@@ -23,7 +23,7 @@ import {
 } from '../agent/host.ts';
 import { moveSession } from '../agent/move.ts';
 import { type Dressed, dressFloor, refreshHosted } from '../agent/naming.ts';
-import { dispatchNotice, type Nudge, nudgeFloor } from '../agent/nudge.ts';
+import { dispatchNotice, type Nudge, nudgeFloor, untypedReasonHere } from '../agent/nudge.ts';
 import { isAttending } from '../agent/placement.ts';
 import {
   type EnactedSession,
@@ -3287,7 +3287,19 @@ async function cmdTaskDispatch(
     `${pc.green('handed')} ${pc.bold(report.address)} — ${report.task.record.slug} to floor ` +
       `${pc.bold(String(to))} ${pc.dim(`(brief ${report.brief}; from ${describeSender(report.record)})`)}`,
   );
-  if (nudges.length === 0) {
+  // Typed to nobody: say which it was — no open session at all, or open ones
+  // none of which is the floor's attending (design/0093-attending-by-opening/).
+  // An attending whose run is not live is a nudge of its own, below.
+  const untyped = nudges.length === 0 ? await untypedReasonHere(root, to) : undefined;
+  if (untyped?.reason === 'no-attending') {
+    console.log(
+      pc.dim(
+        `floor ${to} has no attending — ${untyped.open.join(', ')} ` +
+          `${untyped.open.length === 1 ? 'is' : 'are'} open there, none its general session; ` +
+          `the hand-off waits in the record, and shows in ward status. Open one: wsa ${to}`,
+      ),
+    );
+  } else if (nudges.length === 0) {
     console.log(
       pc.dim(
         `floor ${to} has no open session — the hand-off waits in the record, and shows in ` +
@@ -3296,7 +3308,7 @@ async function cmdTaskDispatch(
     );
   }
   for (const nudge of nudges) {
-    const line = `${nudge.session}: ${nudge.detail}`;
+    const line = `${nudge.session} (floor ${to}'s attending): ${nudge.detail}`;
     console.log(
       nudge.outcome === 'typed'
         ? `${pc.green('told')} ${line}`

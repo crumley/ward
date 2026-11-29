@@ -16,6 +16,7 @@ import { workspaceId } from '../../src/workspace/identity.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import {
   closeSession,
+  nameSessionTask,
   openFloorSession,
   openWorkspaceSession,
 } from '../../src/workspace/sessions.ts';
@@ -258,10 +259,27 @@ const rows: Row[] = [
       info(
         'host windows',
         "floor 1's host holds",
-        'but no attending',
+        'but no attending — each was opened working a task',
         'wsa 1 (ward session open --floor 1 --detach)',
       ),
     ],
+  },
+  {
+    name: "floor 7's old state: its general session once named a task and cleared it — the attending, a clean bill (0093)",
+    arrange: async () => {
+      await openProject(ws, 'alpha');
+      await openTask(ws, 'work', { floor: 1 });
+      const placeholder = await openFloorSession(ws, 1, 'first', { handle: 'claude:p' });
+      const general = await openFloorSession(ws, 1, 'general', {
+        handle: 'claude:g',
+        host: 'tmux',
+      });
+      await nameSessionTask(ws, general.id, 'f1t1');
+      await closeSession(ws, placeholder.id);
+      await nameSessionTask(ws, general.id, undefined);
+      return { windows: [win(general, ['f1'])] };
+    },
+    expected: [ok('host windows', '1 floor host, 1 window')],
   },
   {
     name: 'a floor host with its attending beside its task windows: a clean bill (0089)',

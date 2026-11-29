@@ -78,6 +78,44 @@ export function floorSessions(
   return attending === undefined ? [] : [attending];
 }
 
+/** Why a hand-off was typed to nobody (see {@link untypedReason}). */
+export interface Untyped {
+  readonly reason: 'no-session' | 'no-attending';
+  /** The floor's open sessions on this machine, none of them its attending. */
+  readonly open: readonly string[];
+}
+
+/**
+ * Why a hand-off to `floor` was typed to nobody, when it was: `no-session`
+ * when the floor has no open session on `machine` at all, `no-attending` when
+ * it has some (`open`, their ids) and none of them is its attending — each
+ * was opened working a task (design/0093-attending-by-opening/), or on floor
+ * 0 no coordinator is open. Undefined when the floor has an attending here: a
+ * nudge to it was attempted, and its own answer says how it went (not running,
+ * withheld, typed).
+ */
+export function untypedReason(
+  all: readonly OpenSessionListing[],
+  floor: number,
+  machine: string,
+): Untyped | undefined {
+  if (attendingOf(all, floor, machine) !== undefined) return undefined;
+  const open = all
+    .filter(
+      (listing) =>
+        listing.record.state === 'open' &&
+        (listing.record.machine === undefined || listing.record.machine === machine) &&
+        placementFloor(listing, all) === floor,
+    )
+    .map((listing) => listing.record.id);
+  return { reason: open.length === 0 ? 'no-session' : 'no-attending', open };
+}
+
+/** {@link untypedReason}, read from the workspace on this machine. */
+export async function untypedReasonHere(root: string, floor: number): Promise<Untyped | undefined> {
+  return untypedReason(await readAllSessions(root), floor, (await readMachine()).name);
+}
+
 /**
  * Nudge a floor: type `text` to its attending, when it can be reached. An
  * empty answer means the floor has no attending here — the hand-off waits in

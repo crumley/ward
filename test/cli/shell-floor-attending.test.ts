@@ -1,6 +1,6 @@
 // What `ward shell candidates coordinators --floor N` answers, which is what
 // `wsa N` joins without asking: the floor's attending, alone, or nothing
-// (design/0089-floor-attending/) — on floor 0 the coordinator. Derived from the
+// (design/0089-floor-attending/, 0093) — on floor 0 the coordinator. Derived from the
 // records alone: the feed never asks the host. What wsa does with the answer
 // is test/cli/shell.test.ts's.
 import { afterAll, beforeEach, expect, test } from 'bun:test';
@@ -29,11 +29,25 @@ test('a floor with an attending: the attending alone, however many sessions work
   // The second general session works a task now: still not what wsa N joins.
   await nameSessionTask(ws, second.id, 'f1t1');
   expect(await names(1)).toEqual([attending.id]);
-  // The attending closed: the floor's only remaining sessions work tasks, so
-  // there is none, and wsa N opens one.
+  // The attending closed: the second was opened general, so it is the floor's
+  // attending now, task and all (design/0093-attending-by-opening/); the one
+  // opened with a task never is.
   await closeSession(ws, attending.id);
+  expect(await names(1)).toEqual([second.id]);
+  // With only the session opened working a task left, there is none, and wsa N opens one.
+  await closeSession(ws, second.id);
   expect(await names(1)).toEqual([]);
   expect(early.id).not.toBe(attending.id);
+});
+
+test("a floor in floor 7's old state: its only general session once named a task and cleared it — wsa N joins it (0093)", async () => {
+  await openTask(ws, 'work', { floor: 1 });
+  const placeholder = await openFloorSession(ws, 1, 'placeholder', launch());
+  const general = await openFloorSession(ws, 1, 'general', launch());
+  await nameSessionTask(ws, general.id, 'f1t1');
+  await closeSession(ws, placeholder.id);
+  await nameSessionTask(ws, general.id, undefined);
+  expect(await names(1)).toEqual([general.id]);
 });
 
 test('a floor with no session open answers nothing', async () => {

@@ -436,9 +436,15 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'f627f8a1dcc7ec3dd0cc5317959e458dc267bd89eb2c330736cfe352a3cfc778',
         era: 'design 0082 (task move)',
       },
-      // Current since design 0092: a mutation runs on its own before what
-      // depends on it, an upgrade's two commit homes, syncing two machines,
-      // and a reflection's repository lessons.
+      // design 0092 — a mutation runs on its own before what depends on it,
+      // an upgrade's two commit homes, syncing two machines, and a
+      // reflection's repository lessons.
+      {
+        sha256: '5a28d7426e4c24e5d75296afcf2448de2b56a79f64cd8aa574cb917821e6c524',
+        era: 'design 0092 (reflection repository lessons)',
+      },
+      // Current since design 0093: the attending is the earliest open floor
+      // session not opened working a task.
     ],
   },
 ];

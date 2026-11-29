@@ -228,8 +228,8 @@ instead of in the foreground.
   the ground floor's host alone, as every window lives in its own floor's host only.
   \`ward session attach ID\` reaches it from anywhere, from inside another floor's host too.
 - **Every floor has an attending: its one general session, always window 1 of its host.** It is
-  the floor's earliest-opened open session that has never named a task, derived from the record
-  per machine and never stored; the coordinator is the ground floor's attending. Sessions working
+  the floor's earliest-opened open session that was not opened working a task, derived from the
+  record per machine and never stored; the coordinator is the ground floor's attending. Sessions working
   a task are other windows beside it, and a second \`--floor N\` session with no task is simply
   not the attending. Ward keeps the attending's window first however things were opened or
   resumed, moving it in place when it stands behind another. The shell shorthand \`wsa N\` joins

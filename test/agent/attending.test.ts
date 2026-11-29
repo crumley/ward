@@ -1,4 +1,5 @@
-// Which session is a floor's attending (design/0089-floor-attending/): the
+// Which session is a floor's attending (design/0089-floor-attending/, its
+// general-session rule superseded by design/0093-attending-by-opening/): the
 // derivation, pure, over records built in place — nothing is stored, so the
 // table is the whole rule. Where the attending's window stands is the
 // conformance scenario's (test/host/tmux-scenarios.ts, `the-attending-leads`)
@@ -21,12 +22,16 @@ interface Made {
   readonly parent?: string;
   readonly machine?: string | null;
   readonly state?: 'open' | 'closed';
+  /** Opened working a task (`--task`): a `task-named` stamped at the open. */
+  readonly withTask?: boolean;
+  /** Events after the open, stamped a minute later (`ward session task`, a clear). */
   readonly events?: readonly SessionEvent['event'][];
 }
 
 function made(spec: Made): OpenSessionListing {
   const scope = spec.scope ?? (spec.floor === undefined ? 'workspace' : 'project');
   const openedAt = `2026-11-22T10:00:${String(spec.at).padStart(2, '0')}.000Z`;
+  const later = `2026-11-22T10:01:${String(spec.at).padStart(2, '0')}.000Z`;
   const record: SessionRecord = {
     type: 'session',
     id: spec.id,
@@ -40,9 +45,12 @@ function made(spec: Made): OpenSessionListing {
     state: spec.state ?? 'open',
     events: [
       { event: 'opened', at: openedAt },
+      ...(spec.withTask === true
+        ? [{ event: 'task-named' as const, at: openedAt, task: 'f1t1-work' }]
+        : []),
       ...(spec.events ?? []).map((event) => ({
         event,
-        at: openedAt,
+        at: later,
         ...(event === 'task-named' ? { task: 'f1t1-work' } : {}),
       })),
     ],
@@ -94,24 +102,43 @@ const TABLE: Row[] = [
   {
     name: 'a session opened with a task (--task, --new-task) is a task session, however early',
     sessions: [
-      { id: 'f1-1@here', at: 1, floor: 1, events: ['task-named'] },
+      { id: 'f1-1@here', at: 1, floor: 1, withTask: true },
       { id: 'f1-2@here', at: 2, floor: 1 },
     ],
     floor: 1,
     attending: 'f1-2@here',
   },
   {
-    name: 'a session that named a task and set it down stays a task session',
+    name: 'opened with a task and set it down: still a task session (0093)',
+    sessions: [
+      { id: 'f1-1@here', at: 1, floor: 1, withTask: true, events: ['task-cleared'] },
+      { id: 'f1-2@here', at: 2, floor: 1 },
+    ],
+    floor: 1,
+    attending: 'f1-2@here',
+  },
+  {
+    name: 'opened general, named a task later and set it down: still general, the attending (0093)',
     sessions: [
       { id: 'f1-1@here', at: 1, floor: 1, events: ['task-named', 'task-cleared'] },
       { id: 'f1-2@here', at: 2, floor: 1 },
+    ],
+    floor: 1,
+    attending: 'f1-1@here',
+  },
+  {
+    name: 'opened general, still working a task it named later: still general (0093)',
+    sessions: [
+      { id: 'f1-1@here', at: 1, floor: 1, state: 'closed' },
+      { id: 'f1-2@here', at: 2, floor: 1, events: ['task-named'] },
+      { id: 'f1-3@here', at: 3, floor: 1 },
     ],
     floor: 1,
     attending: 'f1-2@here',
   },
   {
     name: 'only task sessions open: the floor has no attending',
-    sessions: [{ id: 'f1-1@here', at: 1, floor: 1, events: ['task-named'] }],
+    sessions: [{ id: 'f1-1@here', at: 1, floor: 1, withTask: true }],
     floor: 1,
     attending: undefined,
   },
@@ -195,7 +222,8 @@ test('what could be an attending: the coordinator for floor 0, a general floor s
   expect(of({ id: 'workspace-2@here', at: 1, parent: 'workspace-1@here' })).toBeUndefined();
   expect(of({ id: 'f3-1@here', at: 1, floor: 3 })).toBe(3);
   expect(of({ id: 'f0-1@here', at: 1, floor: 0 })).toBeUndefined();
-  expect(of({ id: 'f3-2@here', at: 1, floor: 3, events: ['task-named'] })).toBeUndefined();
+  expect(of({ id: 'f3-2@here', at: 1, floor: 3, withTask: true })).toBeUndefined();
+  expect(of({ id: 'f3-3@here', at: 1, floor: 3, events: ['task-named'] })).toBe(3);
   expect(of({ id: 't1-1@here', at: 1, scope: 'task' })).toBeUndefined();
   expect(isGeneralFloorSession(made({ id: 'f0-1@here', at: 1, floor: 0 }).record)).toBe(true);
 });

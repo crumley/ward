@@ -82,18 +82,32 @@ export function isCoordinator(record: SessionRecord): boolean {
 // -- the floor's attending (design/0089-floor-attending/) ------------------------
 
 /**
+ * Whether a floor session was opened working a task (`--task`, `--new-task`,
+ * or a move with `--task`): its open wrote a `task-named` event stamped with
+ * the opening instant itself, beside `opened` (design/0078-task-named-windows/).
+ * A task named later by `ward session task`, a floor rename's or renumber's
+ * fresh naming, or a clear are all stamped later and never make this true.
+ */
+export function openedWithTask(record: SessionRecord): boolean {
+  return (record.events ?? []).some(
+    (event) => event.event === 'task-named' && event.at === record.openedAt,
+  );
+}
+
+/**
  * Whether a floor session is a GENERAL one: a floor's own session (floor
- * scope) whose trail has never named a task. A session opened with `--task`
- * or `--new-task` names one at its open, and one that has named a task since
- * is a task session for good, even after it set the task down or the task
- * closed: the attending's place is never gained by a task ending, so the attending only
- * changes when general sessions open and close.
+ * scope) that was not opened working a task (design/0093-attending-by-opening/,
+ * superseding 0089's "has never named a task"). It is a fact fixed at the
+ * open and never changed by what the session does later: naming a task with
+ * `ward session task`, clearing it, or the task closing leaves a session that
+ * opened general a general one, and a session opened with `--task` a task
+ * session for good, even once its task is set down or closed. So the attending
+ * changes only when sessions open and close, never under a run as names come
+ * and go.
  */
 export function isGeneralFloorSession(record: SessionRecord): boolean {
   return (
-    sessionScopeOf(record) === 'project' &&
-    record.floor !== undefined &&
-    !(record.events ?? []).some((event) => event.event === 'task-named')
+    sessionScopeOf(record) === 'project' && record.floor !== undefined && !openedWithTask(record)
   );
 }
 
