@@ -59,16 +59,18 @@ and an agent that adds up the sizes to plan its chunks counts that file once for
   - _The pi adapter._ pi files a run under its working directory and starts no sub-agents of its
     own, so `locate` is still its answer. Safe to defer: the method is optional, and a pi session
     reads exactly as before.
-  - _Sessions minted under the machine's former name_ — an open question, not built. A session's
-    standing is `elsewhere` straight from its record when the machine it names is not this one, and
-    the filesystem is never asked. After a machine is renamed, every session minted under the old
-    name reads "on another machine" although its history is on this disk. With `readableHistory`,
-    the packet could ask the disk first, by handle, for a session recorded on another machine, and
-    report `found` when the run is here. That would change three things. A session's id suffix would
-    stop being the last word on where its history is. The record would write `found` for a session
-    whose `machine` names another computer. And the packet would scan the harness's directories once
-    for each such session. A machine rename is rare and is not meant to be made graceful, so this
-    waits for a ruling. Building it would be a few lines in `historyOf`.
+  - _Sessions minted under the machine's former name_ — settled: not built. A session's standing is
+    `elsewhere` straight from its record when the machine it names is not this one, and the
+    filesystem is never asked, so after a machine is renamed every session minted under the old name
+    reads "on another machine" although its history is on this disk. With `readableHistory` the
+    packet could ask the disk first, by handle, and report `found`. It is not done, because there is
+    almost nothing left for it to find. A packet lists only work no landed reflection has covered.
+    The first round of reflections already covered the tasks whose sessions carry the old name, so
+    those sessions now stand behind the reflection cursor and appear in no packet. Against that, the
+    change would alter what a session id's machine suffix means: the suffix would stop being the
+    last word on where a history is, and the record would write `found` for a session whose
+    `machine` names another computer. That is a lasting change to buy a lookup with almost nothing
+    left to find.
 - **Acceptance:**
   1. `bun test test/cli/reflection.test.ts`: a session whose run was filed under a checkout's
      directory is `found` at that path. Two sessions on one handle each name the other in
