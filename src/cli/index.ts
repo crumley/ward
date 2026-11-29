@@ -3,7 +3,7 @@
 // (intent/02-subsystems/07-human-shell.md): optique parses the noun/verb
 // tree, the workspace modules do the work, and this layer renders results.
 // See design/0001-dev-foundation/ and design/0002-store-and-workspace/.
-import { object, or } from '@optique/core/constructs';
+import { group, object, or } from '@optique/core/constructs';
 import { message } from '@optique/core/message';
 import { multiple, optional, withDefault } from '@optique/core/modifiers';
 import { argument, command, constant, option } from '@optique/core/primitives';
@@ -106,6 +106,14 @@ import { type Finding, runDoctor } from '../workspace/doctor.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
 import { type FloorMoveReport, renameFloor, renumberFloor } from '../workspace/floor-move.ts';
 import { type FloorsResolved, resolveFloorArgs } from '../workspace/floor-ref.ts';
+import {
+  describeInstalled,
+  GUIDE_SUMMARIES,
+  GUIDE_TOPICS,
+  type GuideTopic,
+  installedWorkspaceGuidance,
+  readGuide,
+} from '../workspace/guide.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import { discoverWorkspace } from '../workspace/layout.ts';
 import { closeCommand, rebaseCommand } from '../workspace/next.ts';
@@ -219,6 +227,8 @@ import {
 import {
   contextJson,
   doctorJson,
+  guideIndexJson,
+  guideJson,
   printJson,
   projectClaimJson,
   projectIdentityJson,
@@ -1324,6 +1334,21 @@ const search = command(
   },
 );
 
+// The guidance this build ships (design/0105-guide/): read from the build,
+// so it matches the verbs the caller is about to run whatever the workspace's
+// installed copy says. Needs no workspace, like `schema`.
+const guide = command(
+  'guide',
+  object({
+    action: constant('guide'),
+    topic: optional(argument(choice([...GUIDE_TOPICS], { metavar: 'TOPIC' }))),
+    json: jsonFlag(),
+  }),
+  {
+    brief: message`The guidance this build ships, matched to its verbs — topics: workspace, floor, terms.`,
+  },
+);
+
 // The self-describing contract (design/0008-json-shape-home/): the verb is
 // named by its own CLI words (`ward schema task list`), so discovering a
 // shape and invoking its verb agree by construction. Needs no workspace —
@@ -1346,20 +1371,11 @@ const version = object({
 });
 
 const cli = or(
-  workspace,
-  repo,
-  project,
-  reflection,
-  task,
-  worktree,
-  session,
-  status,
-  doctor,
-  context,
-  whoami,
-  search,
-  schema,
-  shell,
+  group('Where things stand', or(status, whoami, doctor, search, context)),
+  group('Work', or(project, task, worktree, reflection)),
+  group('Sessions', session),
+  group('The workspace', or(workspace, repo, shell)),
+  group('Reference', or(guide, schema)),
   version,
 );
 
@@ -1998,6 +2014,9 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         case 'search':
           await cmdSearch(result.term, result.max, result.json);
+          break;
+        case 'guide':
+          await cmdGuide(result.topic, result.json);
           break;
         case 'schema':
           cmdSchema(result.verb);
@@ -5285,6 +5304,42 @@ async function cmdDoctor(json: boolean): Promise<void> {
       : `\n${pc.red('unhealthy')} — problems above need attention`,
   );
   if (!report.healthy) await exitWhenFlushed(1);
+}
+
+/**
+ * `ward guide [TOPIC]` (design/0105-guide/). With no topic, the index: each
+ * topic in a line, and how this workspace's installed guidance stands. With
+ * one, its text alone on stdout — the note about the installed copy goes to
+ * stderr, so the text can be read, piped or compared as it is. The workspace
+ * is only looked for, never required: the guidance is the build's.
+ */
+async function cmdGuide(topic: GuideTopic | undefined, json: boolean): Promise<void> {
+  const root = discoverWorkspace(process.cwd());
+  if (topic === undefined) {
+    const installed = root === null ? undefined : await installedWorkspaceGuidance(root);
+    if (json) {
+      printJson(guideIndexJson(pkg.version, installed));
+      return;
+    }
+    console.log(
+      `${pc.bold('ward')} ${pc.cyan(pkg.version)} — the guidance this build ships, read from ` +
+        'the build and so matched to its verbs',
+    );
+    for (const entry of GUIDE_TOPICS) {
+      console.log(`  ${pc.bold(`ward guide ${entry}`.padEnd(22))}${GUIDE_SUMMARIES[entry]}`);
+    }
+    if (installed !== undefined) console.log(pc.dim(describeInstalled(installed)));
+    return;
+  }
+  const report = await readGuide(topic, root);
+  if (json) {
+    printJson(guideJson(pkg.version, report));
+    return;
+  }
+  if (report.installed !== undefined && report.installed.standing !== 'current') {
+    console.error(pc.dim(`ward ${pkg.version} — ${describeInstalled(report.installed)}`));
+  }
+  writeOut(report.text.endsWith('\n') ? report.text : `${report.text}\n`);
 }
 
 /**

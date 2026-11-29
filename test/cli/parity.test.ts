@@ -51,6 +51,9 @@ const SCRIPT: readonly Step[] = [
   { argv: ['completion', 'bash', 'task', 'sh'] },
   { argv: ['schema'] },
   { argv: ['schema', 'task', 'show'] },
+  { argv: ['guide'] },
+  { argv: ['guide', 'terms'], at: 'outside', env: AGENT },
+  { argv: ['guide', 'workspace', '--json'] },
   { argv: ['shell', 'init', 'fish'] },
   // The workspace's own verbs, and the record's.
   { argv: ['workspace', 'list', '--json'] },

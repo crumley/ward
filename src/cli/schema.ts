@@ -1707,6 +1707,45 @@ export const contextShape = z.strictObject({
 });
 export type ContextShape = z.infer<typeof contextShape>;
 
+/** How a workspace's installed copy of a piece of guidance stands against this build's. */
+const installedCopyShape = z.strictObject({
+  /** Workspace-relative path of the installed copy. */
+  path: z.string(),
+  /**
+   * `stale` is an untouched older default (`era` names it), which an upgrade
+   * brings forward; `customized` is the workspace's own text, which it leaves.
+   */
+  standing: z.enum(['current', 'stale', 'customized', 'missing']),
+  era: z.string().optional(),
+});
+
+/**
+ * `ward guide [TOPIC]` (design/0105-guide/): the guidance this build ships.
+ * With no topic the document is the index; with one it carries the topic's
+ * text. `version` is the build the text was read from. `installed` is present
+ * when the caller stands in a workspace and the topic is installed there as
+ * one file — the workspace guidance is; a floor's manifest is installed once
+ * per floor, and the terms are not installed at all.
+ */
+export const guideShape = z.union([
+  z.strictObject({
+    version: z.string(),
+    topics: z.array(z.strictObject({ topic: z.string(), summary: z.string() })),
+    installed: installedCopyShape.optional(),
+  }),
+  z.strictObject({
+    version: z.string(),
+    topic: z.enum(['workspace', 'floor', 'terms']),
+    text: z.string(),
+    installed: installedCopyShape.optional(),
+    /** The rows of the terms table — present for the `terms` topic. */
+    terms: z
+      .array(z.strictObject({ said: z.string(), means: z.string(), verbs: z.array(z.string()) }))
+      .optional(),
+  }),
+]);
+export type GuideShape = z.infer<typeof guideShape>;
+
 /**
  * `ward whoami` (design/0104-whoami/): where the caller stands. `standing`
  * is load-bearing: `human` is a caller that declared nothing, `unrecorded` a
@@ -1879,6 +1918,7 @@ export const readVerbShapes: Readonly<Record<string, z.ZodType>> = {
   doctor: doctorShape,
   context: contextShape,
   whoami: whoamiShape,
+  guide: guideShape,
 };
 
 /**

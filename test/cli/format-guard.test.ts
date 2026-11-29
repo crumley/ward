@@ -99,6 +99,8 @@ const STILL_RUNS: ReadonlyArray<readonly [action: string, argv: readonly string[
     ['help', ['--help'], 0],
     ['doctor', ['doctor'], 1], // runs, and is unhealthy: it is the verb that says why
     ['schema', ['schema', 'task', 'list'], 0],
+    ['guide', ['guide'], 0], // the build's guidance, whatever the record's format
+    ['guide', ['guide', 'terms', '--json'], 0],
     ['shell-init', ['shell', 'init', 'fish'], 0],
     ['shell-candidates', ['shell', 'candidates', 'repos'], 0],
     ['shell-adopt', ['shell', 'adopt', 'fish'], 0],

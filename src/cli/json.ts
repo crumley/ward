@@ -43,6 +43,13 @@ import type { DispatchReport, DispatchStanding } from '../workspace/dispatch.ts'
 import type { DoctorReport } from '../workspace/doctor.ts';
 import { type IdentityReport, identityOf } from '../workspace/floor-identity.ts';
 import type { FloorMoveReport, MovedWorktree } from '../workspace/floor-move.ts';
+import {
+  GUIDE_SUMMARIES,
+  GUIDE_TOPICS,
+  type Guide,
+  type InstalledCopy,
+  TERMS,
+} from '../workspace/guide.ts';
 import type { FloorNoteReport } from '../workspace/projects.ts';
 import type {
   ReflectionHint,
@@ -74,6 +81,7 @@ import type {
   ContextShape,
   DispatchShape,
   DoctorShape,
+  GuideShape,
   PrForgeShape,
   ProjectClaimShape,
   ProjectIdentityShape,
@@ -583,6 +591,45 @@ export function whoamiJson(report: Whoami): WhoamiShape {
             retry: notice.retry,
           },
         }),
+  };
+}
+
+function installedCopyJson(installed: InstalledCopy | undefined) {
+  if (installed === undefined) return {};
+  return {
+    installed: {
+      path: installed.path,
+      standing: installed.standing,
+      ...(installed.era === undefined ? {} : { era: installed.era }),
+    },
+  };
+}
+
+/** `ward guide` with no topic (design/0105-guide/): the index. */
+export function guideIndexJson(version: string, installed: InstalledCopy | undefined): GuideShape {
+  return {
+    version,
+    topics: GUIDE_TOPICS.map((topic) => ({ topic, summary: GUIDE_SUMMARIES[topic] })),
+    ...installedCopyJson(installed),
+  };
+}
+
+/** `ward guide TOPIC` (design/0105-guide/): the topic's text, as this build ships it. */
+export function guideJson(version: string, guide: Guide): GuideShape {
+  return {
+    version,
+    topic: guide.topic,
+    text: guide.text,
+    ...installedCopyJson(guide.installed),
+    ...(guide.topic === 'terms'
+      ? {
+          terms: TERMS.map((term) => ({
+            said: term.said,
+            means: term.means,
+            verbs: [...term.verbs],
+          })),
+        }
+      : {}),
   };
 }
 
