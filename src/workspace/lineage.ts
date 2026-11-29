@@ -472,9 +472,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '4a8c0e6b45445d164b806e2e8a9317fda090c0e87b0cbacb91beea68493ddcb6',
         era: 'design 0102 (restart at real prompts)',
       },
-      // Current since design 0106: a session asks where it stands with ward
-      // whoami, is shown it at its start, and reads this build's guidance
-      // with ward guide.
+      // design 0106 — a session asks where it stands with ward whoami, is
+      // shown it at its start, and reads this build's guidance with ward guide.
+      {
+        sha256: '8ab7b2bcda75b44848f32253cde75d15e1a46ced72209357c2e46354ec751445',
+        era: 'design 0106 (whoami at start)',
+      },
+      // Current since design 0108: a pi session is shown it too, by an
+      // extension passed with the run.
     ],
   },
 ];

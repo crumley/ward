@@ -33,6 +33,7 @@ import { listRestartNotices } from '../global/restart-notice.ts';
 import type { GlobalRead } from '../global/store.ts';
 import { harnessCommand, locateProgram } from '../harness/adapter.ts';
 import { adapterNamed } from '../harness/index.ts';
+import { PI_AT_START_EXTENSION, piAtStartExtension } from '../harness/pi.ts';
 import {
   indexName,
   QMD_INSTALL,
@@ -1027,9 +1028,12 @@ function renderArgs(args: readonly string[]): string {
  * (design/0106-whoami-at-start/), and what would stop it. Three ways it does
  * not happen, each one a human can otherwise only discover by noticing an
  * absence: the preference is off; the configured harness is one Ward cannot
- * pass a command to yet; or `agent.args` carries a `--settings` of its own,
- * which Claude Code reads in place of the one Ward passes — and with it goes
- * the title setting a named run relies on (design/0078-task-named-windows/).
+ * pass a command to; `agent.args` carries a `--settings` of its own, which
+ * Claude Code reads in place of the one Ward passes — and with it goes the
+ * title setting a named run relies on (design/0078-task-named-windows/); or,
+ * for pi, the extension that carries the command is missing from this build
+ * (design/0108-pi-start-statement/), and Ward then passes nothing rather
+ * than a path pi would refuse to start with.
  */
 function atStartFinding(on: boolean, agent: ResolvedAgentConfig): Finding {
   const check = 'whoami at start';
@@ -1042,6 +1046,7 @@ function atStartFinding(on: boolean, agent: ResolvedAgentConfig): Finding {
     };
   }
   const harness = agent.harness.provenance === 'absent' ? 'claude' : agent.harness.value;
+  if (harness === 'pi') return piAtStartFinding(check, off);
   if (harness !== 'claude') {
     return {
       check,
@@ -1069,6 +1074,28 @@ function atStartFinding(on: boolean, agent: ResolvedAgentConfig): Finding {
     message:
       'a session Ward launches is shown ward whoami when it starts, resumes, or loses its ' +
       `earlier turns to a clear or a compaction — turn it off with ${off}`,
+  };
+}
+
+/** The pi half of {@link atStartFinding}: passed in an extension of this build, when it is here. */
+function piAtStartFinding(check: string, off: string): Finding {
+  if (piAtStartExtension() === null) {
+    return {
+      check,
+      severity: 'warn',
+      message:
+        `the pi extension that carries it is missing from this build (${PI_AT_START_EXTENSION}), ` +
+        'so a pi session is passed nothing and runs ward whoami itself, as the workspace ' +
+        'guidance asks',
+    };
+  }
+  return {
+    check,
+    severity: 'ok',
+    message:
+      'a pi session Ward launches is shown ward whoami when it starts or resumes, after /new, ' +
+      `/resume or /fork, and after a compaction, by an extension passed with the run ` +
+      `(${PI_AT_START_EXTENSION}) — turn it off with ${off}`,
   };
 }
 

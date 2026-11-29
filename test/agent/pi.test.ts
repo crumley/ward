@@ -14,7 +14,10 @@ import { harnessCommand } from '../../src/harness/adapter.ts';
 import {
   DEFAULT_PI_COMMAND,
   locatePiRun,
+  PI_AT_START_EXTENSION,
   piAdapter,
+  piAtStartExtension,
+  piAtStartFlags,
   piHandle,
   piNativeId,
   piResumeArgv,
@@ -84,6 +87,66 @@ test('resume argv: --session, the args, and never a model or a thinking level', 
   // A resumed run restores what it was saved with; passing today's
   // configuration would silently re-model an old conversation mid-thread.
   expect(piResumeArgv(ID, ['--model', 'openai/gpt-5']).indexOf('--model')).toBe(2); // only a human's own arg
+});
+
+// -- the at-start command, carried by an extension (design/0108-pi-start-statement/) --
+
+const EXT = '/ward/src/harness/pi-at-start.ts';
+const CMD = 'ward whoami --at-start 2>/dev/null || true';
+
+test('an at-start command rides as the extension and its flag, after the name and before the args', () => {
+  const flags = ['--extension', EXT, '--ward-at-start', CMD];
+  const table: ReadonlyArray<[string, string[], string[]]> = [
+    [
+      'a fresh run: name, then the extension, then model and the human’s args',
+      piStartArgv(
+        { nativeId: ID, name: 'f7t5 x', atStart: CMD, model: 'openai/gpt-5', args: ['--offline'] },
+        EXT,
+      ),
+      ['--session-id', ID, '--name', 'f7t5 x', ...flags, '--model', 'openai/gpt-5', '--offline'],
+    ],
+    [
+      'a resume is passed it again — an extension lasts only as long as its process',
+      piResumeArgv(ID, ['--offline'], 'f7t5 x', CMD, EXT),
+      ['--session', ID, '--name', 'f7t5 x', ...flags, '--offline'],
+    ],
+    [
+      'no command (whoami.atStart: false): the argv is what it was',
+      piStartArgv({ nativeId: ID, args: [] }, EXT),
+      ['--session-id', ID],
+    ],
+    [
+      'no extension to carry it: neither flag, since pi refuses to start with either alone',
+      piStartArgv({ nativeId: ID, atStart: CMD, args: [] }, null),
+      ['--session-id', ID],
+    ],
+    [
+      'the resume without an extension',
+      piResumeArgv(ID, [], undefined, CMD, null),
+      ['--session', ID],
+    ],
+  ];
+  for (const [name, argv, expected] of table) {
+    expect(argv, name).toEqual(expected);
+  }
+  expect(piAtStartFlags(CMD, EXT)).toEqual(flags);
+  expect(piAtStartFlags(undefined, EXT)).toEqual([]);
+});
+
+test('the extension is a file of this build, passed only while it is there', () => {
+  expect(PI_AT_START_EXTENSION).toEndWith(join('src', 'harness', 'pi-at-start.ts'));
+  expect(piAtStartExtension()).toBe(PI_AT_START_EXTENSION);
+  expect(piAtStartExtension(join(tmpdir(), 'no-such-ward-extension.ts'))).toBeNull();
+  // The adapter itself reaches for the real file: the seam's surface carries it.
+  expect(piAdapter.startArgv({ nativeId: ID, atStart: CMD, args: [] })).toEqual([
+    '--session-id',
+    ID,
+    '--extension',
+    PI_AT_START_EXTENSION,
+    '--ward-at-start',
+    CMD,
+  ]);
+  expect(piAdapter.resumeArgv(ID, [], undefined, CMD)).toContain(PI_AT_START_EXTENSION);
 });
 
 test('the handle is the harness plus its native id, and reads back', () => {

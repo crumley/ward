@@ -189,11 +189,12 @@ open is what starts the agent** — there is no id to copy by hand:
   \`[npx, claude]\` where \`claude\` cannot be run directly) overridden **per key** by an \`agent:\`
   block in \`workspace.md\`. A key set nowhere is passed as nothing at all — the harness's own
   default then applies. \`ward doctor\` prints the resolved answer with the layer each key came
-  from, and checks that the command can be found. A session launched in Claude Code is also passed
+  from, and checks that the command can be found. A session Ward launches is also passed
   \`ward whoami --at-start\` to run when it starts, resumes, or loses its earlier turns
-  (\`whoami.atStart: false\` in \`~/.config/ward/config.md\` turns that off). Ward passes it in the
-  one \`--settings\` it gives the run, and Claude Code reads only the last \`--settings\` on its
-  command line: one of your own in \`agent.args\` replaces Ward's, and \`ward doctor\` says so.
+  (\`whoami.atStart: false\` in \`~/.config/ward/config.md\` turns that off): in Claude Code in the
+  one \`--settings\` Ward gives the run, and in pi as an extension passed with it. Claude Code reads
+  only the last \`--settings\` on its command line: one of your own in \`agent.args\` replaces
+  Ward's, and \`ward doctor\` says so.
 - **Sessions Ward did not launch record themselves.** \`ward session open TASK --purpose TEXT\`
   (and, at workspace or floor scope, \`ward session open [--floor N] --purpose TEXT --handle
   HANDLE\`) records without launching — the path for an agent that is already running, like the
