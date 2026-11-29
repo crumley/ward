@@ -266,6 +266,32 @@ test('after the gated merge the delivered close verifies, tears down, and record
   expect(gitOrThrow(ws, 'worktree', 'list').stdout).not.toContain(record.path);
 });
 
+test('a stewardship branch that took no commit refuses the delivered close (0097)', async () => {
+  const { task, record } = await createWorkspaceWorktree(ws, 't1');
+  // The main line moves on beside it — journal commits, as any verb makes —
+  // and the empty branch still reaches it, which is what used to pass.
+  await openTask(ws, 'meanwhile', { floor: GROUND_FLOOR });
+  expect(gitOrThrow(ws, 'merge-base', '--is-ancestor', record.branch, mainLine).exitCode).toBe(0);
+
+  let refusal = '';
+  try {
+    await closeTask(ws, 't1', 'delivered');
+  } catch (error) {
+    expect(error).toBeInstanceOf(WardError);
+    refusal = (error as Error).message;
+  }
+  expect(refusal).toContain(`branch '${record.branch}' holds no commit of its own`);
+  expect(refusal).toContain('nothing to deliver');
+  expect(refusal).toContain('--outcome abandoned');
+  expect(existsSync(join(ws, record.path))).toBe(true);
+  expect((await readTasks(ws)).find((t) => t.dir === task.dir)?.record.state).toBe('active');
+
+  // Abandoned is the honest close, and it is not refused.
+  const report = await closeTask(ws, 't1', 'abandoned');
+  expect(report.task.record.outcome).toBe('abandoned');
+  expect(existsSync(join(ws, record.path))).toBe(false);
+});
+
 test('the abandoned close of an unmerged stewardship worktree is the stated authority', async () => {
   const { record } = await createWorkspaceWorktree(ws, 't1');
   commitInCopy(join(ws, record.path), 'discarded.md', 'set aside\n');
