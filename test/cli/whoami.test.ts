@@ -5,9 +5,11 @@
 // it works, and how the installed guidance stands. Through the CLI in-process;
 // no session here is launched, so each is recorded with a handle of its own.
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import pkg from '../../package.json' with { type: 'json' };
 import { sessionMutationShape, whoamiShape } from '../../src/cli/schema.ts';
+import { FORMAT_LEVEL } from '../../src/store/format.ts';
 import { addRepository } from '../../src/workspace/repos.ts';
 import { LEGACY_AGENTS_MD } from '../fixtures/legacy.ts';
 import {
@@ -275,14 +277,14 @@ test('a closed session is still answered for, and reads as closed', async () => 
 
 // -- the installed guidance ------------------------------------------------------------
 
-test('an untouched older default is named, with the verb that brings it forward', async () => {
+test('an untouched older default is named, with where the current text is and what brings it forward', async () => {
   writeFileSync(join(ws, 'AGENTS.md'), LEGACY_AGENTS_MD);
   const id = await taskSession('f1t1', RUN);
   const document = await whoami({ WARD_AGENT: id });
   expect(document.guidance.standing).toBe('stale');
   expect(document.guidance.era).toBeString();
   expect((await as(id, ['whoami'])).stdout).toMatch(
-    / {2}guidance {4}AGENTS\.md is an older Ward's default \(.+\) — ward workspace upgrade brings it forward\n/,
+    / {2}guidance {4}AGENTS\.md is an older Ward's default \(.+\) — this build's text: ward guide workspace; ward workspace upgrade brings the file forward\n/,
   );
 });
 
@@ -294,6 +296,57 @@ test("a workspace's own guidance is not Ward's to remark on", async () => {
     standing: 'customized',
   });
   expect((await as(id, ['whoami'])).stdout).not.toContain('guidance');
+});
+
+// -- as a harness runs it at a session's start (design/0106-whoami-at-start/) -----------
+
+test('--at-start: the same answer under one line that says what it is', async () => {
+  const attending = await floorSession(1);
+  const plain = await as(attending, ['whoami']);
+  const result = await as(attending, ['whoami', '--at-start']);
+  expect(result.exitCode).toBe(0);
+  expect(result.stderr).toBe('');
+  const [lead, ...rest] = result.stdout.split('\n');
+  expect(lead).toBe(
+    `[ward ${pkg.version}] where this session stands — \`ward whoami\` says it again, ` +
+      "`ward guide` has this build's guidance",
+  );
+  expect(rest.join('\n')).toBe(plain.stdout);
+  // Short enough to sit at the top of a session: a handful of lines, well under a kilobyte.
+  expect(result.stdout.length).toBeLessThan(700);
+});
+
+test('--at-start says nothing to a caller the record cannot vouch for, and never fails', async () => {
+  const silent = async (env: Record<string, string>, cwd: string) => {
+    const result = await callWardEnv(['whoami', '--at-start'], cwd, { NO_COLOR: '1', ...env });
+    expect([env, result.exitCode, result.stdout, result.stderr]).toEqual([env, 0, '', '']);
+  };
+  await silent({}, ws); // nothing declared: a harness run that is not a session
+  await silent({ WARD_AGENT: '1' }, ws); // declared, unrecorded
+  await silent({ WARD_AGENT: 'f9-9@elsewhere' }, ws); // an id inherited from another workspace
+  await silent({ WARD_AGENT: 'f1-1@test' }, scratch); // outside any workspace: a refusal, swallowed
+  // A workspace this build is too old to read is a refusal for every other verb.
+  const record = join(ws, 'workspace.md');
+  const text = await Bun.file(record).text();
+  writeFileSync(record, text.replace(/^format: \d+$/m, `format: ${FORMAT_LEVEL + 1}`));
+  expect((await as('1', ['whoami'])).exitCode).toBe(1);
+  await silent({ WARD_AGENT: '1' }, ws);
+});
+
+test('--at-start is the harness asking, not the agent: it leaves no usage row', async () => {
+  const attending = await floorSession(1);
+  const rows = () => {
+    const dir = join(ws, '.ward', 'telemetry');
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => name.endsWith('.jsonl'))
+      .flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n'))
+      .filter((line) => line.includes('whoami'));
+  };
+  await as(attending, ['whoami', '--at-start']);
+  expect(rows()).toEqual([]);
+  await as(attending, ['whoami']);
+  expect(rows()).toHaveLength(1);
 });
 
 // -- scaffolding ------------------------------------------------------------------------

@@ -72,6 +72,15 @@ export const globalConfigSchema = z.object({
    * machine's own human wrote down.
    */
   repositories: z.record(z.string().min(1), repositoryCommandsSchema).optional(),
+  /**
+   * `whoami.atStart` — whether a session Ward launches is shown `ward whoami`
+   * when it starts, resumes, or loses its earlier turns
+   * (design/0106-whoami-at-start/). The global layer is its home because it
+   * is a preference about what a human wants put in front of their agents,
+   * and because the workspace record's `agent:` block is a recorded shape
+   * that a key cannot join without a format level.
+   */
+  whoami: z.object({ atStart: z.boolean().optional() }).optional(),
   repo: z
     .object({
       refresh: z
@@ -120,6 +129,7 @@ export interface GlobalConfig {
   /** The per-repository commands AS WRITTEN: an unnamed repository has none. */
   readonly repositories: Readonly<Record<string, RepositoryCommands>>;
   readonly repo: { readonly refresh: { readonly stash: boolean } };
+  readonly whoami: { readonly atStart: boolean };
 }
 
 /**
@@ -134,6 +144,7 @@ export const CONFIG_DEFAULTS: GlobalConfig = {
   machine: undefined,
   repositories: {},
   repo: { refresh: { stash: false } },
+  whoami: { atStart: true },
 };
 
 /** The settings as resolved for this invocation — never throws (§20). */
@@ -163,5 +174,6 @@ function resolveConfig(read: GlobalRead<GlobalConfigRecord>): GlobalConfig {
     repo: {
       refresh: { stash: record.repo?.refresh?.stash ?? CONFIG_DEFAULTS.repo.refresh.stash },
     },
+    whoami: { atStart: record.whoami?.atStart ?? CONFIG_DEFAULTS.whoami.atStart },
   };
 }

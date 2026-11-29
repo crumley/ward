@@ -13,6 +13,7 @@ import {
   claudeHandle,
   claudeNativeId,
   claudeReadableHistory,
+  claudeSettings,
   DEFAULT_CLAUDE_COMMAND,
   KEEP_DESCRIPTIVE_TITLE,
   locateClaudeRun,
@@ -95,6 +96,39 @@ test('resume argv: the name again when given, before the args', () => {
     KEEP_DESCRIPTIVE_TITLE,
     '--verbose',
   ]);
+});
+
+// -- what the run is shown at its start (design/0106-whoami-at-start/) ----------
+
+test('an at-start command travels as a SessionStart hook, in the one --settings Ward passes', () => {
+  const settings = (argv: string[]) => JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '');
+  const hook = {
+    hooks: {
+      SessionStart: [
+        { hooks: [{ type: 'command', command: 'ward whoami --at-start', timeout: 5 }] },
+      ],
+    },
+  };
+  // Named and shown: both keys in one value, because Claude Code reads only the last flag.
+  const both = startArgv({
+    nativeId: ID,
+    name: 'f7 x',
+    atStart: 'ward whoami --at-start',
+    args: [],
+  });
+  expect(both.filter((word) => word === '--settings')).toHaveLength(1);
+  expect(settings(both)).toEqual({ terminalTitleFromRename: false, ...hook });
+  // Unnamed: the hook alone. No matcher, so every source fires it: startup, resume, clear, compact.
+  const alone = startArgv({ nativeId: ID, atStart: 'ward whoami --at-start', args: ['--verbose'] });
+  expect(alone).toEqual(['--session-id', ID, '--settings', JSON.stringify(hook), '--verbose']);
+  // A resume is passed it again: a harness holds it only for the life of the process.
+  const resumed = resumeArgv(ID, ['--verbose'], 'f7 x', 'ward whoami --at-start');
+  expect(resumed.slice(0, 4)).toEqual(['--resume', ID, '--name', 'f7 x']);
+  expect(settings(resumed)).toEqual({ terminalTitleFromRename: false, ...hook });
+  expect(resumed.at(-1)).toBe('--verbose'); // the human's args still come last
+  // Without one, nothing changes: a named run gets the title setting alone.
+  expect(claudeSettings('f7 x', undefined)).toBe(KEEP_DESCRIPTIVE_TITLE);
+  expect(claudeSettings(undefined, undefined)).toBeUndefined();
 });
 
 test('resume argv: the same id, the args, and never a model or an effort', () => {

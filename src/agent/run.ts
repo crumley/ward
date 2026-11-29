@@ -40,6 +40,7 @@ import {
   recordResume,
   requireOpenSession,
 } from '../workspace/sessions.ts';
+import { atStartCommand } from './at-start.ts';
 import { readAgentConfig } from './config.ts';
 import {
   chooseHost,
@@ -167,11 +168,13 @@ export async function launchSession(
   // Named before the record exists (design/0078-task-named-windows/), from
   // what the open is about to record — never from the id it will be given.
   const name = await launchName(root, at, purpose, startedBy);
+  const atStart = await atStartCommand();
   const argv = adapter.startArgv({
     nativeId,
     ...model,
     ...effort,
     ...(name === undefined ? {} : { name }),
+    ...(atStart === undefined ? {} : { atStart }),
     args: argsOf(agent.args),
   });
   const named = at.task === undefined ? {} : { task: at.task };
@@ -303,7 +306,9 @@ function messageOf(error: unknown): string {
  *
  * Model and effort are deliberately not passed (see each adapter's
  * `resumeArgv`); `agent.args` is, because those are per-invocation flags; and
- * so is the run's name, worked out afresh (design/0078-task-named-windows/).
+ * so is the run's name, worked out afresh (design/0078-task-named-windows/),
+ * and the at-start command (design/0106-whoami-at-start/), which a harness
+ * holds only for the life of the process it was passed to.
  */
 export async function resumeSession(
   root: string,
@@ -324,7 +329,12 @@ export async function resumeSession(
   // The name again, from the record as it stands now: a floor session that
   // has moved to another task comes back under that task's name
   // (design/0078-task-named-windows/).
-  const argv = adapter.resumeArgv(nativeId, argsOf(agent.args), await resumeName(root, open));
+  const argv = adapter.resumeArgv(
+    nativeId,
+    argsOf(agent.args),
+    await resumeName(root, open),
+    await atStartCommand(),
+  );
   const choice = await chooseHost(root, launch.hostFlag, agent.host);
   // The gate runs whatever this resume's host: a window still running from a
   // hosted launch refuses a foreground resume exactly as a hosted one.
@@ -410,7 +420,12 @@ export async function resumeRunOf(
 }> {
   const { adapter, nativeId } = adapterAndIdOf(listing.record);
   const agent = await readAgentConfig(root);
-  const argv = adapter.resumeArgv(nativeId, argsOf(agent.args), await resumeName(root, listing));
+  const argv = adapter.resumeArgv(
+    nativeId,
+    argsOf(agent.args),
+    await resumeName(root, listing),
+    await atStartCommand(),
+  );
   return {
     adapter,
     nativeId,

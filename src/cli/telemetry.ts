@@ -58,19 +58,27 @@ const VERB_TREE: Record<string, readonly string[]> = {
 /**
  * An invocation the interaction layer made of ITSELF, rather than one the
  * caller asked for — the exclusion intent's telemetry constraint needs to
- * mean what it says ("commands the caller invoked"; 0022's IF-002). Two
- * today, one class: a completion callback fires per TAB, and
+ * mean what it says ("commands the caller invoked"; 0022's IF-002). Three
+ * today, one class: a completion callback fires per TAB,
  * `ward shell candidates KIND` fires whenever the emitted shell layer needs a
- * list to complete or to pick from. From the caller's seat neither ever ran
- * Ward; their shell's plumbing did. Recording them would bury the usage
- * signal §4 exists to produce under keystroke noise, and put a file append on
- * the shell's latency path.
+ * list to complete or to pick from, and `ward whoami --at-start` is run by a
+ * harness for a session Ward launched (design/0106-whoami-at-start/). From
+ * the caller's seat none of them ever ran Ward; their shell's or their
+ * harness's plumbing did. Recording them would bury the usage signal §4
+ * exists to produce under machinery noise, and put a file append on a
+ * latency path nobody chose.
  *
  * The same predicate keeps both off the registry's recency: machinery does
  * not make a workspace "most recently used" either.
  */
 export function isMachineryInvocation(argv: readonly string[]): boolean {
-  return isCompletionCallback(argv) || (argv[0] === 'shell' && argv[1] === 'candidates');
+  return (
+    isCompletionCallback(argv) ||
+    (argv[0] === 'shell' && argv[1] === 'candidates') ||
+    // What a harness runs for a launched session at its start
+    // (design/0106-whoami-at-start/): the agent did not ask, its harness did.
+    (argv[0] === 'whoami' && argv.includes('--at-start'))
+  );
 }
 
 /** The verb path of an invocation, from raw argv (`['task','open','x']` → `task open`). */

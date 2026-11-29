@@ -15,6 +15,22 @@ export interface Paint {
   readonly yellow: (text: string) => string;
 }
 
+/** No emphasis at all: what an agent, or a harness on its behalf, is given. */
+export const PLAIN: Paint = { bold: (text) => text, dim: (text) => text, yellow: (text) => text };
+
+/**
+ * The one line above the answer when a harness ran it for a session
+ * (design/0106-whoami-at-start/). It says what follows, how to ask again,
+ * and where this build's guidance is — and it asks nothing of the agent: an
+ * instruction here would be a second home for something the guidance says.
+ */
+export function atStartLead(version: string): string {
+  return (
+    `[ward ${version}] where this session stands — \`ward whoami\` says it again, ` +
+    "`ward guide` has this build's guidance"
+  );
+}
+
 /** The answer, one printed line per entry. */
 export function whoamiLines(report: Whoami, paint: Paint): string[] {
   if (report.standing === 'human') return humanLines(report, paint);
@@ -157,7 +173,8 @@ function guidanceRows(report: Whoami, paint: Paint): string[] {
           'guidance',
           paint.yellow(
             `AGENTS.md is an older Ward's default (${report.guidance.era ?? 'an earlier build'})`,
-          ) + ' — ward workspace upgrade brings it forward',
+          ) +
+            " — this build's text: ward guide workspace; ward workspace upgrade brings the file forward",
         ),
       ];
     case 'missing':

@@ -71,6 +71,15 @@ export interface StartRequest {
    * there has the last word.
    */
   readonly name?: string | undefined;
+  /**
+   * A shell command line whose output the run is shown when it starts, when
+   * it is resumed, and when it loses its earlier turns to a clear or a
+   * compaction (design/0106-whoami-at-start/). Passed where the harness can
+   * run a command at those moments, and ignored by an adapter whose harness
+   * cannot — nothing may depend on it having run. The adapter bounds it and
+   * a failure of the command is never a failure of the run.
+   */
+  readonly atStart?: string | undefined;
   /** Extra arguments, appended verbatim and last (agent.args). */
   readonly args: readonly string[];
 }
@@ -212,9 +221,11 @@ export interface HarnessAdapter {
   /**
    * The argv of a resumed run — no model or effort (see each adapter), and
    * the run's `name` again when given, so a name that changed since the last
-   * launch is what the resumed run shows (design/0078-task-named-windows/).
+   * launch is what the resumed run shows (design/0078-task-named-windows/),
+   * and `atStart` again, since what a harness is passed at launch lasts only
+   * as long as that process (design/0106-whoami-at-start/).
    */
-  resumeArgv(nativeId: string, args: readonly string[], name?: string): string[];
+  resumeArgv(nativeId: string, args: readonly string[], name?: string, atStart?: string): string[];
   /** Resolve a native id to its history on THIS machine — found, or gone. */
   locate(nativeId: string, cwd: string, env?: Env): LocateResult;
   /**

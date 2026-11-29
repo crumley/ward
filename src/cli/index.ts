@@ -289,7 +289,7 @@ import {
   workspaceIdentity,
 } from './suggest.ts';
 import { isMachineryInvocation, recordInvocation } from './telemetry.ts';
-import { whoamiLines } from './whoami.ts';
+import { atStartLead, PLAIN, whoamiLines } from './whoami.ts';
 
 // A declared agent gets deterministic output: no ANSI, whatever the terminal
 // or CI environment would otherwise negotiate (the §8 asymmetry — color is a
@@ -1308,9 +1308,23 @@ const context = command(
 
 // Where the caller stands (design/0104-whoami/): the session its declaration
 // names, held against the record, with what waits on it. A read verb — no lock.
-const whoami = command('whoami', object({ action: constant('whoami'), json: jsonFlag() }), {
-  brief: message`Where you stand: your session, checked against the record, its floor and task, and what waits on it.`,
-});
+const whoami = command(
+  'whoami',
+  object({
+    action: constant('whoami'),
+    // The form a harness runs for a session Ward launched
+    // (design/0106-whoami-at-start/): the same answer under one line saying
+    // what it is, nothing at all for a caller the record cannot vouch for,
+    // and never a failure.
+    atStart: option('--at-start', {
+      description: message`As a harness runs it when a session starts: silent unless the declared session is recorded, and never an error.`,
+    }),
+    json: jsonFlag(),
+  }),
+  {
+    brief: message`Where you stand: your session, checked against the record, its floor and task, and what waits on it.`,
+  },
+);
 
 // The record searched by content (design/0095-record-search/): a read verb —
 // no store lock — that refreshes the workspace's own qmd index, kept outside
@@ -2010,7 +2024,7 @@ async function answer(invoked: Invocation): Promise<void> {
           await cmdContext(result.path, result.json);
           break;
         case 'whoami':
-          await cmdWhoami(result.json);
+          await (result.atStart ? cmdWhoamiAtStart() : cmdWhoami(result.json));
           break;
         case 'search':
           await cmdSearch(result.term, result.max, result.json);
@@ -2168,6 +2182,29 @@ async function cmdWhoami(json: boolean): Promise<void> {
     return;
   }
   for (const line of whoamiLines(report, pc)) console.log(line);
+}
+
+/**
+ * `ward whoami --at-start` (design/0106-whoami-at-start/): what a harness
+ * shows a launched run at its start, on resume, and after a clear or a
+ * compaction. The answer `ward whoami` gives, under one line that says what
+ * it is and how to ask again. It prints only for a session the record knows
+ * — a run that inherited a declaration naming nothing here is told nothing —
+ * and no failure of its own may reach the run: whatever goes wrong, it says
+ * nothing and exits clean.
+ */
+async function cmdWhoamiAtStart(): Promise<void> {
+  try {
+    const root = discoverWorkspace(process.cwd());
+    if (root === null) return;
+    requireReadableFormat(root);
+    const report = await readWhoami(root, declaredSession());
+    if (report.session === undefined) return;
+    const lines = whoamiLines(report, PLAIN);
+    writeOut(`${[atStartLead(pkg.version), ...lines].join('\n')}\n`);
+  } catch {
+    // Silent: the run starts without it, and `ward whoami` says why when asked.
+  }
 }
 
 /**

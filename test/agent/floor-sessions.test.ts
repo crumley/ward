@@ -11,8 +11,9 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { AT_START_COMMAND } from '../../src/agent/at-start.ts';
 import { sessionLocateShape, sessionMutationShape, statusShape } from '../../src/cli/schema.ts';
-import { KEEP_DESCRIPTIVE_TITLE, mungeCwd } from '../../src/harness/claude.ts';
+import { claudeSettings, mungeCwd } from '../../src/harness/claude.ts';
 import { sessionSchema } from '../../src/store/types.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import { defaultFloorSessionPurpose, readSessions } from '../../src/workspace/sessions.ts';
@@ -24,6 +25,9 @@ import {
   writeFakeClaude,
 } from '../helpers.ts';
 import { preparedWorkspace } from '../prepared.ts';
+
+// What Ward passes a named run in its one `--settings` (design/0106-whoami-at-start/).
+const SETTINGS = claudeSettings('any name', AT_START_COMMAND) ?? '';
 
 const FLOOR_DIR = 'projects/1-alpha';
 const DEFAULT_PURPOSE = /^Coordinating floor 1 · opened \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -80,12 +84,7 @@ test('open --floor N --new-task: the task, then the session working it, then the
   const [run] = runs();
   expect(run?.recordSeen).toBe(true);
   // The launch's name is the new task's, worked out before the session existed.
-  expect(run?.argv.slice(2, 6)).toEqual([
-    '--name',
-    'f1t1 tidy-docs',
-    '--settings',
-    KEEP_DESCRIPTIVE_TITLE,
-  ]);
+  expect(run?.argv.slice(2, 6)).toEqual(['--name', 'f1t1 tidy-docs', '--settings', SETTINGS]);
 });
 
 test('the ground floor has its own session, distinct from workspace scope', async () => {
@@ -225,7 +224,7 @@ test('show, locate, resume, close: one floor session through every verb, with --
     '--name',
     'f1 alpha',
     '--settings',
-    KEEP_DESCRIPTIVE_TITLE,
+    SETTINGS,
   ]);
   expect(runs()[0]?.wardAgent).toBe('f1-1@test');
 
