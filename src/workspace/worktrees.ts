@@ -326,6 +326,11 @@ async function createByCommand(
 // repository's working tree; only tracked files materialize, so the copy
 // holds the record and none of the checkouts the record describes.
 
+/** Workspace-relative path of the record of a task's workspace worktree on `branch`. */
+export function workspaceWorktreeRecordPath(taskDir: string, branch: string): string {
+  return worktreeRecordType(taskDir, `workspace--${branch.replaceAll('/', '-')}`).relPath;
+}
+
 export async function createWorkspaceWorktree(
   root: string,
   taskCode: string,

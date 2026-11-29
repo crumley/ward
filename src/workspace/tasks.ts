@@ -42,6 +42,7 @@ import {
   registeredCheckouts,
   removeOutsideLink,
   standsOutside,
+  workspaceWorktreeRecordPath,
   worktreeDir,
   worktreePlacement,
 } from './worktrees.ts';
@@ -280,7 +281,7 @@ export async function closeTask(
   if (outcome === 'delivered') {
     for (const worktree of worktrees) {
       if (worktree.source === 'workspace') {
-        steps.push(verifyWorkspaceReachability(root, worktree));
+        steps.push(verifyWorkspaceReachability(root, task.dir, worktree));
       }
     }
   }
@@ -510,7 +511,11 @@ async function refreshOnce(
  * question is always answerable — a tip that has not reached the main line
  * refuses, before any teardown, with the landing verb as the remedy.
  */
-function verifyWorkspaceReachability(root: string, worktree: WorktreeRecord): CloseStep {
+function verifyWorkspaceReachability(
+  root: string,
+  taskDir: string,
+  worktree: WorktreeRecord,
+): CloseStep {
   const step = 'reachability';
   // Resolved through the recorded name (0020): a drifted root must not make
   // "reached the main line" mean "reached whatever branch the root is on".
@@ -532,6 +537,17 @@ function verifyWorkspaceReachability(root: string, worktree: WorktreeRecord): Cl
     };
   }
   const short = tip.slice(0, 7);
+  // Reaching the main line is not delivering: a branch that never took a
+  // commit reaches it from the moment it is cut
+  // (design/0097-empty-stewardship-close/).
+  if (carriedNothing(root, mainLine, tip, workspaceWorktreeRecordPath(taskDir, worktree.branch))) {
+    throw new WardError(
+      `branch '${worktree.branch}' holds no commit of its own — its tip ${short} is a commit ` +
+        `${mainLine} already had when ${worktree.path} was made, so nothing was proposed and ` +
+        'there is nothing to deliver. Do the work on the branch and land it first, or close ' +
+        'with --outcome abandoned.',
+    );
+  }
   if (git(root, 'merge-base', '--is-ancestor', tip, mainLine).exitCode === 0) {
     return {
       step,
@@ -546,6 +562,35 @@ function verifyWorkspaceReachability(root: string, worktree: WorktreeRecord): Cl
       `${worktree.path} and strand the work. Land it first: ward workspace merge ` +
       `${worktree.branch} — or close with --outcome abandoned to discard it.`,
   );
+}
+
+/**
+ * Whether a workspace worktree's branch took no commit of its own: its tip is
+ * an ancestor of the commit that recorded the worktree on the main line, and
+ * stands on that line's first-parent chain. The first test says nothing was
+ * committed after the branch was cut; the second keeps a delivered branch out
+ * of it when its record was written again later (a task moved after its work
+ * landed), because `ward workspace merge` lands a branch with `--no-ff`, so
+ * its commits are never first parents of the main line. When the recording
+ * commit cannot be found, the answer is no: an unproven "empty" must not turn
+ * a delivered close into a refusal.
+ */
+function carriedNothing(root: string, mainLine: string, tip: string, recordPath: string): boolean {
+  const recorded = git(
+    root,
+    'log',
+    '-1',
+    '--format=%H',
+    '--diff-filter=A',
+    mainLine,
+    '--',
+    recordPath,
+  );
+  const commit = recorded.stdout.trim();
+  if (recorded.exitCode !== 0 || commit === '') return false;
+  if (git(root, 'merge-base', '--is-ancestor', tip, commit).exitCode !== 0) return false;
+  const chain = git(root, 'rev-list', '--first-parent', commit);
+  return chain.exitCode === 0 && chain.stdout.split('\n').includes(tip);
 }
 
 /**
