@@ -43,6 +43,38 @@ test('task dispatch: a human reads what was handed, to whom, and that it waits',
   ]);
 });
 
+test('task dispatch: open sessions but no attending reads "no attending", not "no open session" (0093)', async () => {
+  // A task session of floor 2 is open there; none is the floor's general session.
+  expect((await callWard(['task', 'open', 'other', '--project', '2'], ws)).exitCode).toBe(0);
+  const working = session(
+    await callWard(
+      ['session', 'open', 'f2t1', '--purpose', 'p', '--handle', 'claude:w', '--json'],
+      ws,
+    ),
+  );
+  const result = await callWard(
+    ['task', 'dispatch', 'fix-login', '--to', '2', '--brief', brief],
+    ws,
+  );
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.trim().split('\n')[1]).toBe(
+    `floor 2 has no attending — ${working} is open there, none its general session; the ` +
+      'hand-off waits in the record, and shows in ward status. Open one: wsa 2',
+  );
+});
+
+test('task dispatch: an attending that cannot be typed to is named as the attending', async () => {
+  const attending = await floorSession(2);
+  const result = await callWard(
+    ['task', 'dispatch', 'fix-login', '--to', '2', '--brief', brief],
+    ws,
+  );
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain(`not told ${attending} (floor 2's attending): `);
+  expect(result.stdout).not.toContain('no open session');
+  expect(result.stdout).not.toContain('no attending');
+});
+
 test('task dispatch --json: the hand-off as recorded, the brief, and every nudge with its answer', async () => {
   const sender = await floorSession(1);
   const target = await floorSession(2);

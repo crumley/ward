@@ -5,7 +5,10 @@
 > without asking, and a hand-off's notice is typed to it. The coordinator is the ground floor's
 > attending.
 >
-> **Status:** built — awaiting review · **Started:** 2026-11-22
+> **Status:** built — awaiting review · **Started:** 2026-11-22 · **Partly superseded:** a floor
+> session is general when it was not opened working a task, whatever it named since (the decision
+> "Once a task session, always a task session" with it), by
+> [0093](../0093-attending-by-opening/README.md)
 
 A floor host holds the windows of the floor's sessions
 ([0031](../0031-detached-session-hosting/README.md)). Since

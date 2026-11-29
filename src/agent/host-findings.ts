@@ -398,10 +398,13 @@ function hostShapeFindings(
  */
 /**
  * A floor whose host holds sessions but no attending
- * (design/0089-floor-attending/): windows working tasks, say, with the general
- * session the floor is run from closed. `info`: nothing is wrong with the
- * windows, but window 1 of the host is not the floor's own session, and
- * `wsa N` would open one. Per machine, as an attending is.
+ * (design/0089-floor-attending/): above floor 0, every open session there was
+ * opened working a task (design/0093-attending-by-opening/ — a general session
+ * that named a task later, or cleared one, is still the attending), so the
+ * general session the floor is run from is closed. `info`: nothing is wrong
+ * with the windows, but window 1 of the host is not the floor's own session,
+ * and `wsa N` opens one — the remedy is right only because no session there
+ * could be the attending. Per machine, as an attending is.
  */
 function attendingFindings(sessions: readonly OpenSessionListing[], kind: HostedKind): Finding[] {
   const lacking = new Map<number, string[]>();
@@ -422,7 +425,8 @@ function attendingFindings(sessions: readonly OpenSessionListing[], kind: Hosted
         (floor === 0
           ? "the coordinator is the ground floor's attending and none is open; open one: wsa 0 " +
             '(ward session open --detach)'
-          : `the floor's general session, window 1 of its host; open one: wsa ${floor} ` +
+          : `each was opened working a task, and the floor's general session, window 1 ` +
+            `of its host, is closed; open one: wsa ${floor} ` +
             `(ward session open --floor ${floor} --detach)`),
     }));
 }
