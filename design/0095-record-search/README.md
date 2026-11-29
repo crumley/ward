@@ -2,9 +2,9 @@
 
 > The workspace record becomes searchable by content through qmd, an optional local index: a
 > dedicated qmd index per workspace, refreshed on demand, whose hits come back named by address
-> rather than by path. This entry is a proposal; how much of it Ward owns is an open question below.
+> rather than by path. It is built as a Ward verb, `ward search`, searching by keyword.
 >
-> **Status:** proposed · **Started:** 2026-11-28
+> **Status:** built — awaiting review · **Started:** 2026-11-28
 
 A workspace's record grows with every task. This one holds 1,316 markdown files (5.4 MB) under
 `projects/`, `sessions/`, `tasks/` and `repositories/`: task records, briefs, hand-offs, floor
@@ -67,20 +67,30 @@ collide with entries being written in parallel.
     `$XDG_CACHE_HOME/qmd/ward-<id>.sqlite` (default `~/.cache/qmd/`) for the index, and
     `$XDG_CONFIG_HOME/qmd/ward-<id>.yml` for the collection's root and mask. Nothing is written
     inside the workspace.
-  - **Freshness.** On demand: every search runs qmd's incremental update first. Keyword mode is
-    always current. Embeddings are refreshed only by a search that asks for meaning, and only once
-    the index has been embedded for the first time.
-  - **Addresses.** A hit names what it belongs to: a task by its address (`f5t54` while open, its
-    slug-qualified address once closed, `legacy-t2` for a legacy bare task), a floor by number and
-    slug, a session by its id, along with the record kind and the path.
-  - **Doctor.** qmd is reported as an optional tool, along with whether this workspace's index
-    exists, whether it stands at this root with this mask, and whether it carries embeddings.
+  - **Freshness.** On demand: every search runs qmd's incremental update first, so keyword search is
+    always current.
+  - **Addresses.** A hit names what it belongs to: a task by the address Ward speaks everywhere else
+    (`f5t54`, `legacy-t2`, or the slug-qualified address where the room alone would not name it;
+    [0058](../0058-room-collisions/README.md)) with its state, a floor by number, a session by its
+    id, a repository by name, along with the record kind and the path.
+  - **The verb.** `ward search TERM [-n|--max N] [--json]`, default 20 results, a read verb that
+    takes no store lock. Its flags and its `mode` field (`qmd` or `unavailable`, with a `hint` grep
+    line when unavailable) follow the routing search other qmd integrations already offer, so a
+    caller who knows one knows the other.
+  - **Doctor.** qmd is reported as an optional tool (`qmd`, with its version), and, where qmd is
+    installed, whether this workspace's index exists and stands at this root with this mask
+    (`record index`). Both are `info` at worst: nothing is broken without them.
   - **Without qmd** nothing changes, except that a search reports itself unavailable and prints the
     grep that would answer the same question.
 - **Deferred:**
-  - _The choice of how much of this Ward owns_ (a verb, a documented convention, or machine setup
-    only) is the open question below. Nothing is built until it is answered, so no code depends on
-    either answer.
+  - _Searching by meaning (`--deep`)._ Deep search needs `qmd embed` and then `qmd query`. The
+    refusal the design asks for ("never start a download an agent did not ask the human for") cannot
+    be kept by checking for vectors alone: an embedded index proves only that the 334 MB embedding
+    model is on disk, and `qmd query` also loads the 639 MB reranker and the 1.3 GB expansion model,
+    downloading them on first use. Keeping the promise means reading qmd's model cache, which is
+    qmd's internal layout. Safe to defer: keyword search answers the questions the record is mostly
+    asked, a human can run `qmd --index ward-<id> query` by hand today, and `--deep` slots into the
+    same verb later without changing its other flags or its shape (a new `mode` value).
   - _A built-in search without qmd._ Ward reads every record file anyway, so a plain substring scan
     could stand behind the same verb as a baseline (§19). Safe to defer: the unavailable answer
     already prints a working grep, and a baseline worth building should be built once real searches
@@ -91,8 +101,7 @@ collide with entries being written in parallel.
   - _Searching the record together with another qmd corpus._ A dedicated index cannot be queried
     together with qmd's default index in one call. Safe to defer: questions about the record name
     the record, and a caller who wants both runs two searches.
-- **Acceptance** (for the build that follows a ruling; the numbers are this entry's measurements,
-  below):
+- **Acceptance** (the numbers are this entry's measurements, below):
   1. On a machine without qmd, `ward search TEXT --json` exits 0 with `mode: "unavailable"` and a
      `hint` holding a grep over the record trees, and `ward doctor` reports qmd as an optional tool
      that is absent.
@@ -104,9 +113,7 @@ collide with entries being written in parallel.
   4. After the workspace root moves, the next search re-registers the collection at the new root and
      still finds what it found before.
   5. Worktree records and floor manifests never appear in hits.
-  6. `ward search --deep` against an index that has never been embedded refuses, names the embed
-     command and the download it costs, and starts no download.
-  7. `env -u WARD_AGENT mise run check` is green.
+  6. `env -u WARD_AGENT mise run check` is green.
 
 ## Design
 
@@ -137,11 +144,11 @@ collide with entries being written in parallel.
     between runs and is machine setup Ward cannot see. An incremental keyword update of the whole
     record takes 0.27–0.55 s, so paying it at the start of each search makes the index exactly as
     fresh as the record, every time, at a cost only the searcher pays.
-  - _Keyword by default; meaning on request, never implied._ Keyword search needs no models and
-    answers in under a second. Semantic search needs 1.6–2.25 GB of local models and 3–15 s per
-    query. It earns that cost on paraphrase, and only there (see _Measurements_). A search must
-    never start a multi-gigabyte download because an agent picked a flag, so deep mode refuses until
-    the human has embedded the index once. The remedy names the command and its cost.
+  - _Keyword search; meaning later, and never implied._ Keyword search needs no models and answers
+    in under a second. Semantic search needs 1.6–2.25 GB of local models and 3–15 s per query. It
+    earns that cost on paraphrase, and only there (see _Measurements_). A search must never start a
+    multi-gigabyte download because an agent picked a flag, so this entry builds keyword search
+    only, and defers meaning (Scope).
   - _Addresses are derived at read time, never stored in the index._ The alternative was to attach
     each task's address to its documents as qmd context, which would make raw qmd results carry
     addresses too. It lost because addresses change: under a renumber or a task move
@@ -185,8 +192,14 @@ collide with entries being written in parallel.
     numbers and slugs survive normalization intact, so the record directory resolves from the
     layout: `projects/<N>-<slug>/tasks/t<R>-<slug>/` is a task on floor N, `tasks/t<R>-<slug>/` a
     legacy bare task, `projects/<N>-<slug>/` a floor. The task's record then gives its state, and so
-    its address. A session hit is matched to the real file in its directory by comparing names with
-    punctuation folded, and its id is read from that file.
+    its address. A session or repository hit is matched to the real file in its directory by
+    comparing names with punctuation folded; the file's name is the session's id or the repository's
+    name.
+  - _A hyphen is a space._ qmd's keyword syntax reads `-word` as an exclusion, and it applies that
+    inside a word too: measured, `session-restart` and `ansible-lint` each found nothing while
+    `session restart` and `ansible lint` found the tasks they name. Slugs are hyphenated, and a slug
+    is what a session most often types, so Ward turns a hyphen joining two words into a space before
+    qmd sees the term. A `-` that starts a token stays qmd's exclusion.
   - _Without qmd_, the search reports `mode: "unavailable"` and a ripgrep line over the indexed
     trees, the same answer every degraded surface gives (§20). `ward doctor` names the install.
   - _Isolation for tests and probes._ `INDEX_PATH` (the SQLite file) and `QMD_CONFIG_DIR` (the
@@ -226,8 +239,9 @@ collide with entries being written in parallel.
 
 ## Open questions
 
-- **How much of this Ward owns.** Three shapes satisfy the scope above. They differ in who keeps the
-  index right.
+- **How much of this Ward owns** — _resolved: A, a Ward verb, aligned with how other qmd
+  integrations shape their search where this entry left room._ Three shapes satisfy the scope above.
+  They differ in who keeps the index right.
 
   **A. A Ward verb, `ward search TEXT [--deep] [--json]`.** Ward names the index, registers and
   re-registers the collection, updates it before every search, maps hits to addresses, and degrades
@@ -263,8 +277,8 @@ collide with entries being written in parallel.
   renumber and move. B hands those to every caller on every search; C hands them to no one. A is
   built keyword-first: `--deep`, with its refusal until the first embedding, can be built in the
   same entry or follow it without changing the verb.
-- **Whether the first search may create the index.** A creates it on the first `ward search`: a
-  sub-second, derived, machine-local write, and creating the index is the verb's whole job. An
-  explicit step (`ward search --setup`, or a guided-setup page) would make the write a deliberate
-  act, at the price of a refusal on the first search on every machine. The recommendation is to
-  create on first search, and never to embed implicitly.
+- **Whether the first search may create the index** — _built as recommended, not yet ruled on._ A
+  creates it on the first `ward search`: a sub-second, derived, machine-local write, and creating
+  the index is the verb's whole job. An explicit step (`ward search --setup`, or a guided-setup
+  page) would make the write a deliberate act, at the price of a refusal on the first search on
+  every machine. The recommendation is to create on first search, and never to embed implicitly.

@@ -20,6 +20,11 @@ export const GIT_ENV = {
 // explicitly points WARD_GH at a fake (design/0009-live-forge-state/).
 export const NO_GH = '/dev/null/gh';
 
+// The same pin for qmd (design/0095-record-search/): no test reaches the
+// machine's qmd, or its default index, unless it points WARD_QMD at a fake or
+// at a real qmd aimed at scratch storage.
+export const NO_QMD = '/dev/null/qmd';
+
 /**
  * Pin the global configuration and state directories into a throwaway tree,
  * the same hermetic move as the git and gh pins (design/0024-global-config-registry/):
@@ -61,7 +66,7 @@ export const WARD_GLOBAL_ENV = ((): Readonly<Record<string, string>> => {
 })();
 
 export function applyGitTestEnv(): void {
-  Object.assign(process.env, GIT_ENV, WARD_GLOBAL_ENV, { WARD_GH: NO_GH });
+  Object.assign(process.env, GIT_ENV, WARD_GLOBAL_ENV, { WARD_GH: NO_GH, WARD_QMD: NO_QMD });
 }
 
 /**
@@ -157,7 +162,14 @@ type CliEnv = Record<string, string | undefined>;
 
 /** runWard's environment: the test process's, made hermetic and colorless. */
 function wardEnv(): CliEnv {
-  return { ...process.env, NO_COLOR: '1', WARD_GH: NO_GH, ...GIT_ENV, ...WARD_GLOBAL_ENV };
+  return {
+    ...process.env,
+    NO_COLOR: '1',
+    WARD_GH: NO_GH,
+    WARD_QMD: NO_QMD,
+    ...GIT_ENV,
+    ...WARD_GLOBAL_ENV,
+  };
 }
 
 /** runWardEnv's: hermetic, with the caller's own row deciding the rest. */
@@ -173,6 +185,7 @@ function wardEnvWith(env: Record<string, string>): CliEnv {
   delete merged.WARD_AGENT;
   delete merged.WARD_GH;
   delete merged.WARD_GH_TIMEOUT_MS;
+  merged.WARD_QMD = NO_QMD;
   Object.assign(merged, env);
   return merged;
 }
@@ -378,6 +391,95 @@ console.log(JSON.stringify({
   state: answer.state,
   statusCheckRollup: answer.statusCheckRollup ?? null,
 }));
+`;
+  writeFileSync(path, script);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+export interface FakeQmdBehavior {
+  /** Where the fake keeps the one collection it holds, as JSON. */
+  readonly stateFile: string;
+  /** Append each invocation's arguments here, one line each. */
+  readonly logFile: string;
+}
+
+/**
+ * Write an executable fake `qmd` for WARD_QMD to point at
+ * (design/0095-record-search/): the subset of qmd 2.x's command line Ward
+ * speaks — `--version`, `collection show|add|remove`, `context add`,
+ * `update`, and `search --json` — answering in qmd's own forms: `collection
+ * show` as text with `Path:` and `Pattern:` lines, search hits as JSON with a
+ * `qmd://record/` path that is lowercased and punctuation-folded the way qmd
+ * normalizes. Its search is a plain word match over the record trees, leaving
+ * out worktree records and floor manifests as the real mask does; what the
+ * real glob selects is proven against real qmd in test/search/qmd-real.test.ts.
+ */
+export function writeFakeQmd(dir: string, name: string, behavior: FakeQmdBehavior): string {
+  const path = join(dir, name);
+  const script = `#!/usr/bin/env bun
+// Fake qmd (test scaffolding) — see test/helpers.ts writeFakeQmd.
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+const behavior = ${JSON.stringify(behavior)};
+let args = process.argv.slice(2);
+appendFileSync(behavior.logFile, args.join(' ') + '\\n');
+if (args[0] === '--version') { console.log('qmd 2.0.1 (fake)'); process.exit(0); }
+if (args[0] === '--index') args = args.slice(2);
+const state = existsSync(behavior.stateFile) ? JSON.parse(readFileSync(behavior.stateFile, 'utf8')) : {};
+const save = () => writeFileSync(behavior.stateFile, JSON.stringify(state));
+const [verb, sub] = args;
+if (verb === 'collection' && sub === 'show') {
+  if (!state.collection) { console.log('Collection not found: ' + args[2]); process.exit(1); }
+  console.log('Collection: record\\n  Path:     ' + state.collection.path + '\\n  Pattern:  ' + state.collection.pattern);
+  process.exit(0);
+}
+if (verb === 'collection' && sub === 'add') {
+  if (state.collection) { console.log("Collection 'record' already exists."); process.exit(1); }
+  state.collection = { path: args[2], pattern: args[args.indexOf('--mask') + 1] };
+  save();
+  process.exit(0);
+}
+if (verb === 'collection' && sub === 'remove') { delete state.collection; save(); process.exit(0); }
+if (verb === 'context' || verb === 'update') process.exit(0);
+if (verb === 'search') {
+  const term = args[args.length - 1];
+  const max = Number(args[args.indexOf('-n') + 1]);
+  const words = term.toLowerCase().split(/\\s+/).filter(Boolean);
+  const root = state.collection.path;
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (entry.endsWith('.md')) files.push(relative(root, full));
+    }
+  };
+  for (const tree of ['projects', 'sessions', 'tasks', 'repositories']) {
+    if (existsSync(join(root, tree))) walk(join(root, tree));
+  }
+  if (existsSync(join(root, 'AGENTS.md'))) files.push('AGENTS.md');
+  const kept = files.filter((file) => !file.includes('/worktrees/') && !/^projects\\/[^/]+\\/AGENTS\\.md$/.test(file));
+  const hits = [];
+  for (const file of kept.sort()) {
+    const text = readFileSync(join(root, file), 'utf8');
+    if (!words.every((word) => text.toLowerCase().includes(word))) continue;
+    const parts = file.toLowerCase().split('/');
+    const last = parts.pop().replace(/\\.md$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const heading = /^# (.*)$/m.exec(text);
+    hits.push({
+      docid: '#000000',
+      score: 0.9,
+      file: 'qmd://record/' + [...parts, last + '.md'].join('/'),
+      title: heading ? heading[1] : last,
+      snippet: '@@ -1,2 @@ (0 before, 1 after)\\n' + text.split('\\n').find((line) => words.some((word) => line.toLowerCase().includes(word))),
+    });
+  }
+  console.log(JSON.stringify(hits.slice(0, max)));
+  process.exit(0);
+}
+console.error('fake qmd: unknown command ' + args.join(' '));
+process.exit(2);
 `;
   writeFileSync(path, script);
   chmodSync(path, 0o755);

@@ -314,6 +314,11 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   sessions — and one **next** line, the single most useful thing to do now, derived from all of
   it. Under \`--json\` the same answer carries \`next.reason\`, so you route on the rung rather
   than on the sentence.
+- **Search the record before you walk it.** \`ward search TEXT\` finds the brief, note,
+  reflection or record that says something, and names each hit by the task's address
+  (\`f5t54\`), its floor, or its session, which \`ward task show\` and the other verbs take next.
+  It runs on qmd, an optional tool, and refreshes the workspace's own index before every search.
+  Without qmd it prints the grep to run instead.
 - **Mutations report as JSON too.** Every mutation verb accepts \`--json\` and emits its report —
   steps, per-item outcomes, and any named trusts — as one document on stdout. A refusal (a gated
   close, a bad argument) emits no document: the error stays on stderr with a nonzero exit, so

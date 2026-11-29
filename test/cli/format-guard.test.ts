@@ -34,6 +34,7 @@ const REFUSED: ReadonlyArray<readonly [action: string, argv: readonly string[]]>
   ['status', ['status']],
   ['status', ['status', '--json']],
   ['context', ['context']],
+  ['search', ['search', 'anything']],
   ['project-list', ['project', 'list']],
   ['project-open', ['project', 'open', 'later']],
   ['project-claim', ['project', 'claim', '0', 'demo']],

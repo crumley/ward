@@ -34,6 +34,14 @@ import type { GlobalRead } from '../global/store.ts';
 import { harnessCommand, locateProgram } from '../harness/adapter.ts';
 import { adapterNamed } from '../harness/index.ts';
 import {
+  indexName,
+  QMD_INSTALL,
+  qmdExecutable,
+  qmdVersion,
+  RECORD_MASK,
+  readRegistration,
+} from '../search/qmd.ts';
+import {
   adoptionDir,
   fishConfigured,
   inspectAdoption,
@@ -244,6 +252,8 @@ async function machineChecks(
     findings.push({ check: 'gh', severity: 'ok', message: 'GitHub CLI available' });
     findings.push(ghAuthFinding(await probeForgeAuth()));
   }
+  findings.push(await qmdFinding());
+
   findings.push(pickerFinding());
   findings.push(...(await shellFindings()));
   findings.push(globalConfigFinding(config));
@@ -712,6 +722,74 @@ function ghAuthFinding(auth: ForgeAuth): Finding {
   }
 }
 
+/**
+ * qmd, the optional tool `ward search` runs on (design/0095-record-search/):
+ * info when absent, never warn — nothing is broken without it, and the search
+ * still answers with the grep to run.
+ */
+async function qmdFinding(): Promise<Finding> {
+  const exe = qmdExecutable();
+  if (exe === null) {
+    return {
+      check: 'qmd',
+      severity: 'info',
+      message: `qmd not found — optional; ward search uses it to search the record: ${QMD_INSTALL}`,
+    };
+  }
+  const version = await qmdVersion(exe);
+  return { check: 'qmd', severity: 'ok', message: version ?? 'qmd available' };
+}
+
+/**
+ * Where this workspace's own qmd index stands (design/0095-record-search/),
+ * read with `collection show`, which never creates the index: doctor reports
+ * and the first `ward search` creates. Every state is info at worst — the
+ * index is a derived convenience, and each one names what the next search
+ * will do about it.
+ */
+async function recordIndexFindings(root: string, id: string): Promise<Finding[]> {
+  const exe = qmdExecutable();
+  if (exe === null) return [];
+  const check = 'record index';
+  const index = indexName(id);
+  try {
+    const registered = await readRegistration(exe, index, root);
+    if (registered === null) {
+      return [
+        {
+          check,
+          severity: 'info',
+          message: `${index} not created yet — the first ward search creates it (keyword only)`,
+        },
+      ];
+    }
+    if (registered.path !== root) {
+      return [
+        {
+          check,
+          severity: 'info',
+          message:
+            `${index} stands at ${registered.path} — the next ward search moves it here ` +
+            '(a moved workspace, or a second clone of it)',
+        },
+      ];
+    }
+    if (registered.pattern !== RECORD_MASK) {
+      return [
+        {
+          check,
+          severity: 'info',
+          message: `${index} indexes another set of record files — the next ward search re-registers it`,
+        },
+      ];
+    }
+    return [{ check, severity: 'ok', message: `${index} indexes this workspace's record` }];
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error);
+    return [{ check, severity: 'info', message: `could not read ${index}: ${said}` }];
+  }
+}
+
 // -- workspace integrity --------------------------------------------------
 
 async function workspaceChecks(
@@ -779,6 +857,7 @@ async function workspaceChecks(
   // (design/0031-detached-session-hosting/): reported, never repaired.
   findings.push(...(await hostFindings(root, record?.id, agent.host)));
   findings.push(...(await restartNoticeFindings(record?.id)));
+  if (record?.id !== undefined) findings.push(...(await recordIndexFindings(root, record.id)));
 
   const ignoreFile = join(root, '.gitignore');
   const ignoreLines = existsSync(ignoreFile)

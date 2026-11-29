@@ -52,6 +52,7 @@ import type {
 } from '../workspace/reflection.ts';
 import type { AddReport, RefreshReport, RemoveReport } from '../workspace/repos.ts';
 import type { RestoreReport } from '../workspace/restore.ts';
+import type { SearchResult } from '../workspace/search.ts';
 import type {
   HiddenSummary,
   SessionStatus,
@@ -85,6 +86,7 @@ import type {
   RepoPathShape,
   RepoRefreshShape,
   RepoRemoveShape,
+  SearchShape,
   SessionLiveShape,
   SessionLocateShape,
   SessionMutationShape,
@@ -510,6 +512,12 @@ export function workspaceCreateJson(report: CreateReport): WorkspaceCreateShape 
     root: report.root,
     steps: report.steps.map(convergeStepJson),
   };
+}
+
+/** `ward search` (design/0095-record-search/): the result, verbatim. */
+export function searchJson(result: SearchResult): SearchShape {
+  if (result.mode === 'unavailable') return { ...result };
+  return { ...result, hits: result.hits.map((hit) => ({ ...hit })) };
 }
 
 /** `ward context` (design/0057-context-from-root/): the chain, verbatim. */
