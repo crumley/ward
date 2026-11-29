@@ -32,6 +32,7 @@ import type { SessionRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
   appendSessionEvent,
+  clearedEvents,
   findSession,
   type OpenSessionListing,
   type OpenSessionOptions,
@@ -168,7 +169,7 @@ export async function launchSession(
   // Named before the record exists (design/0078-task-named-windows/), from
   // what the open is about to record — never from the id it will be given.
   const name = await launchName(root, at, purpose, startedBy);
-  const atStart = await atStartCommand();
+  const atStart = await atStartCommand(options.handle);
   const argv = adapter.startArgv({
     nativeId,
     ...model,
@@ -333,7 +334,7 @@ export async function resumeSession(
     nativeId,
     argsOf(agent.args),
     await resumeName(root, open),
-    await atStartCommand(),
+    await atStartCommand(adapter.handle(nativeId)),
   );
   const choice = await chooseHost(root, launch.hostFlag, agent.host);
   // The gate runs whatever this resume's host: a window still running from a
@@ -424,7 +425,7 @@ export async function resumeRunOf(
     nativeId,
     argsOf(agent.args),
     await resumeName(root, listing),
-    await atStartCommand(),
+    await atStartCommand(adapter.handle(nativeId)),
   );
   return {
     adapter,
@@ -447,6 +448,19 @@ export interface SessionLocation extends LocateResult {
    * (design/0031-detached-session-hosting/).
    */
   readonly live: LiveState | undefined;
+  /**
+   * The runs the session held before a clear, oldest first
+   * (design/0107-record-run-after-clear/), each located as the current one
+   * is — the conversation as it stood until that clear.
+   */
+  readonly earlier: readonly EarlierRun[];
+}
+
+/** A run a session held before a clear, located. */
+export interface EarlierRun extends LocateResult {
+  readonly handle: string;
+  readonly clearedAt: string;
+  readonly nativeId: string;
 }
 
 /**
@@ -474,6 +488,7 @@ export async function locateSession(
     nativeId,
     ...adapter.locate(nativeId, resolve(root, found.record.workingDirectory)),
     live: await liveStateOf(root, found, process.env, host),
+    earlier: earlierRuns(root, found.record),
   };
 }
 
@@ -517,6 +532,23 @@ function freshOpen(record: SessionRecord): string {
  * session with no handle, or one whose harness Ward no longer has, is refused
  * by name rather than guessed at: the handle says which adapter can resolve it.
  */
+/**
+ * Each handle a clear moved the session off, located where the current one
+ * is: the same working directory, by its own harness. A handle no adapter
+ * reads is left out — there is nothing to say about where it is.
+ */
+function earlierRuns(root: string, record: SessionRecord): EarlierRun[] {
+  const cwd = resolve(root, record.workingDirectory);
+  return clearedEvents(record).flatMap((event) => {
+    const adapter = adapterForHandle(event.handle);
+    const nativeId = adapter?.nativeId(event.handle) ?? null;
+    if (adapter === null || nativeId === null) return [];
+    return [
+      { handle: event.handle, clearedAt: event.at, nativeId, ...adapter.locate(nativeId, cwd) },
+    ];
+  });
+}
+
 function adapterAndIdOf(record: SessionRecord): { adapter: HarnessAdapter; nativeId: string } {
   if (record.handle === undefined) {
     throw new WardError(

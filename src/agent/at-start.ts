@@ -18,9 +18,28 @@ import { readConfig } from '../global/config.ts';
 export const AT_START_COMMAND = 'ward whoami --at-start 2>/dev/null || true';
 
 /**
- * The command to hand the adapter, or nothing when the human turned it off
- * (`whoami.atStart: false` in the global configuration).
+ * A handle as it may stand bare on a shell command line: a harness name, a
+ * colon, and a run id. Anything else is not put on the line at all.
  */
-export async function atStartCommand(): Promise<string | undefined> {
-  return (await readConfig()).whoami.atStart ? AT_START_COMMAND : undefined;
+const PLAIN_HANDLE = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/u;
+
+/**
+ * The command for one launch: the plain command, naming the handle the run
+ * is started under (design/0107-record-run-after-clear/). The command rides on
+ * that process's own command line, so the handle in it says which run Ward
+ * started there — what lets a clear inside it move the record, and what a
+ * run that merely inherited the declaration does not carry.
+ */
+export function atStartCommandFor(handle: string | undefined): string {
+  if (handle === undefined || !PLAIN_HANDLE.test(handle)) return AT_START_COMMAND;
+  return `ward whoami --at-start --launched-as ${handle} 2>/dev/null || true`;
+}
+
+/**
+ * The command to hand the adapter for a run started under `handle`, or
+ * nothing when the human turned it off (`whoami.atStart: false` in the
+ * global configuration).
+ */
+export async function atStartCommand(handle?: string): Promise<string | undefined> {
+  return (await readConfig()).whoami.atStart ? atStartCommandFor(handle) : undefined;
 }

@@ -235,6 +235,14 @@ export interface HarnessAdapter {
    * place only and starts no sub-agents of its own; `locate` then answers.
    */
   readableHistory?(nativeId: string, cwd: string, env?: Env): ReadableHistory | null;
+  /**
+   * What the harness handed the at-start command about the boundary it ran
+   * at (design/0107-record-run-after-clear/): which kind it was — `clear`
+   * among them — and the run it now stands in, as a handle. Null for input
+   * this adapter cannot read. Absent for a harness that hands its command
+   * nothing, or whose clear keeps the run it had.
+   */
+  boundaryInput?(input: string): { readonly source: string; readonly run: string } | null;
 }
 
 /**

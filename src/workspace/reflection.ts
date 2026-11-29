@@ -55,7 +55,7 @@ import {
   readTasks,
   resolvableAddress,
 } from './scan.ts';
-import { continuedBy, findSession, readSessions } from './sessions.ts';
+import { clearedEvents, continuedBy, findSession, readSessions } from './sessions.ts';
 import { refuseStewardshipCopy, resolveWorkspaceMainLine } from './steward.ts';
 import { openTask } from './tasks.ts';
 import { createWorkspaceWorktree, readTaskWorktrees, worktreeDir } from './worktrees.ts';
@@ -386,7 +386,19 @@ export interface PacketSession {
    */
   readonly continues?: string;
   readonly continuedBy?: string;
+  /** Where the history of the run the record names now stands. */
   readonly history: PacketHistory;
+  /**
+   * The runs the session held before a clear, oldest first
+   * (design/0107-record-run-after-clear/): the conversation as it stood until
+   * each clear, which is the session's work as much as what came after.
+   * Present when the session was ever cleared.
+   */
+  readonly earlier?: readonly {
+    readonly handle: string;
+    readonly clearedAt: string;
+    readonly history: PacketHistory;
+  }[];
 }
 
 export interface PacketTask {
@@ -525,9 +537,13 @@ export async function reflectionPacket(root: string, floor: number): Promise<Ref
 function readableTotal(window: Window): { files: number; bytes: number } {
   const sizes = new Map<string, number>();
   for (const session of windowSessions(window)) {
-    const { path, bytes, subagents } = session.history;
-    if (path !== undefined && bytes !== undefined) sizes.set(path, bytes);
-    for (const file of subagents ?? []) sizes.set(file.path, file.bytes);
+    for (const { path, bytes, subagents } of [
+      session.history,
+      ...(session.earlier ?? []).map((run) => run.history),
+    ]) {
+      if (path !== undefined && bytes !== undefined) sizes.set(path, bytes);
+      for (const file of subagents ?? []) sizes.set(file.path, file.bytes);
+    }
   }
   return { files: sizes.size, bytes: [...sizes.values()].reduce((sum, size) => sum + size, 0) };
 }
@@ -635,6 +651,24 @@ function packetSession(root: string, record: SessionRecord, machine: string): Pa
     ...(record.continues === undefined ? {} : { continues: record.continues }),
     ...(successor === undefined ? {} : { continuedBy: successor }),
     history: historyOf(root, record, machine),
+    ...earlierOf(root, record, machine),
+  };
+}
+
+/** The histories of the runs a clear moved the session off, each looked up as the current one is. */
+function earlierOf(
+  root: string,
+  record: SessionRecord,
+  machine: string,
+): Pick<PacketSession, 'earlier'> {
+  const cleared = clearedEvents(record);
+  if (cleared.length === 0) return {};
+  return {
+    earlier: cleared.map((event) => ({
+      handle: event.handle,
+      clearedAt: event.at,
+      history: historyOf(root, { ...record, handle: event.handle }, machine),
+    })),
   };
 }
 

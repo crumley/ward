@@ -498,6 +498,29 @@ export function claudeExitQuestion(screen: string): ExitQuestion | null {
   return { rows: { first, last: first + end }, stopping };
 }
 
+/**
+ * What Claude Code hands a `SessionStart` hook on its standard input
+ * (design/0107-record-run-after-clear/), measured on 2.1.332: one JSON object
+ * with `source` (`startup`, `resume`, `clear` or `compact`) and `session_id`,
+ * the id of the run the hook fires in. After `/clear` that is the NEW run's
+ * id — the same id `CLAUDE_CODE_SESSION_ID` holds in the hook's environment,
+ * and the one Claude Code itself names for `--resume` when the run exits.
+ * Nothing in it names the run before the clear. Null for anything else.
+ */
+export function claudeBoundaryInput(input: string): { source: string; run: string } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(input);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const { source, session_id: id } = parsed as { source?: unknown; session_id?: unknown };
+  if (typeof source !== 'string' || source === '') return null;
+  if (typeof id !== 'string' || !/^[0-9a-f-]{8,64}$/iu.test(id)) return null;
+  return { source, run: claudeHandle(id) };
+}
+
 export const claudeAdapter: HarnessAdapter = {
   name: CLAUDE_HARNESS,
   defaultCommand: DEFAULT_CLAUDE_COMMAND,
@@ -513,6 +536,7 @@ export const claudeAdapter: HarnessAdapter = {
   resumeArgv,
   locate: locateClaudeRun,
   readableHistory: claudeReadableHistory,
+  boundaryInput: claudeBoundaryInput,
   inputLine: claudeInputLine,
   // The trailing space completes the command's name, so the slash-command
   // menu that `/exit` alone raises never stands open when Enter goes

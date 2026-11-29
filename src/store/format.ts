@@ -131,6 +131,22 @@ export const FORMAT_LEVELS: readonly FormatLevel[] = [
     needs: (type, data) =>
       type === 'reflection' && (data as { deliveries?: unknown }).deliveries !== undefined,
   },
+  {
+    level: 6,
+    entry: '0107-record-run-after-clear',
+    introduces:
+      "a session's `cleared` event: the conversation was cleared in a run Ward launched, the " +
+      "record's handle moved to the run the clear began, and the event keeps the earlier one",
+    older:
+      'a ward that reads only format 5 refuses this workspace until it is updated; a ward from ' +
+      'before the guard (design 0066) is not stopped, and fails on a cleared session record ' +
+      'wherever it lists sessions — update ward on every machine that shares this workspace',
+    needs: (type, data) =>
+      type === 'session' &&
+      ((data as { events?: { event?: unknown }[] }).events ?? []).some(
+        (event) => event.event === 'cleared',
+      ),
+  },
 ];
 
 /** The highest level this Ward reads and writes. */

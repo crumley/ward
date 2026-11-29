@@ -11,6 +11,7 @@ import { choice, integer, string } from '@optique/core/valueparser';
 import { run } from '@optique/run';
 import picocolors from 'picocolors';
 import pkg from '../../package.json' with { type: 'json' };
+import { recordRunAfterClear } from '../agent/after-clear.ts';
 import { attachSession, type Ended, observeSession } from '../agent/attach.ts';
 import {
   closeHostedSession,
@@ -1319,6 +1320,15 @@ const whoami = command(
     atStart: option('--at-start', {
       description: message`As a harness runs it when a session starts: silent unless the declared session is recorded, and never an error.`,
     }),
+    // The handle the run was launched under, which Ward writes into the
+    // command it passes that run (design/0107-record-run-after-clear/): with
+    // it, a clear the harness reports moves the record to the run the clear
+    // began.
+    launchedAs: optional(
+      option('--launched-as', string({ metavar: 'HANDLE' }), {
+        description: message`With --at-start: the handle Ward launched this run under, so a clear inside it moves the record to the new run.`,
+      }),
+    ),
     json: jsonFlag(),
   }),
   {
@@ -2024,7 +2034,7 @@ async function answer(invoked: Invocation): Promise<void> {
           await cmdContext(result.path, result.json);
           break;
         case 'whoami':
-          await (result.atStart ? cmdWhoamiAtStart() : cmdWhoami(result.json));
+          await (result.atStart ? cmdWhoamiAtStart(result.launchedAs) : cmdWhoami(result.json));
           break;
         case 'search':
           await cmdSearch(result.term, result.max, result.json);
@@ -2193,17 +2203,64 @@ async function cmdWhoami(json: boolean): Promise<void> {
  * and no failure of its own may reach the run: whatever goes wrong, it says
  * nothing and exits clean.
  */
-async function cmdWhoamiAtStart(): Promise<void> {
+async function cmdWhoamiAtStart(launchedAs: string | undefined): Promise<void> {
   try {
     const root = discoverWorkspace(process.cwd());
     if (root === null) return;
     requireReadableFormat(root);
-    const report = await readWhoami(root, declaredSession());
-    if (report.session === undefined) return;
-    const lines = whoamiLines(report, PLAIN);
-    writeOut(`${[atStartLead(pkg.version), ...lines].join('\n')}\n`);
+    const declared = declaredSession();
+    const held =
+      launchedAs !== undefined && declared !== undefined
+        ? await afterClear(root, declared, launchedAs)
+        : undefined;
+    const report = await readWhoami(root, declared);
+    if (report.session !== undefined) {
+      const lines = whoamiLines(report, PLAIN);
+      writeOut(`${[atStartLead(pkg.version), ...lines].join('\n')}\n`);
+    }
+    if (held === 'held') await exitWhenFlushed(0);
   } catch {
     // Silent: the run starts without it, and `ward whoami` says why when asked.
+  }
+}
+
+/** How long the at-start command waits for the harness's input before it goes on without it. */
+const BOUNDARY_INPUT_WAIT_MS = 1_000;
+
+/**
+ * The record brought forward when the harness says this boundary is a clear
+ * (design/0107-record-run-after-clear/). What the harness handed the command
+ * is read from stdin — briefly, and never from a terminal, where nobody is
+ * going to type it — and read by the adapter the launched handle belongs to.
+ * Whatever goes wrong, the run starts the same, and `ward whoami` reports the
+ * mismatch this would have mended.
+ */
+async function afterClear(
+  root: string,
+  declared: string,
+  launchedAs: string,
+): Promise<'held' | undefined> {
+  if (invocation().stdinIsTTY) return;
+  const adapter = adapterForHandle(launchedAs);
+  if (adapter?.boundaryInput === undefined) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const text = await Promise.race([
+    invocation().readStdin(),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), BOUNDARY_INPUT_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  // An input that never closed holds the process open on its read: say
+  // nothing more about the boundary, and leave once the answer is out.
+  if (text === undefined) return 'held';
+  const input = adapter.boundaryInput(text);
+  if (input === null || input.source !== 'clear') return;
+  try {
+    await recordRunAfterClear(root, declared, launchedAs, input);
+  } catch {
+    // A closed or unknown session, a held lock, a workspace below the level
+    // the event needs: each leaves the record as it was.
   }
 }
 
@@ -3706,7 +3763,14 @@ function renderReflectionPacket(packet: ReflectionPacket): void {
       : pc.dim(
           `\n        one conversation with ${[found.continues, found.continuedBy].filter((id) => id !== undefined).join(', ')}` +
             ` — its history from ${found.openedAt}${found.closedAt === undefined ? '' : ` to ${found.closedAt}`}`,
-        ));
+        )) +
+    (found.earlier ?? [])
+      .map(
+        (run) =>
+          `\n        ${pc.dim(`before the clear at ${run.clearedAt}:`)} ` +
+          renderPacketHistory(run.history),
+      )
+      .join('');
   for (const task of packet.tasks) {
     console.log(
       `\n  ${pc.bold(task.slug)} [${task.outcome ?? 'closed'}] ` +
@@ -4649,7 +4713,8 @@ async function cmdSessionShow(id: string, json: boolean): Promise<void> {
       const host = event.host === undefined ? '' : pc.dim(` (in ${event.host})`);
       const task = event.task === undefined ? '' : ` ${event.task}`;
       const by = event.session === undefined ? '' : ` as ${event.session}`;
-      console.log(`  ${event.at} ${event.event}${task}${by}${host}${cause}`);
+      const from = event.handle === undefined ? '' : pc.dim(` (was ${event.handle})`);
+      console.log(`  ${event.at} ${event.event}${task}${by}${from}${host}${cause}`);
     }
   }
 }
@@ -4810,12 +4875,23 @@ async function cmdSessionLocate(id: string, json: boolean): Promise<void> {
   );
   const live =
     location.live === undefined ? '' : `\n${pc.dim(`live: ${describeLive(location.live)}`)}`;
+  // The runs a clear moved the session off (design/0107-record-run-after-clear/):
+  // the conversation before each clear, still the session's history.
+  const earlier = location.earlier.map(
+    (run) =>
+      `\n${pc.dim(`before the clear at ${run.clearedAt}:`)} ` +
+      (run.outcome === 'found'
+        ? `${pc.green('found')} ${run.path}`
+        : `${pc.yellow('gone')} ${pc.dim(`— no transcript at ${run.path}`)}`) +
+      ` ${pc.dim(`(${run.handle})`)}`,
+  );
   if (location.outcome === 'found') {
-    console.log(`${pc.green('found')} ${location.path} ${where}${live}`);
+    console.log(`${pc.green('found')} ${location.path} ${where}${live}${earlier.join('')}`);
     return;
   }
   console.log(
-    `${pc.yellow('gone')} — ${pc.dim(`no transcript at ${location.path}`)} ${where}${live}`,
+    `${pc.yellow('gone')} — ${pc.dim(`no transcript at ${location.path}`)} ${where}${live}` +
+      earlier.join(''),
   );
   // The retention clause is the resolving adapter's own — claude discards old
   // transcripts, pi keeps a session until a human deletes it — so the line

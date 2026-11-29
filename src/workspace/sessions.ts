@@ -567,6 +567,30 @@ async function floorTask(root: string, floor: number, address: string): Promise<
   return task;
 }
 
+// -- the runs a session held (design/0107-record-run-after-clear/) -------------
+
+/**
+ * The handles a session has held, oldest first: each one a clear moved it
+ * off, then the one it holds now. Undefined handles are left out — a record
+ * with no handle has held none that a clear could follow.
+ */
+export function heldHandles(record: SessionRecord): string[] {
+  const earlier = (record.events ?? [])
+    .filter((event) => event.event === 'cleared' && event.handle !== undefined)
+    .map((event) => event.handle as string);
+  return record.handle === undefined ? earlier : [...earlier, record.handle];
+}
+
+/** The `cleared` events on a record, oldest first: each with the handle it moved off. */
+export function clearedEvents(
+  record: SessionRecord,
+): (SessionEvent & { readonly handle: string })[] {
+  return (record.events ?? []).filter(
+    (event): event is SessionEvent & { handle: string } =>
+      event.event === 'cleared' && event.handle !== undefined,
+  );
+}
+
 // -- one conversation, one open record (design/0084-session-move/) --------------
 
 /**
