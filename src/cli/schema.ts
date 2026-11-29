@@ -1707,6 +1707,60 @@ export const contextShape = z.strictObject({
 export type ContextShape = z.infer<typeof contextShape>;
 
 /**
+ * `ward search TERM` (design/0095-record-search/). `mode` is load-bearing, as
+ * in other qmd integrations' routing searches: `qmd` means the index answered
+ * and `hits` holds what it found; `unavailable` means qmd is absent and
+ * `hint` holds a grep over the record that answers the same question.
+ */
+export const searchShape = z.discriminatedUnion('mode', [
+  z.strictObject({
+    mode: z.literal('qmd'),
+    term: z.string(),
+    /** The workspace's own qmd index: `ward-<workspace id>`. */
+    index: z.string(),
+    /** What bringing the index up to the record took before searching. */
+    refresh: z.enum(['created', 'moved', 'updated']),
+    hits: z.array(
+      z.strictObject({
+        /** The record file, workspace-relative. */
+        path: z.string(),
+        kind: z.enum([
+          'manifest',
+          'project',
+          'notes',
+          'reflection',
+          'task',
+          'brief',
+          'hand-off',
+          'session',
+          'repository',
+          'record',
+        ]),
+        title: z.string(),
+        /** qmd's relevance, 0–1. */
+        score: z.number(),
+        snippet: z.string(),
+        /** The floor the file sits on, when it sits on one. */
+        floor: z.number().int().optional(),
+        /** The task it belongs to: the address Ward speaks, and the task's state. */
+        task: z.strictObject({ address: z.string(), state: z.string() }).optional(),
+        /** The session it is the record of. */
+        session: z.string().optional(),
+        /** The repository it is the record of. */
+        repository: z.string().optional(),
+      }),
+    ),
+  }),
+  z.strictObject({
+    mode: z.literal('unavailable'),
+    term: z.string(),
+    /** A grep over the record trees that answers the same question. */
+    hint: z.string(),
+  }),
+]);
+export type SearchShape = z.infer<typeof searchShape>;
+
+/**
  * The registry: each key is exactly what the caller types after `ward` (minus
  * `--json`), so discovering a shape and invoking its verb agree by
  * construction. Order matches the documented verb list; JSON.stringify
@@ -1744,6 +1798,7 @@ export const argumentReadVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'session locate': sessionLocateShape,
   'session show': sessionMutationShape,
   'task show': taskShowShape,
+  search: searchShape,
 };
 
 /**

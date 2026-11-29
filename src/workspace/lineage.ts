@@ -455,8 +455,13 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '877ccb9d035a107685569a06ce97a3e27e7c9151f8b1eb905fe727ebe30c8457',
         era: 'design 0091 (session restart)',
       },
-      // Current since design 0101: a reflection names its deliveries with
-      // --delivers, and is revised after review with no FILE.
+      // design 0101 — a reflection names its deliveries with --delivers, and
+      // is revised after review with no FILE.
+      {
+        sha256: '6aed85876aa4b037d7fb1634f0bc3bbe350e325bbe5ea12bb9cc4ae56eb82e3b',
+        era: 'design 0101 (reflection deliveries)',
+      },
+      // Current since design 0095: the record is searched with ward search.
     ],
   },
 ];

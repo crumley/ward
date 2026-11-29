@@ -7,7 +7,7 @@ import { object, or } from '@optique/core/constructs';
 import { message } from '@optique/core/message';
 import { multiple, optional, withDefault } from '@optique/core/modifiers';
 import { argument, command, constant, option } from '@optique/core/primitives';
-import { choice, string } from '@optique/core/valueparser';
+import { choice, integer, string } from '@optique/core/valueparser';
 import { run } from '@optique/run';
 import picocolors from 'picocolors';
 import pkg from '../../package.json' with { type: 'json' };
@@ -62,6 +62,7 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
+import { QMD_INSTALL } from '../search/qmd.ts';
 import {
   type AdoptionReport,
   adoptionDir,
@@ -142,6 +143,7 @@ import {
   resolveOpenTask,
 } from '../workspace/scan.ts';
 import { scopeFromCwd } from '../workspace/scope.ts';
+import { searchRecord } from '../workspace/search.ts';
 import {
   type ContinuationScope,
   closeSession,
@@ -234,6 +236,7 @@ import {
   repoRemoveJson,
   restartRowJson,
   type SessionOverlay,
+  searchJson,
   sessionLocateJson,
   sessionMutationJson,
   sessionRestartAllJson,
@@ -1290,6 +1293,28 @@ const context = command(
   },
 );
 
+// The record searched by content (design/0095-record-search/): a read verb —
+// no store lock — that refreshes the workspace's own qmd index, kept outside
+// the workspace, before it searches. Flags follow the precedent qmd
+// integrations set: TERM, `-n/--max`, `--json`.
+const search = command(
+  'search',
+  object({
+    action: constant('search'),
+    term: argument(string({ metavar: 'TERM' })),
+    max: withDefault(
+      option('-n', '--max', integer({ min: 1 }), {
+        description: message`Maximum results to show.`,
+      }),
+      20,
+    ),
+    json: jsonFlag(),
+  }),
+  {
+    brief: message`Search the workspace record by content; hits name their task, floor, or session.`,
+  },
+);
+
 // The self-describing contract (design/0008-json-shape-home/): the verb is
 // named by its own CLI words (`ward schema task list`), so discovering a
 // shape and invoking its verb agree by construction. Needs no workspace —
@@ -1322,6 +1347,7 @@ const cli = or(
   status,
   doctor,
   context,
+  search,
   schema,
   shell,
   version,
@@ -1957,6 +1983,9 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'context':
           await cmdContext(result.path, result.json);
           break;
+        case 'search':
+          await cmdSearch(result.term, result.max, result.json);
+          break;
         case 'schema':
           cmdSchema(result.verb);
           break;
@@ -2014,6 +2043,50 @@ async function cmdWorkspaceCreate(path: string, json: boolean): Promise<void> {
   const established = report.steps.filter((step) => step.outcome === 'established').length;
   const satisfied = report.steps.length - established;
   console.log(`\nWorkspace ready — ${established} established, ${satisfied} already satisfied.`);
+}
+
+/**
+ * `ward search TERM` (design/0095-record-search/). Without qmd the answer is
+ * the grep to run, exit 0 — degraded, never failed (§20). With it, each hit
+ * leads with what it belongs to (a task's address, a floor, a session), then
+ * its kind, title and path.
+ */
+async function cmdSearch(term: string, max: number, json: boolean): Promise<void> {
+  const root = await requireWorkspace();
+  const result = await searchRecord(root, term, max);
+  if (json) {
+    printJson(searchJson(result));
+    return;
+  }
+  if (result.mode === 'unavailable') {
+    console.log(`${pc.yellow('!')} qmd is not available. Search manually with:\n`);
+    console.log(`  ${result.hint}\n`);
+    console.log(pc.dim(`  install qmd to search by relevance: ${QMD_INSTALL}`));
+    return;
+  }
+  if (result.refresh === 'created')
+    console.log(pc.dim(`created the record's index ${result.index}`));
+  if (result.refresh === 'moved')
+    console.log(pc.dim(`moved the record's index ${result.index} here`));
+  if (result.hits.length === 0) {
+    console.log(`no record mentions ${pc.bold(term)}`);
+    return;
+  }
+  for (const hit of result.hits) {
+    const owner =
+      hit.task?.address ??
+      hit.session ??
+      (hit.floor === undefined ? undefined : `floor ${hit.floor}`) ??
+      hit.repository ??
+      'workspace';
+    const state =
+      hit.task !== undefined && hit.task.state !== 'active' ? pc.dim(` (${hit.task.state})`) : '';
+    const score = pc.dim(`${Math.round(hit.score * 100)}%`);
+    console.log(`${pc.bold(owner)}${state}  ${pc.cyan(hit.kind)}  ${hit.title}  ${score}`);
+    console.log(pc.dim(`  ${hit.path}`));
+    const line = hit.snippet.split('\n').find((text) => text.trim() !== '');
+    if (line !== undefined) console.log(`  ${line.trim()}`);
+  }
 }
 
 /**
