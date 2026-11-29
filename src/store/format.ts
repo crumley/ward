@@ -117,6 +117,20 @@ export const FORMAT_LEVELS: readonly FormatLevel[] = [
       );
     },
   },
+  {
+    level: 5,
+    entry: '0101-reflection-repository-deliveries',
+    introduces:
+      "a reflection record's `deliveries`: the tasks it opened to carry its lessons into the " +
+      "floor's repositories",
+    older:
+      'a ward that reads only format 4 refuses this workspace until it is updated; a ward from ' +
+      'before the guard (design 0066) is not stopped, and drops `deliveries` from any ' +
+      'reflection it rewrites when a task or floor moves — update ward on every machine that ' +
+      'shares this workspace',
+    needs: (type, data) =>
+      type === 'reflection' && (data as { deliveries?: unknown }).deliveries !== undefined,
+  },
 ];
 
 /** The highest level this Ward reads and writes. */

@@ -118,6 +118,7 @@ import {
 } from '../workspace/projects.ts';
 import type { Publication } from '../workspace/publish.ts';
 import {
+  type DeliveryStanding,
   openReflection,
   REFLECTION_HINT_THRESHOLD,
   type ReflectionAct,
@@ -798,6 +799,11 @@ const reflection = command(
         action: constant('reflection-record'),
         floor: argument(floorNumber('any')),
         file: optional(argument(string({ metavar: 'FILE' }))),
+        delivers: multiple(
+          option('--delivers', taskIdentity('ADDRESS'), {
+            description: message`A task on the reflected floor that carries one of its lessons into a repository; repeat for each. Added to what this reflection already names.`,
+          }),
+        ),
         json: jsonFlag(),
       }),
       {
@@ -1618,7 +1624,13 @@ async function answer(invoked: Invocation): Promise<void> {
               : result.file === '-'
                 ? await invocation().readStdin()
                 : await readSummaryFile(result.file);
-          const report = await recordReflection(root, result.floor, text, declaredSession());
+          const report = await recordReflection(
+            root,
+            result.floor,
+            text,
+            declaredSession(),
+            result.delivers,
+          );
           if (result.json) {
             printJson(reflectionRecordJson(report));
             break;
@@ -1637,7 +1649,10 @@ async function answer(invoked: Invocation): Promise<void> {
                 : '') +
               (report.changed.length === 0
                 ? '\n  proposes no change to the notes'
-                : `\n  proposes changes to ${report.changed.join(', ')}`),
+                : `\n  proposes changes to ${report.changed.join(', ')}`) +
+              report.deliveries
+                .map((delivery) => `\n  delivers ${renderDelivery(delivery)}`)
+                .join(''),
           );
           renderReflectionActs(report.remaining);
           break;
@@ -3512,6 +3527,9 @@ function renderReflectionPacket(packet: ReflectionPacket): void {
           : `, ${packet.vehicle.path} (branch ${packet.vehicle.branch})`),
     );
   }
+  for (const delivery of packet.since?.deliveries ?? []) {
+    console.log(`  reflection ${packet.since?.number} delivered ${renderDelivery(delivery)}`);
+  }
   if (packet.notes !== undefined) console.log(pc.dim(`  notes: ${packet.notes}`));
   if (packet.readable.files > 0) {
     console.log(
@@ -3554,6 +3572,21 @@ function renderReflectionPacket(packet: ReflectionPacket): void {
   if (packet.tasks.length > 0 && packet.vehicle === undefined) {
     console.log(`\nOpen it with: ward reflection open ${packet.floor}`);
   }
+}
+
+/** One delivery (design/0101): the task, and where it stands now. */
+function renderDelivery(delivery: DeliveryStanding): string {
+  if (delivery.address === undefined) return `${delivery.task} ${pc.yellow('[no task there now]')}`;
+  const state =
+    delivery.state === 'closed'
+      ? `closed${delivery.outcome === undefined ? '' : ` · ${delivery.outcome}`}`
+      : (delivery.state ?? '');
+  const repos =
+    delivery.repositories === undefined || delivery.repositories.length === 0
+      ? ''
+      : pc.dim(` (${delivery.repositories.join(', ')})`);
+  const prs = (delivery.prs ?? []).length === 0 ? '' : pc.dim(` ${(delivery.prs ?? []).join(' ')}`);
+  return `${pc.bold(delivery.address)} ${delivery.slug ?? ''}${repos} [${state}]${prs}`;
 }
 
 function renderPacketHistory(

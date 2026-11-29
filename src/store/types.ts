@@ -637,6 +637,14 @@ export const reflectionSchema = z.object({
       history: reflectionHistorySchema,
     }),
   ),
+  /**
+   * The tasks this reflection opened to carry its lessons into the floor's
+   * repositories (design/0101-reflection-repository-deliveries/), by record
+   * directory, which a task keeps through closes and room reuse and which a
+   * move rewrites. Absent when it named none. The repository and pull requests
+   * are on the task itself, and are read from there.
+   */
+  deliveries: z.array(z.object({ task: z.string().min(1) })).optional(),
 });
 export type ReflectionRecord = z.infer<typeof reflectionSchema>;
 

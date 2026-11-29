@@ -58,7 +58,11 @@ test('a rename moves the record, the checkout, the view, the cursor and the host
   gitOrThrow(work, 'commit', '-qm', 'the work');
   const head = tip(work);
   await seedClosedTask('projects/1-alpha', 2, 'done', 'floors/1-alpha/f1t2-done');
-  await seedReflection('projects/1-alpha', ['projects/1-alpha/tasks/t2-done']);
+  await seedReflection(
+    'projects/1-alpha',
+    ['projects/1-alpha/tasks/t2-done'],
+    ['projects/1-alpha/tasks/t1-feature'],
+  );
   expect(await unreflected()).toBe(0);
   const id = await workspaceId(ws);
   const host = fakeHost({
@@ -127,8 +131,12 @@ test('a rename moves the record, the checkout, the view, the cursor and the host
     );
   }
   expect(existsSync(join(ws, 'floors/1-alpha'))).toBe(false);
-  // The cursor followed: the covered task still reads as reflected on.
+  // The cursor followed: the covered task still reads as reflected on, and
+  // the reflection's delivery names the task where it stands now (0101).
   expect(await unreflected()).toBe(0);
+  expect(
+    (await readDocument(ws, reflectionRecordType('projects/1-beta', 1))).data.deliveries,
+  ).toEqual([{ task: 'projects/1-beta/tasks/t1-feature' }]);
   // The notes are the floor's: they move byte for byte, and their seeded
   // heading names no slug to go stale (design/0096-notes-heading-without-slug/).
   expect(readFileSync(join(ws, 'projects/1-beta/notes.md'), 'utf8')).toBe(notes);
@@ -521,7 +529,11 @@ async function seedClosedTask(
   gitOrThrow(ws, 'commit', '-qm', 'a closed task');
 }
 
-async function seedReflection(projectDir: string, tasks: string[]): Promise<void> {
+async function seedReflection(
+  projectDir: string,
+  tasks: string[],
+  deliveries: string[] = [],
+): Promise<void> {
   await writeDocument(ws, reflectionRecordType(projectDir, 1), {
     data: {
       type: 'reflection',
@@ -532,6 +544,7 @@ async function seedReflection(projectDir: string, tasks: string[]): Promise<void
       through: '2026-11-03T00:00:00.000Z',
       tasks: tasks.map((dir) => ({ dir, outcome: 'delivered' as const })),
       sessions: [],
+      ...(deliveries.length === 0 ? {} : { deliveries: deliveries.map((task) => ({ task })) }),
     },
     body: 'what was learned',
   });

@@ -1,5 +1,5 @@
 {
-  "format": 4,
+  "format": 5,
   "shapes": {
     "baselines": {
       "type": "object",
@@ -318,6 +318,22 @@
               "id",
               "state",
               "history"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "deliveries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "task"
             ],
             "additionalProperties": false
           }

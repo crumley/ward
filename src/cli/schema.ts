@@ -889,6 +889,21 @@ const reflectionSessionShape = z.strictObject({
 });
 
 /**
+ * A reflection's delivery (0101): the task it opened to carry a lesson into a
+ * repository, by record directory, with where that task stands now — absent
+ * fields mean the directory names no task any more.
+ */
+const reflectionDeliveryShape = z.strictObject({
+  task: z.string(),
+  address: z.string().optional(),
+  slug: z.string().optional(),
+  state: z.enum(['active', 'paused', 'closed']).optional(),
+  outcome: z.enum(['delivered', 'abandoned']).optional(),
+  repositories: z.array(z.string()).optional(),
+  prs: z.array(z.string()).optional(),
+});
+
+/**
  * `reflection packet`: what one floor's reflection would read. With the
  * floor's reflection open (`vehicle`), `tasks` is exactly what `reflection
  * record` will write down as covered.
@@ -900,7 +915,13 @@ export const reflectionPacketShape = z.strictObject({
   machine: z.string(),
   /** The floor's last reflection — absent before its first. */
   since: z
-    .strictObject({ number: z.number().int(), through: z.string(), path: z.string() })
+    .strictObject({
+      number: z.number().int(),
+      through: z.string(),
+      path: z.string(),
+      /** What that reflection delivered to the repositories, each task as it stands now. */
+      deliveries: z.array(reflectionDeliveryShape),
+    })
     .optional(),
   /** The floor's open reflection, when one is. */
   vehicle: z
@@ -984,6 +1005,8 @@ export const reflectionRecordShape = z.strictObject({
   unread: z.array(z.string()),
   /** The proposal files the branch carries beside the record. */
   changed: z.array(z.string()),
+  /** The tasks the record names as its deliveries (0101), each as it stands now. */
+  deliveries: z.array(reflectionDeliveryShape),
   remaining: z.array(reflectionActShape),
 });
 export type ReflectionRecordShape = z.infer<typeof reflectionRecordShape>;
