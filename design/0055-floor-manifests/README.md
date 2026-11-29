@@ -4,7 +4,8 @@
 > same on every floor and lineage-tracked) and the floor's part (`notes.md`, appended through
 > `ward project note`), so a session on a floor loads what that floor has learned.
 >
-> **Status:** built — awaiting review · **Started:** 2026-11-08
+> **Status:** built — awaiting review · **Started:** 2026-11-08 · **Superseded in part by:**
+> [0096](../0096-notes-heading-without-slug/README.md), the seeded heading
 
 The context-loading slice makes each level's `AGENTS.md` the manifest for that level, and the
 lifecycle slice composes an artifact from Ward's part and the workspace's own, in that order

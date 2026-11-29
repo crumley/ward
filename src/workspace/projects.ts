@@ -455,7 +455,7 @@ export async function appendFloorNote(
     const file = join(root, paths.notes);
     const date = isoDate(now);
     const seeded = !existsSync(file);
-    if (seeded) await Bun.write(file, seedNotes(project.record.slug, date));
+    if (seeded) await Bun.write(file, seedNotes(date));
     const existing = await Bun.file(file).text();
     const lead = existing === '' || existing.endsWith('\n') ? '' : '\n';
     await appendFile(file, `${lead}- ${date} — ${text}\n`);

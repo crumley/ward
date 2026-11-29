@@ -73,6 +73,7 @@ test('a rename moves the record, the checkout, the view, the cursor and the host
     ],
   });
   const before = commitCount();
+  const notes = readFileSync(join(ws, 'projects/1-alpha/notes.md'), 'utf8');
 
   const report = await renameFloor(ws, 1, 'beta', { host });
 
@@ -128,8 +129,10 @@ test('a rename moves the record, the checkout, the view, the cursor and the host
   expect(existsSync(join(ws, 'floors/1-alpha'))).toBe(false);
   // The cursor followed: the covered task still reads as reflected on.
   expect(await unreflected()).toBe(0);
-  // The notes are the floor's, and Ward leaves their heading as written.
-  expect(readFileSync(join(ws, 'projects/1-beta/notes.md'), 'utf8')).toContain('# Notes — alpha');
+  // The notes are the floor's: they move byte for byte, and their seeded
+  // heading names no slug to go stale (design/0096-notes-heading-without-slug/).
+  expect(readFileSync(join(ws, 'projects/1-beta/notes.md'), 'utf8')).toBe(notes);
+  expect(notes).toStartWith('# Floor notes\n');
 
   // Asked again: nothing to commit, nothing to move.
   const again = await renameFloor(ws, 1, 'beta', { host });
