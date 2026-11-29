@@ -9,7 +9,7 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AT_START_COMMAND } from '../../src/agent/at-start.ts';
+import { atStartCommandFor } from '../../src/agent/at-start.ts';
 import { PI_AT_START_EXTENSION, piNativeId, piSessionDir } from '../../src/harness/pi.ts';
 import { readSessions } from '../../src/workspace/sessions.ts';
 import {
@@ -140,16 +140,26 @@ test('resume re-attaches with --session, no model or thinking', async () => {
 
 // -- whoami at start, carried by an extension (design/0108-pi-start-statement/) --
 
-const AT_START = ['--extension', PI_AT_START_EXTENSION, '--ward-at-start', AT_START_COMMAND];
-
 test('a launch and a resume are each passed the extension and the at-start command', async () => {
   expect(ward(['session', 'open', '--purpose', 'run pi']).exitCode).toBe(0);
   const [record] = await readSessions(ws, '');
-  fabricatePiHistory(piNativeId(record?.handle ?? '') ?? '');
+  const handle = record?.handle ?? '';
+  fabricatePiHistory(piNativeId(handle) ?? '');
   expect(ward(['session', 'resume', 'workspace-1@test']).exitCode).toBe(0);
   const [launch, resume] = runs();
-  expect(launch?.argv.slice(4)).toEqual(AT_START); // after the id and the name
-  expect(resume?.argv.slice(4)).toEqual(AT_START);
+  // The command names the run it is passed to, as for Claude Code
+  // (design/0107-record-run-after-clear/): the pi adapter reads no boundary
+  // input, so the name changes nothing yet, and it is what a pi /new would be
+  // recorded from.
+  const atStart = [
+    '--extension',
+    PI_AT_START_EXTENSION,
+    '--ward-at-start',
+    atStartCommandFor(handle),
+  ];
+  expect(atStart[3]).toBe(`ward whoami --at-start --launched-as ${handle} 2>/dev/null || true`);
+  expect(launch?.argv.slice(4)).toEqual(atStart); // after the id and the name
+  expect(resume?.argv.slice(4)).toEqual(atStart);
 });
 
 test('whoami.atStart: false — a pi run is passed no extension', async () => {
