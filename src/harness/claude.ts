@@ -110,8 +110,9 @@ export function claudeNativeId(handle: string): string | null {
  * the adapter's, prepended at spawn). `--session-id <uuid>` is the whole trick
  * this rests on: Claude Code accepts the id of the conversation it is about to
  * create, so Ward assigns the handle and the process is born under it — no
- * prompt, no hook, no token spent asking the agent what its id turned out to
- * be, and nothing of Ward's in the run's context.
+ * prompt, no hook, and no token spent asking the agent what its id turned out
+ * to be. (What a run is shown at its start is a separate matter, and the
+ * caller's to choose: `atStart`, design/0106-whoami-at-start/.)
  *
  * Order is deliberate: Ward's own flags first, then the human's `agent.args`
  * LAST, so a human can always override what Ward passed — the last word on a

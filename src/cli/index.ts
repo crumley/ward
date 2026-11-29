@@ -1102,7 +1102,7 @@ const worktree = command(
 // opens a session at WORKSPACE scope — or, with `--floor N`, at that floor's
 // (design/0051-floor-scope-sessions/) — and LAUNCHES the agent in it: Ward
 // assigns the handle before the process starts, so nothing is ever hand-copied
-// and nothing of Ward's lands in the agent's context. With a TASK it stays the
+// and the handle costs the agent's context nothing. With a TASK it stays the
 // record-only verb 0004 built (reading the handle from the harness run the
 // caller stands in); `--handle` is the record-only path at workspace and floor
 // scope, for a session Ward did not start.
