@@ -28,6 +28,24 @@ type Env = Record<string, string | undefined>;
 export interface InputLine {
   readonly text: string;
   readonly rows: { readonly first: number; readonly last: number };
+  /**
+   * A completion menu stands open against the line (Claude Code's slash-command
+   * menu, design/0102-restart-at-real-prompts/): Enter would take the menu's
+   * highlighted entry rather than send the line as it reads, so a line read
+   * this way is never submitted. Absent when no menu is open.
+   */
+  readonly completing?: true;
+}
+
+/**
+ * The question a harness asks when its exit line would stop work still
+ * running (design/0102-restart-at-real-prompts/): the rows it stands on, for
+ * the host to check again as it answers, and what it says would stop.
+ */
+export interface ExitQuestion {
+  readonly rows: { readonly first: number; readonly last: number };
+  /** The work the question lists, one entry per row it names (`shell · sleep 900`). */
+  readonly stopping: readonly string[];
 }
 
 export type { Env };
@@ -167,6 +185,24 @@ export interface HarnessAdapter {
    * for a harness whose busy screen this build cannot read.
    */
   busy?(screen: string): boolean;
+  /**
+   * The background work a screenful of the run says it holds — shells or
+   * agents it started that outlive a turn — as the run's own words name it
+   * (`1 shell`), or null when it names none (design/0102-restart-at-real-prompts/).
+   * Its exit line would stop that work, so a run that names some is not
+   * restarted. Only asked of a screen {@link inputLine} reads, before anything
+   * is typed.
+   */
+  backgroundWork?(screen: string): string | null;
+  /**
+   * The question the run asks when its exit line was sent while background
+   * work runs, or null when the screen shows none
+   * (design/0102-restart-at-real-prompts/). Ward answers it only one way: the
+   * harness's cancel key ({@link cancelKey}), which stops nothing.
+   */
+  exitQuestion?(screen: string): ExitQuestion | null;
+  /** The key that dismisses {@link exitQuestion} and leaves the run as it was. */
+  readonly cancelKey?: 'Escape';
   /** The handle recorded for a run: the name, then its native id. */
   handle(nativeId: string): string;
   /** The native id inside one of THIS adapter's handles — null for any other. */

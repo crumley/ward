@@ -1,0 +1,57 @@
+ ▐▛███▛█   Claude Code v2.1.325
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/probe/work
+
+
+❯ hello
+
+⏺ ok
+
+✻ Brewed for 0s · done 10:31 AM · 1 shell still running
+
+❯ HOLD on
+
+⏺ ok w0 w1 w2 w3 w4 w5 w6
+
+✻ Baked for 7s · done 10:34 AM · 1 shell still running
+
+❯ BGSHELL go
+
+⏺ Bash(sleep 900)
+  ⎿  Running in the background (↓ to manage)
+
+⏺ ok
+
+✻ Cooked for 0s · done 10:34 AM · 1 shell still running
+
+❯ /exit
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────── f7 main325 ─
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Background work is running
+  The following will stop when you exit:
+
+  shell · sleep 900
+
+  ❯ 1. Exit and stop tasks
+    2. Move to background and exit
+    3. Stay
+
+  Enter to confirm · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

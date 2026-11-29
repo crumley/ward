@@ -1537,6 +1537,7 @@ const restartStepShape = z.enum([
   'busy',
   'no-prompt',
   'draft',
+  'background',
   'unsupported',
   'no-history',
   'not-running',

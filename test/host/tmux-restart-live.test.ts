@@ -101,6 +101,38 @@ describe.skipIf(TMUX === null)('ward session restart, on a real tmux', () => {
     expect(show(drafted.id).events?.map((e) => e.event)).toEqual(['opened']);
   });
 
+  test('a run holding background work is refused before anything is typed (0102)', async () => {
+    touch('shells-all');
+    const working = await opened(['--floor', '1']);
+    await screenSoon(working, (s) => s.includes('1 shell'));
+
+    const result = ward(['session', 'restart', working.id]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('not restarted (background)');
+    expect(result.stderr).toContain('it holds background work (1 shell)');
+    expect(typed()).toEqual([]);
+    expect(inputLine(working)).toBe('');
+    expect(windowOption(working, 'remain-on-exit')).toBe('failed');
+    expect(show(working.id).events?.map((e) => e.event)).toEqual(['opened']);
+  });
+
+  test('a run that answers its exit with the background-work question: cancelled, left going (0102)', async () => {
+    const asking = await opened(['--floor', '1']);
+    touch(`ask-${asking.id}`);
+
+    const result = ward(['session', 'restart', asking.id]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('not restarted (background)');
+    expect(result.stderr).toContain('(shell · sleep 900)');
+    // Escape answered it — the stand-in logs Escape as `cancelled`, anything else as stopping.
+    expect(typed()).toEqual([`${asking.id}: cancelled`]);
+    expect(await lineSoon(asking, '')).toBe('');
+    expect(show(asking.id).live?.state).toBe('live');
+    expect(windowOption(asking, 'remain-on-exit')).toBe('failed');
+    expect(show(asking.id).events?.map((e) => e.event)).toEqual(['opened']);
+    expect(starts(asking.id)).toHaveLength(1);
+  });
+
   test('a run that ignores its exit line times out, is left going, and its rule put back', async () => {
     touch('ignore-exit');
     const stubborn = await opened(['--floor', '1']);
@@ -201,12 +233,18 @@ describe.skipIf(TMUX === null)('ward session restart, on a real tmux', () => {
 
   test('a human attached through a view is still looking at the window after the restart', async () => {
     const watched = await opened(['--floor', '1']);
+    const host = watched.live?.host ?? '';
     const client = attachPty(['session', 'attach', watched.id]);
     await clientOnWindow(watched.live?.window ?? '', client);
+    // The host's only window (design/0102: a host that lost its last window
+    // mid-restart would end, and move its terminals into another host).
+    expect(windowIds(host)).toEqual([watched.live?.window ?? '']);
 
     expect(ward(['session', 'restart', watched.id]).exitCode).toBe(0);
     await startsSoon(watched.id, 2);
     expect(clientWindows()).toEqual([watched.live?.window ?? '']);
+    expect(windowIds(host)).toEqual([watched.live?.window ?? '']);
+    expect(tmux('list-clients', '-F', '#{session_group}').trim()).toBe(host);
   });
 });
 
@@ -227,7 +265,10 @@ const RULE = '─'.repeat(40);
 
 /**
  * The stand-in: draws its line, redraws when its busy state changes, exits 0
- * on `/exit` (unless `ignore-exit` stands), logs every start and every line,
+ * on `/exit` (unless `ignore-exit` stands) — or, while `ask-<its session>`
+ * stands, first asks Claude Code's background-work question and exits only if
+ * it is answered with anything but Escape — names a background shell in its
+ * status while `shells-all` stands, logs every start and every line,
  * and on the cue `self-<its session>` runs `ward session restart` on itself
  * as a child — busy while it does and for two seconds after (for good, while
  * `keep-busy` stands).
@@ -239,7 +280,16 @@ busy() { [ -e "$D/busy-$WARD_AGENT" ] || [ -e "$D/busy-all" ]; }
 draw() {
   st='  stub status'
   busy && st='  stub status · esc to interrupt'
+  [ -e "$D/shells-all" ] && st="$st · 1 shell · ↓ to manage"
   printf '\\033[2J\\033[H%s\\n❯ \\n%s\\n%s\\n\\033[2;3H' "$rule" "$rule" "$st"
+}
+ask() {
+  printf '\\033[2J\\033[H%s\\n  Background work is running\\n  The following will stop when you exit:\\n  shell · sleep 900\\n  ❯ 1. Exit and stop tasks\\n    2. Move to background and exit\\n    3. Stay\\n  Enter to confirm · Esc to cancel\\n' "$rule"
+  stty -icanon -echo min 1
+  c=$(dd bs=1 count=1 2>/dev/null | od -An -c | tr -d ' ')
+  stty icanon echo
+  if [ "$c" = "033" ]; then echo "$WARD_AGENT: cancelled" >> "$D/typed.log"; draw; return 1; fi
+  echo "$WARD_AGENT: stopped its work" >> "$D/typed.log"
 }
 draw
 ( was=x
@@ -258,7 +308,13 @@ draw
   done ) &
 loop=$!
 while IFS= read -r line; do
-  if [ "$line" = "/exit" ] && [ ! -e "$D/ignore-exit" ]; then kill $loop 2>/dev/null; exit 0; fi
+  case "$line" in
+    /exit|"/exit "*)
+      if [ ! -e "$D/ignore-exit" ]; then
+        if [ ! -e "$D/ask-$WARD_AGENT" ] || ask; then kill $loop 2>/dev/null; exit 0; fi
+        continue
+      fi ;;
+  esac
   echo "$WARD_AGENT: $line" >> "$D/typed.log"
   draw
 done`;

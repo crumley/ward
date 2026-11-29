@@ -42,6 +42,9 @@ import { type FakeHostOptions, fakeHost } from './fake-host.ts';
 
 const FIXTURES = new URL('../fixtures/claude-2.1.332/', import.meta.url).pathname;
 const screenOf = (name: string) => readFileSync(join(FIXTURES, `${name}.txt`), 'utf8');
+/** A screen of Claude Code's main-screen renderer, as this machine's real runs draw it (0102). */
+const mainScreen = (version: '325' | '332', name: string) =>
+  readFileSync(join(FIXTURES, `../claude-2.1.${version}-main-screen/${name}.txt`), 'utf8');
 
 // -- the busy reader, on Claude Code 2.1.332's own screens ---------------------
 
@@ -86,6 +89,30 @@ const STEPS: StepCase[] = [
     host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('mid-turn') } }),
     step: 'busy',
     says: 'in the middle of a turn',
+  },
+  {
+    name: 'live, mid-turn on 2.1.325, whose status rows draw no busy clause (0102)',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: mainScreen('325', 'mid-turn') } }),
+    step: 'busy',
+    says: 'in the middle of a turn',
+  },
+  {
+    name: 'live and idle, holding a background shell (0102)',
+    host: (s) => ({
+      windows: [own(s)],
+      screens: { [s.id]: mainScreen('332', 'background-idle') },
+    }),
+    step: 'background',
+    says: 'it holds background work (1 shell) that exiting would stop',
+  },
+  {
+    name: 'live and idle, left with /exit typed and the menu open by an earlier sweep (0102)',
+    host: (s) => ({
+      windows: [own(s)],
+      screens: { [s.id]: mainScreen('325', 'real-sweep-exit-typed') },
+    }),
+    step: 'restart',
+    says: 'idle in host-0',
   },
   {
     name: 'live, a permission question up',
@@ -180,7 +207,8 @@ test('restart: holds the window, types /exit with the busy check, and starts the
     placed: { group: 'host-0', window: '@1', inPlace: true },
   });
   expect(fake.holds).toEqual(['hold @1']);
-  expect(fake.typed.map((t) => t.text)).toEqual(['/exit']);
+  // `/exit ` with its trailing space: the slash menu never stands open as Enter goes (0102).
+  expect(fake.typed.map((t) => t.text)).toEqual(['/exit ']);
   // The busy check rides on the typing's own first screen read.
   expect(fake.typed[0]?.ready?.(screenOf('mid-turn'))).toBe(false);
   expect(fake.typed[0]?.ready?.(screenOf('idle'))).toBe(true);
@@ -246,6 +274,59 @@ test.each<[string, FakeHostOptions['typing'], RestartStep]>([
     expect(head()).toBe(before);
   },
 );
+
+test('restart: a run that answers its exit with the background-work question is left going, the question cancelled (0102)', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('idle') },
+    onTyped: 'ask',
+    asked: mainScreen('332', 'background-dialog'),
+  });
+  const before = head();
+
+  const refused = restartSession(ws, session.id, { host: fake });
+
+  await expect(refused).rejects.toMatchObject({ step: 'background' });
+  await expect(refused).rejects.toThrow(
+    'its run holds background work its exit would stop (shell · background sleep) — the ' +
+      'question it asked was cancelled, and nothing was stopped',
+  );
+  // Dismissed with the cancel key alone — never Enter, which would stop the work.
+  expect(fake.dismissed.map((d) => [d.window, d.session, d.key])).toEqual([
+    ['@1', session.id, 'Escape'],
+  ]);
+  expect(fake.dismissed[0]?.question(mainScreen('332', 'background-dialog'))?.stopping).toEqual([
+    'shell · background sleep',
+  ]);
+  expect(fake.holds).toEqual(['hold @1', 'release @1']);
+  expect(fake.relaunched).toEqual([]);
+  expect(await events(session.id)).toEqual(['opened']);
+  expect(head()).toBe(before);
+});
+
+test('restart: a background-work question that cannot be cancelled refuses unknown and says to answer it', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('idle') },
+    onTyped: 'ask',
+    asked: mainScreen('325', 'background-dialog'),
+    dismissing: { outcome: 'unknown', reason: 'its screen changed before the key could go' },
+  });
+
+  const refused = restartSession(ws, session.id, { host: fake });
+
+  await expect(refused).rejects.toMatchObject({ step: 'unknown' });
+  await expect(refused).rejects.toThrow(
+    'its run asked before stopping background work (shell · sleep 900) and the question could ' +
+      'not be cancelled (its screen changed before the key could go) — answer it in its window',
+  );
+  expect(fake.holds).toEqual(['hold @1', 'release @1']);
+  expect(fake.relaunched).toEqual([]);
+});
 
 test('restart: refused busy before anything is held or typed', async () => {
   const session = await hosted({});

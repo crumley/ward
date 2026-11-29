@@ -33,10 +33,12 @@
 // already looks.
 import { realpathSync } from 'node:fs';
 import { WardError } from '../errors.ts';
-import type { InputLine } from '../harness/adapter.ts';
+import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import { INK, PALETTE } from '../theme/palette.ts';
 import type {
   CloseResult,
+  DismissRequest,
+  DismissResult,
   FindResult,
   FoundGroup,
   FoundWindow,
@@ -784,13 +786,29 @@ export const HELD = 'held';
  * or {@link HELD}, so Ward knows which happened.
  */
 export function submitArgv(pane: string, screen: string, rows: InputLine['rows']): string[] {
+  return keyWhileArgv(pane, screen, rows, 'Enter');
+}
+
+/**
+ * One key, sent by tmux only while the screen still reads as it did in the
+ * rows given — the check and the key one tmux command, as {@link submitArgv}
+ * (which is this with Enter). Dismissing a question with its cancel key
+ * (design/0102-restart-at-real-prompts/) goes the same way, so the key lands
+ * on that question and on nothing drawn after it.
+ */
+export function keyWhileArgv(
+  pane: string,
+  screen: string,
+  rows: InputLine['rows'],
+  key: 'Enter' | 'Escape',
+): string[] {
   return [
     'if-shell',
     '-F',
     '-t',
     pane,
     `#{&&:#{==:#{pane_in_mode},0},${screenHolds(screen, rows)}}`,
-    `send-keys -t ${pane} Enter ; display-message -p ${SUBMITTED}`,
+    `send-keys -t ${pane} ${key} ; display-message -p ${SUBMITTED}`,
     `display-message -p ${HELD}`,
   ];
 }
@@ -1427,7 +1445,7 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
       const typed = call(typeArgv(pane, text));
       if (!typed.ok) return { outcome: 'unknown', reason: typed.stderr || 'tmux gave no reason' };
       // Read it back: the submitting key is sent only at an input line that
-      // holds this line and nothing else.
+      // holds this line and nothing else, with no menu open against it.
       const wanted = squash(text);
       const until = <T>(read: () => T, done: (seen: T) => boolean): { seen: T; waited: number } => {
         let seen = read();
@@ -1438,10 +1456,44 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
         }
         return { seen, waited };
       };
-      const holds = (held: string | null | undefined): boolean =>
-        held !== null && held !== undefined && squash(held) === wanted;
-      const back = until(look, (held) => holds(held?.read?.text));
-      const seen = back.seen?.read?.text ?? null;
+      const holds = (held: InputLine | null | undefined): boolean =>
+        held !== null &&
+        held !== undefined &&
+        held.completing !== true &&
+        squash(held.text) === wanted;
+      // Every line typed and not submitted is taken back
+      // (design/0102-restart-at-real-prompts/): the typed characters sit at the
+      // cursor that typed them, so as many backspaces restore the line — sent
+      // only when the screen shows them at the line's end, and believed only
+      // when the line then reads as it did before them. A line that was empty
+      // reads back as its placeholder, which is never part of what was typed.
+      const takeBack = (held: InputLine, failure: string): TypeResult => {
+        const now = squash(held.text);
+        const before = now.slice(0, now.length - wanted.length);
+        const restored = (read: InputLine | null | undefined): boolean => {
+          if (read === null || read === undefined) return false;
+          const shown = squash(read.text);
+          if (before !== '') return shown === before;
+          return shown === '' || !(wanted.startsWith(shown) || shown.includes(wanted));
+        };
+        if (now.endsWith(wanted) && call(eraseArgv(pane, text.length)).ok) {
+          if (restored(until(look, (seen) => restored(seen?.read)).seen?.read)) {
+            return before !== ''
+              ? {
+                  outcome: 'withheld',
+                  reason: 'its input line already held text — put back as it was',
+                  why: 'draft',
+                }
+              : { outcome: 'withheld', reason: `${failure} — not submitted, and taken back` };
+          }
+        }
+        return {
+          outcome: 'unknown',
+          reason: `${failure} — not submitted; the typed text may remain on its input line`,
+        };
+      };
+      const back = until(look, (seen) => holds(seen?.read));
+      const seen = back.seen?.read ?? null;
       if (seen === null) {
         return {
           outcome: 'unknown',
@@ -1450,25 +1502,13 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
             'the typed text may have gone to whatever took its place',
         };
       }
-      if (squash(seen) !== wanted) {
-        // Someone's own words were there first. The typed characters sit at
-        // the cursor that typed them, so taking back that many restores the
-        // line — done only when the screen shows them at its end.
-        const before = squash(seen).slice(0, -wanted.length);
-        if (squash(seen).endsWith(wanted) && call(eraseArgv(pane, text.length)).ok) {
-          const restored = until(line, (held) => held !== null && squash(held) === before).seen;
-          if (restored !== null && squash(restored) === before) {
-            return {
-              outcome: 'withheld',
-              reason: 'its input line already held text — put back as it was',
-              why: 'draft',
-            };
-          }
-        }
-        return {
-          outcome: 'unknown',
-          reason: 'its input line did not read back as typed — not submitted; the text may remain',
-        };
+      if (!holds(seen)) {
+        return takeBack(
+          seen,
+          squash(seen.text) === wanted
+            ? 'a menu stayed open against its input line'
+            : 'its input line did not read back as typed',
+        );
       }
       // Submit — tmux sends the key only while the rows this reading rests on
       // still read the same (submitArgv). A screen that moved in between is
@@ -1482,7 +1522,23 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
         const sent = call(submitArgv(pane, reading.screen, rows));
         if (!sent.ok) return { outcome: 'unknown', reason: sent.stderr || 'tmux gave no reason' };
         if (sent.stdout.trim() === SUBMITTED) {
-          const after = until(line, (held) => held === null || squash(held) !== wanted).seen;
+          // A run the line ended leaves its last frame on the screen of its
+          // dead pane — Claude Code's main-screen renderer, the line still in
+          // its box (design/0102-restart-at-real-prompts/) — so a line still
+          // read there is asked about only while the run is alive.
+          const ended = (): boolean => {
+            const now = call(paneStateArgv(pane));
+            if (!now.ok) return gone(now);
+            const [at = '', isDead = ''] = now.stdout.trim().split(FIELD);
+            return at === '' || isDead === '1';
+          };
+          const after = until(
+            () => {
+              const held = line();
+              return held !== null && squash(held) === wanted && ended() ? null : held;
+            },
+            (held) => held === null || squash(held) !== wanted,
+          ).seen;
           if (after !== null && squash(after) === wanted) {
             return {
               outcome: 'unknown',
@@ -1495,14 +1551,39 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
         tmux.pause(TYPE_POLL_MS);
         waited += TYPE_POLL_MS;
         reading = look();
-        if (!holds(reading?.read?.text)) break;
+        if (!holds(reading?.read)) break;
       }
-      return {
-        outcome: 'unknown',
-        reason:
-          'its screen changed before the line could be submitted — not submitted; ' +
-          'the typed text may remain on its input line',
+      const changed = 'its screen changed before the line could be submitted';
+      const last = reading?.read ?? null;
+      return last === null
+        ? {
+            outcome: 'unknown',
+            reason: `${changed} — not submitted; the typed text may remain on its input line`,
+          }
+        : takeBack(last, changed);
+    },
+    dismiss(request: DismissRequest): DismissResult {
+      const run = runPane(request.window, request.session);
+      if (run.outcome === 'absent') return { outcome: 'absent' };
+      if (run.outcome === 'unknown') return run;
+      const look = (): { screen: string; asked: ExitQuestion | null } | null => {
+        const screen = call(captureArgv(run.pane), ['-u']);
+        return screen.ok ? { screen: screen.stdout, asked: request.question(screen.stdout) } : null;
       };
+      const first = look();
+      if (first === null) return { outcome: 'unknown', reason: 'could not read its screen' };
+      if (first.asked === null) return { outcome: 'none' };
+      const sent = call(keyWhileArgv(run.pane, first.screen, first.asked.rows, request.key));
+      if (!sent.ok) return { outcome: 'unknown', reason: sent.stderr || 'tmux gave no reason' };
+      if (sent.stdout.trim() !== SUBMITTED) {
+        return { outcome: 'unknown', reason: 'its screen changed before the key could go' };
+      }
+      for (let waited = 0; waited < TYPE_WAIT_MS; waited += TYPE_POLL_MS) {
+        const now = look();
+        if (now !== null && now.asked === null) return { outcome: 'dismissed' };
+        tmux.pause(TYPE_POLL_MS);
+      }
+      return { outcome: 'unknown', reason: `${request.key} was sent and the question stayed` };
     },
     rename(request: RenameRequest): Renamed {
       const renamed: { from: string; to: string }[] = [];

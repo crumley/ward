@@ -67,6 +67,8 @@ const KIND: HostedKind = 'tmux';
  * - `no-prompt` — live, and its screen shows no input line (a question, a dialog).
  * - `draft` — live and idle, but its input line holds someone's words; known
  *   only once the exit line has been typed and read back.
+ * - `background` — live and idle, but it holds background work (shells or
+ *   agents) its exit would stop: refused, and named (design/0102).
  * - `unsupported` — live, but this build cannot end or read this harness.
  * - `no-history` — live, but its harness has written no history to resume
  *   from (a run never sent a message): ending it would lose the run.
@@ -80,6 +82,7 @@ export type RestartStep =
   | 'busy'
   | 'no-prompt'
   | 'draft'
+  | 'background'
   | 'unsupported'
   | 'no-history'
   | 'not-running'
@@ -293,6 +296,15 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
     );
   }
   if (adapter.busy(screen.screen)) return at('busy', 'in the middle of a turn', 'screen');
+  const background = adapter.backgroundWork?.(screen.screen) ?? null;
+  if (background !== null) {
+    return at(
+      'background',
+      `it holds background work (${background}) that exiting would stop — finish or stop it ` +
+        `in its window, then restart: ward session attach ${record.id}`,
+      'screen',
+    );
+  }
   return at('restart', `idle in ${live.group ?? '?'}, window ${window}`, 'screen');
 }
 
@@ -477,6 +489,7 @@ async function shutdown(
         ? found.windows.find((w) => w.window === own.window && w.tags.epoch === own.tags.epoch)
         : own;
     if (window === undefined) return undefined; // gone: a clean exit the hold did not keep
+    if (!window.dead) refuseExitQuestion(host, own.window, record.id, adapter);
     if (window.dead) {
       onHeld(own.window);
       if (window.exitSignal !== undefined && window.exitSignal !== '') {
@@ -497,6 +510,45 @@ async function shutdown(
     }
     await Bun.sleep(EXIT_POLL_MS);
   }
+}
+
+/**
+ * The exit line was sent and the run answered with a question instead of
+ * ending — it holds background work the exit would stop
+ * (design/0102-restart-at-real-prompts/). That work is never Ward's to stop:
+ * the question is dismissed with the harness's cancel key, which stops
+ * nothing and leaves the run at its prompt, and the restart is refused naming
+ * what it would have stopped. Returns when no such question is on the screen.
+ */
+function refuseExitQuestion(
+  host: SessionHost,
+  window: string,
+  session: string,
+  adapter: NonNullable<ReturnType<typeof adapterForHandle>>,
+): void {
+  const recognize = adapter.exitQuestion;
+  if (recognize === undefined || adapter.cancelKey === undefined) return;
+  const screen = host.screen(window, session);
+  if (screen.outcome !== 'read') return;
+  const asked = recognize(screen.screen);
+  if (asked === null) return;
+  const what = asked.stopping.length === 0 ? 'background work' : asked.stopping.join('; ');
+  const dismissed = host.dismiss({ window, session, key: adapter.cancelKey, question: recognize });
+  host.release(window);
+  if (dismissed.outcome === 'dismissed' || dismissed.outcome === 'none') {
+    throw new RestartRefused(
+      'background',
+      `its run holds background work its exit would stop (${what}) — the question it asked was ` +
+        `cancelled, and nothing was stopped; finish or stop that work in its window, then ` +
+        `restart: ward session attach ${session}`,
+    );
+  }
+  const why = dismissed.outcome === 'absent' ? 'its window went' : dismissed.reason;
+  throw new RestartRefused(
+    'unknown',
+    `its run asked before stopping background work (${what}) and the question could not be ` +
+      `cancelled (${why}) — answer it in its window: ward session attach ${session}`,
+  );
 }
 
 /**
@@ -678,6 +730,7 @@ const RERUN_MAY_CHANGE: ReadonlySet<RestartStep | 'timeout'> = new Set([
   'busy',
   'no-prompt',
   'draft',
+  'background',
   'unknown',
   'no-history',
   'timeout',

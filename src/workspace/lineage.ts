@@ -461,7 +461,13 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '6aed85876aa4b037d7fb1634f0bc3bbe350e325bbe5ea12bb9cc4ae56eb82e3b',
         era: 'design 0101 (reflection deliveries)',
       },
-      // Current since design 0095: the record is searched with ward search.
+      // design 0095 — the record is searched with ward search.
+      {
+        sha256: '3787b84a45542b3cfe7b9870c7f82ce36785a36e1adad7740562a311038535c7',
+        era: 'design 0095 (record search)',
+      },
+      // Current since design 0102: a restart refuses a run holding background
+      // work, and a refused restart leaves the prompt as it was.
     ],
   },
 ];
