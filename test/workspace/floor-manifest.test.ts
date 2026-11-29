@@ -94,16 +94,18 @@ test('project open writes the record and the three manifest files in one commit'
   expect(readFileSync(join(ws, paths.agents), 'utf8')).toBe(FLOOR_AGENTS_MD);
   expect(lstatSync(join(ws, paths.claude)).isSymbolicLink()).toBe(true);
   expect(readlinkSync(join(ws, paths.claude))).toBe('AGENTS.md');
-  expect(readFileSync(join(ws, paths.notes), 'utf8')).toBe(seedNotes('alpha', TODAY));
+  expect(readFileSync(join(ws, paths.notes), 'utf8')).toBe(seedNotes(TODAY));
 });
 
-test('every floor carries the same AGENTS.md bytes; the notes name their own floor', async () => {
+test('every floor carries the same AGENTS.md bytes, and notes seeded under a heading with no slug', async () => {
   const ws = await workspaceWith(['alpha', 'beta']);
   const read = (dir: string, file: string) => readFileSync(join(ws, dir, file), 'utf8');
   expect(read('projects/1-alpha', 'AGENTS.md')).toBe(read('projects/2-beta', 'AGENTS.md'));
   expect(read('projects/0-workspace', 'AGENTS.md')).toBe(FLOOR_AGENTS_MD);
-  expect(read('projects/1-alpha', 'notes.md')).toStartWith('# Notes — alpha\n');
-  expect(read('projects/2-beta', 'notes.md')).toStartWith('# Notes — beta\n');
+  // A slug in the heading would go stale at the floor's first rename (0096).
+  expect(read('projects/1-alpha', 'notes.md')).toStartWith('# Floor notes\n\n');
+  expect(read('projects/2-beta', 'notes.md')).toStartWith('# Floor notes\n\n');
+  expect(read('projects/1-alpha', 'notes.md')).not.toContain('alpha');
 });
 
 // -- converge: the backfill -------------------------------------------------
@@ -216,7 +218,7 @@ test('project note seeds the notes of a floor the backfill has not reached', asy
   const report = await appendFloorNote(ws, 1, 'first fact');
   expect(report.seeded).toBe(true);
   expect(readFileSync(join(ws, 'projects/1-alpha/notes.md'), 'utf8')).toBe(
-    `${seedNotes('alpha', TODAY)}- ${TODAY} — first fact\n`,
+    `${seedNotes(TODAY)}- ${TODAY} — first fact\n`,
   );
 });
 

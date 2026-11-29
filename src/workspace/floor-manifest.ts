@@ -114,10 +114,19 @@ export function floorManifestLineages(projects: readonly FoundProject[]): Artifa
 
 // -- establishing -----------------------------------------------------------
 
-/** The notes a floor starts with: a header, the rule, and the first dated bullet. */
-export function seedNotes(slug: string, date: string): string {
+/** The first line of every floor's seeded notes. */
+export const NOTES_HEADING = '# Floor notes';
+
+/**
+ * The notes a floor starts with: a header, the rule, and the first dated
+ * bullet. The header names no slug (design/0096-notes-heading-without-slug/):
+ * a floor's slug can change (design/0080-floor-rename/) and Ward never
+ * rewrites the notes, so a slug written here would go stale at the first
+ * rename and stay so.
+ */
+export function seedNotes(date: string): string {
   return (
-    `# Notes — ${slug}\n\n` +
+    `${NOTES_HEADING}\n\n` +
     'What this floor has learned about how to work here: durable knowledge, one dated fact per\n' +
     'bullet, appended with `ward project note FLOOR TEXT`. Written by the floor; Ward never\n' +
     'rewrites it.\n\n' +
@@ -148,7 +157,7 @@ export async function establishFloorManifest(
     written.push(paths.claude);
   }
   if (!existsSync(join(root, paths.notes))) {
-    await Bun.write(join(root, paths.notes), seedNotes(project.record.slug, isoDate(now)));
+    await Bun.write(join(root, paths.notes), seedNotes(isoDate(now)));
     written.push(paths.notes);
   }
   return written;
