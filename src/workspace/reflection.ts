@@ -346,6 +346,18 @@ export interface PacketHistory {
   readonly path?: string;
   /** Its size in bytes — present exactly when `found`. */
   readonly bytes?: number;
+  /**
+   * The transcripts of the sub-agents the run started, kept beside its own
+   * (design/0099-packet-history-lookup/) — present when `found` and there are
+   * any. A sub-agent that recorded a task session under its parent's handle
+   * did its work here, not in the run's own transcript.
+   */
+  readonly subagents?: readonly { readonly path: string; readonly bytes: number }[];
+  /**
+   * The other sessions in this packet whose history is this same file — a
+   * moved session's pair, or sessions recorded under one handle. Read once.
+   */
+  readonly sharedWith?: readonly string[];
 }
 
 export interface PacketSession {
@@ -408,6 +420,11 @@ export interface ReflectionPacket {
   }[];
   /** Sessions in the window whose history is not readable here, by id. */
   readonly unread: readonly string[];
+  /**
+   * What reading every history found here comes to: each file counted once,
+   * however many sessions share it, sub-agent transcripts included.
+   */
+  readonly readable: { readonly files: number; readonly bytes: number };
 }
 
 /**
@@ -476,6 +493,52 @@ export async function reflectionPacket(root: string, floor: number): Promise<Ref
     unread: [...window.tasks.flatMap((task) => task.sessions), ...window.floorSessions]
       .filter((session) => session.history.standing !== 'found')
       .map((session) => session.id),
+    readable: readableTotal(window),
+  };
+}
+
+/** Every distinct history file the window found, and their bytes together. */
+function readableTotal(window: Window): { files: number; bytes: number } {
+  const sizes = new Map<string, number>();
+  for (const session of windowSessions(window)) {
+    const { path, bytes, subagents } = session.history;
+    if (path !== undefined && bytes !== undefined) sizes.set(path, bytes);
+    for (const file of subagents ?? []) sizes.set(file.path, file.bytes);
+  }
+  return { files: sizes.size, bytes: [...sizes.values()].reduce((sum, size) => sum + size, 0) };
+}
+
+function windowSessions(window: Pick<Window, 'tasks' | 'floorSessions'>): PacketSession[] {
+  return [...window.tasks.flatMap((task) => task.sessions), ...window.floorSessions];
+}
+
+/**
+ * Each found history that more than one session in the window points at
+ * names the others (design/0099-packet-history-lookup/): one conversation
+ * recorded twice is read once.
+ */
+function markShared(
+  tasks: readonly PacketTask[],
+  floorSessions: readonly PacketSession[],
+): { tasks: PacketTask[]; floorSessions: PacketSession[] } {
+  const holders = new Map<string, string[]>();
+  for (const session of windowSessions({ tasks, floorSessions })) {
+    const path = session.history.path;
+    if (path === undefined) continue;
+    holders.set(path, [...(holders.get(path) ?? []), session.id]);
+  }
+  const mark = (session: PacketSession): PacketSession => {
+    const path = session.history.path;
+    const others = (path === undefined ? [] : (holders.get(path) ?? [])).filter(
+      (id) => id !== session.id,
+    );
+    return others.length === 0
+      ? session
+      : { ...session, history: { ...session.history, sharedWith: others } };
+  };
+  return {
+    tasks: tasks.map((task) => ({ ...task, sessions: task.sessions.map(mark) })),
+    floorSessions: floorSessions.map(mark),
   };
 }
 
@@ -520,7 +583,7 @@ async function readWindow(
   const floorSessions = [...(await readSessions(root, project.dir)), ...ground]
     .filter((session) => !cursor.settled.has(session.id))
     .map((session) => packetSession(root, session, machine));
-  return { machine, cursor, tasks, floorSessions };
+  return { machine, cursor, ...markShared(tasks, floorSessions) };
 }
 
 function packetTaskFacts(dir: string, record: TaskRecord): Omit<PacketTask, 'sessions' | 'brief'> {
@@ -562,7 +625,21 @@ function historyOf(root: string, record: SessionRecord, machine: string): Packet
   const adapter = adapterForHandle(record.handle);
   const nativeId = adapter?.nativeId(record.handle ?? '') ?? null;
   if (adapter === null || nativeId === null) return { standing: 'unlocatable' };
-  const located = adapter.locate(nativeId, resolve(root, record.workingDirectory));
+  const cwd = resolve(root, record.workingDirectory);
+  // A reader looks wherever the harness may have filed the run, and takes the
+  // sub-agents' transcripts with it (design/0099-packet-history-lookup/); a
+  // harness with no such lookup is asked where a resume would look.
+  if (adapter.readableHistory !== undefined) {
+    const readable = adapter.readableHistory(nativeId, cwd);
+    if (readable === null) return { standing: 'gone' };
+    return {
+      standing: 'found',
+      path: readable.run.path,
+      bytes: readable.run.bytes,
+      ...(readable.subagents.length === 0 ? {} : { subagents: readable.subagents }),
+    };
+  }
+  const located = adapter.locate(nativeId, cwd);
   if (located.outcome !== 'found') return { standing: 'gone' };
   let bytes = 0;
   try {

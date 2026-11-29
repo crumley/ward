@@ -876,6 +876,15 @@ const reflectionSessionShape = z.strictObject({
     standing: z.enum(['found', 'gone', 'elsewhere', 'unlocatable']),
     path: z.string().optional(),
     bytes: z.number().int().nonnegative().optional(),
+    /**
+     * The run's sub-agent transcripts, kept beside its own (0099) — where a
+     * sub-agent that recorded a session under its parent's handle did its work.
+     */
+    subagents: z
+      .array(z.strictObject({ path: z.string(), bytes: z.number().int().nonnegative() }))
+      .optional(),
+    /** The other sessions in this packet whose history is this same file: read it once. */
+    sharedWith: z.array(z.string()).optional(),
   }),
 });
 
@@ -930,6 +939,11 @@ export const reflectionPacketShape = z.strictObject({
   ),
   /** Sessions in the window whose history is not readable here, by id. */
   unread: z.array(z.string()),
+  /** Every history file found here, each counted once, sub-agents' included (0099). */
+  readable: z.strictObject({
+    files: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+  }),
 });
 export type ReflectionPacketShape = z.infer<typeof reflectionPacketShape>;
 

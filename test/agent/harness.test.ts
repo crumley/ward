@@ -12,6 +12,7 @@ import {
   claudeCommand,
   claudeHandle,
   claudeNativeId,
+  claudeReadableHistory,
   DEFAULT_CLAUDE_COMMAND,
   KEEP_DESCRIPTIVE_TITLE,
   locateClaudeRun,
@@ -162,6 +163,38 @@ test('locate reports found and gone as distinct outcomes, with the path either w
   writeFileSync(join(projects, `${ID}.jsonl`), '{"type":"user"}\n');
   const found = locateClaudeRun(ID, cwd, env);
   expect(found).toEqual({ outcome: 'found', path: missing.path });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a readable history: the recorded directory first, then any other, sub-agents beside it (0099)', () => {
+  const dir = join(tmpdir(), `ward-readable-${process.pid}-${Date.now()}`);
+  const env = { CLAUDE_CONFIG_DIR: join(dir, 'cfg') };
+  const cwd = '/work/space';
+  const projects = join(dir, 'cfg', 'projects');
+  const at = (where: string) => join(projects, mungeCwd(where));
+  // No projects directory at all, then one that holds nothing of this run.
+  expect(claudeReadableHistory(ID, cwd, env)).toBeNull();
+  mkdirSync(at('/elsewhere'), { recursive: true });
+  expect(claudeReadableHistory(ID, cwd, env)).toBeNull();
+  // A sub-agents directory with no transcript beside it is not a history.
+  mkdirSync(join(at('/elsewhere'), ID, 'subagents'), { recursive: true });
+  writeFileSync(join(at('/elsewhere'), ID, 'subagents', 'agent-x.jsonl'), 'x\n');
+  expect(claudeReadableHistory(ID, cwd, env)).toBeNull();
+
+  writeFileSync(join(at('/elsewhere'), `${ID}.jsonl`), 'run\n');
+  expect(claudeReadableHistory(ID, cwd, env)).toEqual({
+    run: { path: join(at('/elsewhere'), `${ID}.jsonl`), bytes: 4 },
+    subagents: [{ path: join(at('/elsewhere'), ID, 'subagents', 'agent-x.jsonl'), bytes: 2 }],
+  });
+  // Filed under the recorded directory too: that copy is the one read.
+  mkdirSync(at(cwd), { recursive: true });
+  writeFileSync(join(at(cwd), `${ID}.jsonl`), 'here\n');
+  expect(claudeReadableHistory(ID, cwd, env)).toEqual({
+    run: { path: join(at(cwd), `${ID}.jsonl`), bytes: 5 },
+    subagents: [],
+  });
+  // Resume still looks where it always did: only the recorded directory.
+  expect(locateClaudeRun(ID, '/elsewhere/not', env).outcome).toBe('gone');
   rmSync(dir, { recursive: true, force: true });
 });
 

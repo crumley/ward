@@ -3447,6 +3447,15 @@ function renderReflectionPacket(packet: ReflectionPacket): void {
     );
   }
   if (packet.notes !== undefined) console.log(pc.dim(`  notes: ${packet.notes}`));
+  if (packet.readable.files > 0) {
+    console.log(
+      pc.dim(
+        `  readable here: ${packet.readable.files} history file` +
+          `${packet.readable.files === 1 ? '' : 's'}, ${packet.readable.bytes} bytes ` +
+          '(each counted once, sub-agents included)',
+      ),
+    );
+  }
   const session = (found: ReflectionPacket['floorSessions'][number]): string =>
     `      ${found.id} [${found.state}] ${renderPacketHistory(found.history)} ` +
     pc.dim(`— ${found.purpose}`) +
@@ -3485,8 +3494,22 @@ function renderPacketHistory(
   history: ReflectionPacket['floorSessions'][number]['history'],
 ): string {
   switch (history.standing) {
-    case 'found':
-      return `${history.path} (${history.bytes} bytes)`;
+    case 'found': {
+      const subagents = history.subagents ?? [];
+      return (
+        `${history.path} (${history.bytes} bytes)` +
+        (subagents.length === 0
+          ? ''
+          : pc.dim(
+              ` + ${subagents.length} sub-agent transcript${subagents.length === 1 ? '' : 's'} ` +
+                `(${subagents.reduce((sum, file) => sum + file.bytes, 0)} bytes) in ` +
+                (subagents[0]?.path ?? '').replace(/\/[^/]*$/, ''),
+            )) +
+        (history.sharedWith === undefined
+          ? ''
+          : pc.dim(` — the same history as ${history.sharedWith.join(', ')}`))
+      );
+    }
     case 'gone':
       return pc.yellow('history gone');
     case 'elsewhere':
