@@ -63,6 +63,27 @@ export interface LocateResult {
   readonly outcome: 'found' | 'gone';
 }
 
+/** One file of a run's history, as a reader finds it on this machine. */
+export interface HistoryFile {
+  readonly path: string;
+  readonly bytes: number;
+}
+
+/**
+ * Everything of one run's history a READER can open on this machine
+ * (design/0099-packet-history-lookup/): the run's own transcript, wherever the
+ * harness filed it, and the transcripts of the sub-agents it started. A
+ * reader is not a resume: `locate` answers where a resume would look, and a
+ * history filed under another directory is readable but not resumable from
+ * the recorded one.
+ */
+export interface ReadableHistory {
+  /** The run's own transcript. */
+  readonly run: HistoryFile;
+  /** Sub-agent transcripts the run keeps beside its own, in name order. */
+  readonly subagents: readonly HistoryFile[];
+}
+
 /** Where the command the adapter will run came from — reported by doctor. */
 export type CommandSource = 'override' | 'configured' | 'default';
 
@@ -160,6 +181,13 @@ export interface HarnessAdapter {
   resumeArgv(nativeId: string, args: readonly string[], name?: string): string[];
   /** Resolve a native id to its history on THIS machine — found, or gone. */
   locate(nativeId: string, cwd: string, env?: Env): LocateResult;
+  /**
+   * Every file of a run's history a reader can open here, looked for past
+   * the recorded working directory — or null when the run's own transcript is
+   * on this machine nowhere. Absent for a harness that files a run in one
+   * place only and starts no sub-agents of its own; `locate` then answers.
+   */
+  readableHistory?(nativeId: string, cwd: string, env?: Env): ReadableHistory | null;
 }
 
 /**

@@ -13,7 +13,7 @@
 // `WARD_CLAUDE_BIN`, the env override that selects the program for one
 // invocation: the hermeticity seam tests use — the same pattern as
 // `WARD_CONFIG_DIR` and `WARD_GH` — so no test ever spawns the real CLI.
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homeDir } from '../global/paths.ts';
 import {
@@ -22,9 +22,11 @@ import {
   flag,
   type HarnessAdapter,
   type HarnessCommand,
+  type HistoryFile,
   harnessCommand,
   type InputLine,
   type LocateResult,
+  type ReadableHistory,
   type StartRequest,
 } from './adapter.ts';
 
@@ -172,8 +174,12 @@ function nameFlags(name: string | undefined): string[] {
  * run as gone.
  */
 export function transcriptPath(nativeId: string, cwd: string, env: Env = process.env): string {
-  const configDir = env.CLAUDE_CONFIG_DIR ?? join(homeDir(env), '.claude');
-  return join(configDir, 'projects', mungeCwd(cwd), `${nativeId}.jsonl`);
+  return join(projectsDir(env), mungeCwd(cwd), `${nativeId}.jsonl`);
+}
+
+/** Where Claude Code files its transcripts, one directory per working directory. */
+function projectsDir(env: Env): string {
+  return join(env.CLAUDE_CONFIG_DIR ?? join(homeDir(env), '.claude'), 'projects');
 }
 
 /** The cwd as Claude Code spells it in a transcript directory name. */
@@ -196,6 +202,64 @@ export function locateClaudeRun(
 ): LocateResult {
   const path = transcriptPath(nativeId, cwd, env);
   return { path, outcome: existsSync(path) ? 'found' : 'gone' };
+}
+
+/**
+ * Every file of a run's history a reader can open here
+ * (design/0099-packet-history-lookup/). The transcript is looked for first
+ * under the recorded working directory and then under every other directory
+ * Claude Code keeps: a run started in a repository's checkout is filed under
+ * that checkout's directory, whatever directory the session recorded. Beside
+ * the transcript, `<id>/subagents/agent-*.jsonl` holds what each sub-agent of
+ * the run wrote — where a sub-agent that recorded a session of its own under
+ * its parent's handle keeps its work. A session id is a UUID, so one name
+ * found in two directories is the same run filed twice, and the recorded
+ * directory's copy is the one read.
+ */
+export function claudeReadableHistory(
+  nativeId: string,
+  cwd: string,
+  env: Env = process.env,
+): ReadableHistory | null {
+  const root = projectsDir(env);
+  const recorded = mungeCwd(cwd);
+  let others: string[] = [];
+  try {
+    others = readdirSync(root)
+      .filter((name) => name !== recorded)
+      .sort();
+  } catch {
+    // No projects directory at all: only the recorded one can answer, and it will not.
+  }
+  for (const dir of [recorded, ...others]) {
+    const run = historyFile(join(root, dir, `${nativeId}.jsonl`));
+    if (run === undefined) continue;
+    return { run, subagents: subagentFiles(join(root, dir, nativeId, 'subagents')) };
+  }
+  return null;
+}
+
+function historyFile(path: string): HistoryFile | undefined {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() ? { path, bytes: stat.size } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function subagentFiles(dir: string): HistoryFile[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.startsWith('agent-') && name.endsWith('.jsonl'))
+    .sort()
+    .map((name) => historyFile(join(dir, name)))
+    .filter((file): file is HistoryFile => file !== undefined);
 }
 
 /** Claude Code as a harness adapter — the seam's surface, over the functions above. */
@@ -290,6 +354,7 @@ export const claudeAdapter: HarnessAdapter = {
   startArgv,
   resumeArgv,
   locate: locateClaudeRun,
+  readableHistory: claudeReadableHistory,
   inputLine: claudeInputLine,
   exitLine: '/exit',
   busy: claudeBusy,

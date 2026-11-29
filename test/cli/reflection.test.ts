@@ -312,6 +312,73 @@ test('declined: never merged, the cursor stays and the next reflection covers th
   expect(recorded).toMatchObject({ number: 1, outcome: 'recorded', changed: [] });
 });
 
+// -- reading what is there (0099) -------------------------------------------
+
+test('the packet finds a history filed under another directory, sub-agents beside it, and a shared one once', async () => {
+  await openProject(ws, 'demo');
+  await openTask(ws, 'wide', { floor: 1 });
+  const away = `away-${caseId}`;
+  const shared = `shared-${caseId}`;
+  for (const [purpose, handle] of [
+    ['run in a checkout', away],
+    ['the parent', shared],
+    ['a sub-agent of it', shared],
+  ] as const) {
+    const opened = await callWard(
+      ['session', 'open', 'f1t1', '--purpose', purpose, '--handle', `claude:${handle}`],
+      ws,
+    );
+    expect([opened.stderr, opened.exitCode]).toEqual(['', 0]);
+  }
+  // A run started inside a repository's checkout is filed under that
+  // directory, whatever directory its session recorded.
+  const awayPath = transcriptPath(away, join(ws, 'repos', 'demo'), process.env);
+  mkdirSync(dirname(awayPath), { recursive: true });
+  writeFileSync(awayPath, 'a\n');
+  expect(awayPath).not.toBe(transcriptPath(away, ws, process.env));
+  // One run, recorded by two sessions, with two sub-agents beside it.
+  const sharedPath = transcriptPath(shared, ws, process.env);
+  const subagents = join(dirname(sharedPath), shared, 'subagents');
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(sharedPath, 'bb\n');
+  writeFileSync(join(subagents, 'agent-b.jsonl'), 'dddd\n');
+  writeFileSync(join(subagents, 'agent-a.jsonl'), 'ccc\n');
+  writeFileSync(join(subagents, 'agent-a.meta.json'), '{}\n');
+  await closeTask(ws, 'f1t1', 'delivered');
+
+  const doc = await packet();
+  const [first, parent, child] = doc.tasks[0]?.sessions ?? [];
+  expect(first?.history).toEqual({ standing: 'found', path: awayPath, bytes: 2 });
+  const sharedHistory = {
+    standing: 'found' as const,
+    path: sharedPath,
+    bytes: 3,
+    subagents: [
+      { path: join(subagents, 'agent-a.jsonl'), bytes: 4 },
+      { path: join(subagents, 'agent-b.jsonl'), bytes: 5 },
+    ],
+  };
+  expect(parent?.history).toEqual({ ...sharedHistory, sharedWith: [child?.id ?? ''] });
+  expect(child?.history).toEqual({ ...sharedHistory, sharedWith: [parent?.id ?? ''] });
+  expect(doc.unread).toEqual([]);
+  // Each file once: the shared run is not counted twice, its sub-agents are counted.
+  expect(doc.readable).toEqual({ files: 4, bytes: 2 + 3 + 4 + 5 });
+
+  const plain = await callWard(['reflection', 'packet', '1'], ws);
+  expect(plain.stdout).toContain('readable here: 4 history files, 14 bytes');
+  expect(plain.stdout).toContain(`+ 2 sub-agent transcripts (9 bytes) in ${subagents}`);
+  expect(plain.stdout).toContain(`the same history as ${child?.id}`);
+  // A record keeps standings only, never a path.
+  expect((await callWard(['reflection', 'open', '1'], ws)).exitCode).toBe(0);
+  writeFileSync(join(scratch, 'summary.md'), 'Read it all.\n');
+  expect(
+    (await callWard(['reflection', 'record', '1', join(scratch, 'summary.md')], ws)).exitCode,
+  ).toBe(0);
+  const text = readFileSync(join(ws, COPY, RECORD), 'utf8');
+  expect(text).not.toContain('subagents');
+  expect(text).not.toContain('.jsonl');
+});
+
 // -- refusals -----------------------------------------------------------------
 
 test('nothing closed, nothing to open: no vehicle is built for no work', async () => {
