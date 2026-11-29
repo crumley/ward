@@ -99,7 +99,8 @@ test('close, packet, open, propose, record, preview, merge: the cursor advances 
     step: 'deliver',
     detail:
       'carry what is true of a repository the floor works on into it — its guidance, intent, ' +
-      'skills or code — as a task and pull request on floor 1, and name each in the summary',
+      'skills or code — as a task and pull request on floor 1, and name each task when ' +
+      'recording (--delivers ADDRESS, once for each)',
     command: 'ward task open SLUG --project 1 --repo NAME',
   });
   expect(
@@ -248,7 +249,12 @@ test('close, packet, open, propose, record, preview, merge: the cursor advances 
   // The next reflection starts where this one reached: the task closed
   // meanwhile, and the floor session that was still open when it was read.
   const after = await packet();
-  expect(after.since).toEqual({ number: 1, through: expect.any(String), path: RECORD });
+  expect(after.since).toEqual({
+    number: 1,
+    through: expect.any(String),
+    path: RECORD,
+    deliveries: [],
+  });
   expect(after.vehicle).toBeUndefined();
   expect(after.tasks.map((task) => task.slug)).toEqual(['still-open']);
   expect(after.floorSessions.map((session) => session.id)).toEqual(['f1-1@test']);
@@ -310,6 +316,117 @@ test('declined: never merged, the cursor stays and the next reflection covers th
     await json(['reflection', 'record', '1', join(scratch, 'summary.md'), '--json']),
   );
   expect(recorded).toMatchObject({ number: 1, outcome: 'recorded', changed: [] });
+});
+
+// -- deliveries to the repositories (0101) -----------------------------------
+
+test('deliveries: named and checked at record, added on revision, kept on re-record, read by the next packet, moved with the task', async () => {
+  await floorWithHistory();
+  await openProject(ws, 'other');
+  expect((await callWard(['reflection', 'open', '1'], ws)).exitCode).toBe(0);
+  // The work the reflection carries out to the repositories: two tasks on
+  // the floor, opened after the copy was cut, and one on another floor.
+  await openTask(ws, 'gate-rule', { floor: 1 });
+  await openTask(ws, 'test-isolation', { floor: 1 });
+  await openTask(ws, 'elsewhere', { floor: 2 });
+  writeFileSync(join(scratch, 'summary.md'), 'Carry the gate rule out.\n');
+  const summary = join(scratch, 'summary.md');
+  const head = gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout;
+
+  for (const [address, says] of [
+    ['f1t9', '--delivers f1t9: no task at f1t9'],
+    ['f2t1', '--delivers f2t1: f2t1 is not on floor 1'],
+  ] as const) {
+    const refused = await callWard(
+      ['reflection', 'record', '1', summary, '--delivers', address, '--json'],
+      ws,
+    );
+    expect([refused.exitCode, refused.stdout]).toEqual([1, '']);
+    expect(refused.stderr).toContain(says);
+    expect(refused.stderr).toContain('nothing was recorded');
+  }
+  expect(existsSync(join(ws, COPY, RECORD))).toBe(false);
+  expect(gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout).toBe(head);
+
+  const recorded = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', summary, '--delivers', 'f1t4', '--json']),
+  );
+  expect(recorded.deliveries).toEqual([
+    {
+      task: 'projects/1-demo/tasks/t4-gate-rule',
+      address: 'f1t4',
+      slug: 'gate-rule',
+      state: 'active',
+      prs: [],
+    },
+  ]);
+  const doc = async () =>
+    (await readDocument(join(ws, COPY), reflectionRecordType('projects/1-demo', 1))).data;
+  expect((await doc()).deliveries).toEqual([{ task: 'projects/1-demo/tasks/t4-gate-rule' }]);
+  const first = await doc();
+
+  // After review, a revision may add a delivery: the record changes in that
+  // field alone, and naming one already there adds nothing.
+  const revised = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', '--delivers', 'f1t5', '--delivers', 'f1t4', '--json']),
+  );
+  expect(revised.outcome).toBe('revised');
+  expect(revised.deliveries.map((delivery) => delivery.address)).toEqual(['f1t4', 'f1t5']);
+  expect(await doc()).toEqual({
+    ...first,
+    deliveries: [
+      { task: 'projects/1-demo/tasks/t4-gate-rule' },
+      { task: 'projects/1-demo/tasks/t5-test-isolation' },
+    ],
+  });
+  expect(gitOrThrow(join(ws, COPY), 'log', '-1', '--format=%s').stdout).toStartWith(
+    'Revise reflection 1 of floor 1 (ward ',
+  );
+  const idle = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', '--delivers', 'f1t5', '--json']),
+  );
+  expect(idle.outcome).toBe('unchanged');
+
+  // Recording again with a summary reads the window afresh and keeps them.
+  const again = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', summary, '--json']),
+  );
+  expect(again.outcome).toBe('replaced');
+  expect((await doc()).deliveries?.map((delivery) => delivery.task)).toEqual([
+    'projects/1-demo/tasks/t4-gate-rule',
+    'projects/1-demo/tasks/t5-test-isolation',
+  ]);
+  const plain = await callWard(['reflection', 'record', '1'], ws);
+  expect(plain.stdout).toContain('delivers f1t4 gate-rule [active]');
+
+  // Landed; the next packet starts by reading what the last one sent out.
+  expect((await callWard(['workspace', 'merge', BRANCH], ws)).exitCode).toBe(0);
+  expect((await callWard(['task', 'close', 'f0t1'], ws)).exitCode).toBe(0);
+  await closeTask(ws, 'f1t4', 'delivered');
+  const next = await packet();
+  expect(
+    next.since?.deliveries.map((delivery) => [delivery.address, delivery.state, delivery.outcome]),
+  ).toEqual([
+    ['f1t4', 'closed', 'delivered'],
+    ['f1t5', 'active', undefined],
+  ]);
+  expect((await callWard(['reflection', 'packet', '1'], ws)).stdout).toContain(
+    'reflection 1 delivered f1t5 test-isolation [active]',
+  );
+
+  // A delivery's task moved to another floor: the record follows it.
+  const moved = await callWard(['task', 'move', 'f1t5', '--to', '2'], ws);
+  expect([moved.stderr, moved.exitCode]).toEqual(['', 0]);
+  const landed = (await readDocument(ws, reflectionRecordType('projects/1-demo', 1))).data;
+  expect(landed.deliveries).toEqual([
+    { task: 'projects/1-demo/tasks/t4-gate-rule' },
+    { task: 'projects/2-other/tasks/t2-test-isolation' },
+  ]);
+  expect((await packet()).since?.deliveries[1]).toMatchObject({
+    address: 'f2t2',
+    slug: 'test-isolation',
+    state: 'active',
+  });
 });
 
 // -- reading what is there (0099) -------------------------------------------

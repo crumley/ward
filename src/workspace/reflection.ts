@@ -31,7 +31,13 @@ import {
   type TaskRecord,
   type WorktreeRecord,
 } from '../store/types.ts';
-import { taskAddress } from './address.ts';
+import {
+  addressMatches,
+  distinctAddress,
+  requireTaskAddress,
+  spellAddress,
+  taskAddress,
+} from './address.ts';
 import { briefPath } from './briefs.ts';
 import { carriesManifest, floorManifestPaths } from './floor-manifest.ts';
 import { gitOrThrow } from './git.ts';
@@ -42,6 +48,7 @@ import {
   resolveProject,
 } from './projects.ts';
 import {
+  ambiguous,
   commitRecords,
   type FoundTask,
   projectDirs,
@@ -232,7 +239,8 @@ function repositoryAct(project: FoundProject): ReflectionAct {
     step: 'deliver',
     detail:
       `carry what is true of ${repos} into it — its guidance, intent, skills or code — as a ` +
-      `task and pull request on floor ${floor}, and name each in the summary`,
+      `task and pull request on floor ${floor}, and name each task when recording ` +
+      '(--delivers ADDRESS, once for each)',
     command: `ward task open SLUG --project ${floor} --repo ${claims.length === 1 ? claims[0] : 'NAME'}`,
   };
 }
@@ -330,8 +338,10 @@ export async function openReflection(root: string, floor: number): Promise<Refle
       repositoryAct(project),
       {
         step: 'record',
-        detail: 'hand Ward the summary; it writes the record and commits the branch',
-        command: `ward reflection record ${floor} FILE`,
+        detail:
+          'hand Ward the summary and the tasks that deliver to the repositories; it writes the ' +
+          'record and commits the branch',
+        command: `ward reflection record ${floor} FILE [--delivers ADDRESS]...`,
       },
     ],
   };
@@ -399,7 +409,17 @@ export interface ReflectionPacket {
   /** The machine asked: every history standing below is its answer. */
   readonly machine: string;
   /** The floor's last reflection in the tree read — absent before its first. */
-  readonly since?: { readonly number: number; readonly through: string; readonly path: string };
+  readonly since?: {
+    readonly number: number;
+    readonly through: string;
+    readonly path: string;
+    /**
+     * What that reflection carried out to the floor's repositories, each task
+     * with where it stands now (design/0101-reflection-repository-deliveries/):
+     * the next reflection starts by reading whether they landed.
+     */
+    readonly deliveries: readonly DeliveryStanding[];
+  };
   /** The floor's open reflection, when one is. Its worktree's copy is then the window. */
   readonly vehicle?: { readonly task: string; readonly branch?: string; readonly path?: string };
   /** The floor's notes and manifest, workspace-relative — present while the floor carries them. */
@@ -451,6 +471,7 @@ export async function reflectionPacket(root: string, floor: number): Promise<Ref
       ? undefined
       : await ownRecord(copy, project.dir, vehicle.task.dir);
   const window = await readWindow(root, copy ?? root, project, own?.path);
+  const everyone = await readTasks(root);
   const manifest = floorManifestPaths(project.dir);
   const carries = carriesManifest(project.record);
   return {
@@ -464,6 +485,9 @@ export async function reflectionPacket(root: string, floor: number): Promise<Ref
             number: window.cursor.last.record.number,
             through: window.cursor.last.record.through,
             path: window.cursor.last.path,
+            deliveries: (window.cursor.last.record.deliveries ?? []).map((delivery) =>
+              deliveryFacts(delivery.task, everyone),
+            ),
           },
         }),
     ...(vehicle === undefined
@@ -480,7 +504,7 @@ export async function reflectionPacket(root: string, floor: number): Promise<Ref
     editable: editablePaths(project),
     tasks: window.tasks,
     floorSessions: window.floorSessions,
-    open: (await readTasks(root))
+    open: everyone
       .filter(
         (task) => task.dir.startsWith(`${project.dir}/tasks/`) && task.record.state !== 'closed',
       )
@@ -679,6 +703,8 @@ export interface ReflectionRecordReport {
   readonly unread: readonly string[];
   /** The proposal files the commit carries beside the record. */
   readonly changed: readonly string[];
+  /** The tasks the record names as its deliveries, each with where it stands. */
+  readonly deliveries: readonly DeliveryStanding[];
   readonly remaining: readonly ReflectionAct[];
 }
 
@@ -707,6 +733,7 @@ export async function recordReflection(
   floor: number,
   summaryInput: string | undefined,
   declared: string | undefined,
+  delivers: readonly string[] = [],
   now: Date = new Date(),
 ): Promise<ReflectionRecordReport> {
   refuseStewardshipCopy(root);
@@ -757,6 +784,15 @@ export async function recordReflection(
     }
     const changed = touched.filter((path) => editable.includes(path));
     const dirty = changedSince(copy, 'HEAD').filter((path) => editable.includes(path));
+    // The deliveries (design/0101-reflection-repository-deliveries/): what an
+    // earlier recording of this vehicle named, and what this call adds. Read
+    // from the workspace, where the tasks were opened after the copy was cut.
+    const everyone = await readTasks(root);
+    const before = own?.record.deliveries ?? [];
+    const added = deliveryTasks(everyone, project, delivers).filter(
+      (task) => !before.some((delivery) => delivery.task === task.dir),
+    );
+    const deliveries = [...before, ...added.map((task) => ({ task: task.dir }))];
     const facts = {
       floor,
       slug: project.record.slug,
@@ -765,16 +801,28 @@ export async function recordReflection(
       branch: worktree.branch,
       path: type.relPath,
       changed,
+      deliveries: deliveries.map((delivery) => deliveryFacts(delivery.task, everyone)),
       remaining: afterRecording(floor, worktree, address, editable),
     };
 
     if (summary === undefined && own !== undefined) {
       // The revision: the record stands as written — the reading it describes
       // has not been done again — and only the notes move.
+      // A delivery named now is the one thing a revision adds to the record:
+      // it is work the review asked for, not a second reading.
       const recorded = own.record;
-      const outcome = dirty.length === 0 ? ('unchanged' as const) : ('revised' as const);
-      if (dirty.length > 0) {
-        commitRecords(copy, `Revise reflection ${number} of floor ${floor}`, ...dirty);
+      const paths = [...dirty];
+      if (added.length > 0) {
+        const current = await readDocument(copy, type);
+        await writeDocument(copy, type, {
+          data: { ...current.data, deliveries },
+          body: current.body,
+        });
+        paths.push(type.relPath);
+      }
+      const outcome = paths.length === 0 ? ('unchanged' as const) : ('revised' as const);
+      if (paths.length > 0) {
+        commitRecords(copy, `Revise reflection ${number} of floor ${floor}`, ...paths);
       }
       return {
         ...facts,
@@ -810,6 +858,7 @@ export async function recordReflection(
         state: found.state,
         history: found.history.standing,
       })),
+      ...(deliveries.length === 0 ? {} : { deliveries }),
     };
     await writeDocument(copy, type, { data: record, body: summary ?? '' });
     commitRecords(copy, `Reflect on floor ${floor} (reflection ${number})`, type.relPath, ...dirty);
@@ -822,6 +871,76 @@ export async function recordReflection(
       unread: record.sessions.filter((s) => s.history !== 'found').map((s) => s.id),
     };
   });
+}
+
+/**
+ * The tasks named by `--delivers`, each resolved and refused before anything
+ * is written: it must name a task, and that task must stand on the reflected
+ * floor, where the `deliver` act opens it. An open task answers first, as
+ * everywhere; a closed one answers while its room names it alone, so a
+ * delivery that has already landed can still be named.
+ */
+function deliveryTasks(
+  everyone: readonly FoundTask[],
+  project: FoundProject,
+  inputs: readonly string[],
+): FoundTask[] {
+  const found = new Map<string, FoundTask>();
+  for (const input of inputs) {
+    const wanted = requireTaskAddress(input);
+    const matches = everyone.filter((task) => addressMatches(task, wanted));
+    let task: FoundTask | undefined;
+    for (const pool of [
+      matches.filter((candidate) => candidate.record.state !== 'closed'),
+      matches.filter((candidate) => candidate.record.state === 'closed'),
+    ]) {
+      if (pool.length > 1) throw ambiguous(input, pool, everyone);
+      task ??= pool[0];
+      if (task !== undefined) break;
+    }
+    if (task === undefined) {
+      throw new WardError(
+        `--delivers ${input}: no task at ${spellAddress(wanted)} — nothing was recorded ` +
+          '(see: ward task list)',
+      );
+    }
+    if (!task.dir.startsWith(`${project.dir}/tasks/`)) {
+      throw new WardError(
+        `--delivers ${input}: ${taskAddress(task)} is not on floor ${project.record.floor} — a ` +
+          "reflection's deliveries are work on the floor it reflects (ward task open SLUG " +
+          `--project ${project.record.floor} --repo NAME); nothing was recorded`,
+      );
+    }
+    found.set(task.dir, task);
+  }
+  return [...found.values()];
+}
+
+/** One delivery as a report or a packet says it: the task, and where it stands now. */
+export interface DeliveryStanding {
+  /** The task's record directory, as recorded. */
+  readonly task: string;
+  /** Present while the directory names a task: its address, slug and state now. */
+  readonly address?: string;
+  readonly slug?: string;
+  readonly state?: 'active' | 'paused' | 'closed';
+  readonly outcome?: 'delivered' | 'abandoned';
+  readonly repositories?: readonly string[];
+  readonly prs?: readonly string[];
+}
+
+function deliveryFacts(dir: string, everyone: readonly FoundTask[]): DeliveryStanding {
+  const task = everyone.find((candidate) => candidate.dir === dir);
+  if (task === undefined) return { task: dir };
+  return {
+    task: dir,
+    address: distinctAddress(task, everyone),
+    slug: task.record.slug,
+    state: task.record.state,
+    ...(task.record.outcome === undefined ? {} : { outcome: task.record.outcome }),
+    ...(task.record.repositories === undefined ? {} : { repositories: task.record.repositories }),
+    prs: task.record.prs,
+  };
 }
 
 /** A summary as given, trimmed, or a refusal saying what is wrong with it. */

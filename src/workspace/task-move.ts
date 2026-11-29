@@ -637,8 +637,9 @@ async function moveClosedTasks(
  * - An open task's worktree records: each workspace path to its placement on
  *   the new floor, whose leaf carries the new address. A closed task's keep
  *   the paths they had: history, and nothing stands there.
- * - Every floor's reflections that cover the task, by its directory now
- *   (design/0083-reflection-coverage-across-floors/).
+ * - Every floor's reflections that cover the task, or name it among their
+ *   deliveries, by its directory now (design/0083-reflection-coverage-across-floors/,
+ *   design/0101-reflection-repository-deliveries/).
  *
  * Quotations — the brief's `for`, the hand-off's `task` and `to`, the trail's
  * `task-named` events, closed sessions' working directories — say what was
@@ -692,7 +693,11 @@ async function rehome(
 
   for (const dir of projectDirs(root)) {
     for (const found of await readReflections(root, dir)) {
-      if (!found.record.tasks.some((covered) => covered.dir === task.dir)) continue;
+      // Covered by it, or delivered by it (design/0101-reflection-repository-deliveries/):
+      // either way the reflection names the task by its directory.
+      const covers = found.record.tasks.some((covered) => covered.dir === task.dir);
+      const delivers = (found.record.deliveries ?? []).some((d) => d.task === task.dir);
+      if (!covers && !delivers) continue;
       const reflection = reflectionRecordType(dir, found.record.number);
       const doc = await readDocument(root, reflection);
       await writeDocument(root, reflection, {
@@ -701,6 +706,13 @@ async function rehome(
           tasks: doc.data.tasks.map((covered) =>
             covered.dir === task.dir ? { ...covered, dir: toDir } : covered,
           ),
+          ...(doc.data.deliveries === undefined
+            ? {}
+            : {
+                deliveries: doc.data.deliveries.map((delivery) =>
+                  delivery.task === task.dir ? { task: toDir } : delivery,
+                ),
+              }),
         },
         body: doc.body,
       });

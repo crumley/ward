@@ -204,6 +204,21 @@ test('a moved session needs format 4, on either side of the move', () => {
   expect(levelNeededBy('session', { events: [opened, closed] })).toBe(0);
 });
 
+test('a reflection that names its deliveries needs format 5, and one that does not, format 2', () => {
+  // design/0101-reflection-repository-deliveries/ — an older Ward that moves a
+  // task rewrites the reflection and drops `deliveries` from it.
+  const reflection = { type: 'reflection', tasks: [], sessions: [] };
+  expect(levelNeededBy('reflection', reflection)).toBe(2);
+  expect(levelNeededBy('reflection', { ...reflection, deliveries: [] })).toBe(5);
+  expect(
+    levelNeededBy('reflection', {
+      ...reflection,
+      deliveries: [{ task: 'projects/1-a/tasks/t2-b' }],
+    }),
+  ).toBe(5);
+  expect(levelNeededBy('task', { deliveries: [] })).toBe(0);
+});
+
 test('levelsCrossed names each level a raise passes, lowest first', () => {
   expect(levelsCrossed(0, 3, FUTURE).map((entry) => entry.level)).toEqual([1, 2, 3]);
   expect(levelsCrossed(2, 3, FUTURE).map((entry) => entry.level)).toEqual([3]);

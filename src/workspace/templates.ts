@@ -366,10 +366,11 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   the floor's \`notes.md\` (and the ground floor's, for what holds across the workspace): rewrite,
   merge and prune as well as add. A lesson true of a repository the floor works on — its guidance,
   intent, skills or code — belongs in that repository too, where every agent working there meets
-  it: deliver it as a task and pull request on the floor, outside the reflection's worktree, and
-  name it in the summary. \`ward reflection record FLOOR FILE\` takes your summary, writes
-  the reflection record, and commits the branch. The summary is committed to the record: say what
-  you could not read, and quote no transcript in it. Landing is the human's act —
+  it: deliver it as a task and pull request on the floor, outside the reflection's worktree.
+  \`ward reflection record FLOOR FILE --delivers ADDRESS\` (once for each such task) takes your
+  summary, writes the reflection record naming those tasks, and commits the branch; after review,
+  run it again with no FILE to commit your revisions. The summary is committed to the record:
+  say what you could not read, and quote no transcript in it. Landing is the human's act —
   \`ward workspace merge BRANCH --preview\`, then the merge. Left unmerged, nothing has changed, and
   the floor's next reflection covers the same work.
 - **Name the task explicitly.** Deriving the task from the working directory is a human

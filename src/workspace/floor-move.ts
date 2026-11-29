@@ -640,12 +640,27 @@ async function moveRecords(
         within(task.dir, fromDir) ? { ...task, dir: toDir + task.dir.slice(fromDir.length) } : task,
       );
       const sameTasks = tasks.every((task, index) => task.dir === found.record.tasks[index]?.dir);
+      // A reflection's deliveries name tasks by directory too
+      // (design/0101-reflection-repository-deliveries/).
+      const delivered = found.record.deliveries?.map((delivery) =>
+        within(delivery.task, fromDir)
+          ? { task: toDir + delivery.task.slice(fromDir.length) }
+          : delivery,
+      );
+      const sameDeliveries = (delivered ?? []).every(
+        (delivery, index) => delivery.task === found.record.deliveries?.[index]?.task,
+      );
       const floor = dir === toDir ? target.floor : found.record.floor;
-      if (sameTasks && found.record.floor === floor) continue;
+      if (sameTasks && sameDeliveries && found.record.floor === floor) continue;
       const reflection = reflectionRecordType(dir, found.record.number);
       const current = await readDocument(root, reflection);
       await writeDocument(root, reflection, {
-        data: { ...current.data, tasks, floor },
+        data: {
+          ...current.data,
+          tasks,
+          floor,
+          ...(delivered === undefined ? {} : { deliveries: delivered }),
+        },
         body: current.body,
       });
       written.push(reflection.relPath);
