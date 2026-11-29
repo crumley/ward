@@ -95,6 +95,10 @@ collide with entries being written in parallel.
     could stand behind the same verb as a baseline (§19). Safe to defer: the unavailable answer
     already prints a working grep, and a baseline worth building should be built once real searches
     show whether ranking matters for a record this size.
+  - _A refresh hook as an optimization._ `post-commit` and `post-merge` hooks could keep the index
+    warm so that most searches find nothing to update. Safe to defer: correctness never depends on
+    them (Design, _Not git hooks_), searches cost 0.27–0.55 s of refresh today, and a hook installed
+    later leaves the search's own refresh and registration check in place.
   - _Removing a deleted workspace's index._ A workspace that is deleted leaves 5–12 MB in qmd's
     cache. Safe to defer: the index is derived and inert, deleting its two files is always safe, and
     doctor run in one workspace cannot see another workspace's leftovers.
@@ -136,14 +140,45 @@ collide with entries being written in parallel.
     other's there. That costs about half a second, and since the content is the same, the vectors
     are reused. The answers stay correct for whichever root asked, so no special case is needed.
     Each machine keeps its own index, so two machines sharing a workspace never meet in it.
-  - _Refresh on demand, not on mutation, hook or schedule._ The usual pattern refreshes from git
-    hooks after each commit, or fires an update after each write. Both fit a corpus that changes
-    through one tool. The record changes through every `ward` mutation (concurrent, from many
-    sessions) and through syncs from other machines that no `ward` verb sees. Refreshing on mutation
-    would add a spawn to every write and still miss the syncs. A scheduled job would be stale
-    between runs and is machine setup Ward cannot see. An incremental keyword update of the whole
-    record takes 0.27–0.55 s, so paying it at the start of each search makes the index exactly as
-    fresh as the record, every time, at a cost only the searcher pays.
+  - _Refresh on demand, not on mutation or schedule._ The usual pattern fires an update after each
+    write, which fits a corpus that changes through one tool. The record changes through every
+    `ward` mutation (concurrent, from many sessions) and through syncs from other machines that no
+    `ward` verb sees. Refreshing on mutation would add a spawn to every write and still miss the
+    syncs. A scheduled job would be stale between runs and is machine setup Ward cannot see. An
+    incremental keyword update of the whole record takes 0.27–0.55 s, so paying it at the start of
+    each search makes the index exactly as fresh as the record, every time, at a cost only the
+    searcher pays.
+  - _Not git hooks in the workspace's own repository._ The other usual pattern refreshes from git
+    hooks: `post-commit` and `post-merge` in the workspace repository, each running the update.
+    Coverage looks complete at first. Every record write is a `git commit` (the journal), a
+    stewardship merge is a `git merge --no-ff`, and a sync that arrives as a merge fires
+    `post-merge`: measured on git 2.56, `git pull`, `git pull --rebase` with nothing local (git
+    fast-forwards it as a merge), and `git merge --ff-only` all fire it, and a `pull --rebase` that
+    replays local commits fires `post-commit` for each replayed commit. The attraction is that
+    searches would skip the refresh.
+    - _Every write pays instead._ Writes far outnumber searches: this workspace's journal took 391
+      commits in its last seven days, and each would pay the 0.27–0.55 s a search now pays once.
+      Running the hook in the background removes the wait, but a search issued right after a write
+      can then run before the update lands. Measured: a search started beside two updates saw the
+      state from before them.
+    - _Some syncs fire neither hook._ `git reset --hard origin/main` fires no hook at all, and
+      `git rebase origin/main` with nothing local fires only `post-checkout` (both measured). Either
+      is a reasonable way for a human to bring a machine's record up to date, and an index that
+      silently misses them answers from the old record. Ward's own verbs all commit or merge, so the
+      gap is in how a human syncs, which is exactly what Ward cannot see.
+    - _Hooks are per clone and untracked._ Ward would install them on every machine, bring them
+      forward on every upgrade, report them in doctor, and coexist with hooks already in
+      `.git/hooks` or a `core.hooksPath` the human set. A stewardship worktree shares the
+      repository's hooks, so its commits would refresh the root's index for a record the root does
+      not yet hold.
+    - _The search still has to check._ The moved-root guard (Mechanisms) is needed at search time
+      whatever keeps the index fresh: after a root moves, `qmd update` silently drops every file and
+      exits 0. Reading the registration took 0.15–0.20 s against the update's 0.25–0.36 s on the
+      same index, so a hook would save about a tenth of a second of the search's own time.
+
+    Refreshing at search time is correct by construction: whatever changed the record, and however,
+    the search sees it. A hook stays possible later as an optimization on top, with the search still
+    verifying the registration (Scope, _Deferred_).
   - _Keyword search; meaning later, and never implied._ Keyword search needs no models and answers
     in under a second. Semantic search needs 1.6–2.25 GB of local models and 3–15 s per query. It
     earns that cost on paraphrase, and only there (see _Measurements_). A search must never start a
