@@ -1,5 +1,5 @@
 {
-  "format": 5,
+  "format": 6,
   "shapes": {
     "baselines": {
       "type": "object",
@@ -471,6 +471,7 @@
                   "task-named",
                   "task-cleared",
                   "continued",
+                  "cleared",
                   "closed"
                 ]
               },
@@ -483,6 +484,10 @@
                 "minLength": 1
               },
               "session": {
+                "type": "string",
+                "minLength": 1
+              },
+              "handle": {
                 "type": "string",
                 "minLength": 1
               },

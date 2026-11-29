@@ -12,7 +12,7 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AT_START_COMMAND } from '../../src/agent/at-start.ts';
+import { AT_START_COMMAND, atStartCommandFor } from '../../src/agent/at-start.ts';
 import { sessionLocateShape, sessionMutationShape } from '../../src/cli/schema.ts';
 import { claudeSettings, KEEP_DESCRIPTIVE_TITLE, mungeCwd } from '../../src/harness/claude.ts';
 import { readDocument, writeDocument } from '../../src/store/document.ts';
@@ -32,12 +32,13 @@ import { preparedWorkspace } from '../prepared.ts';
 
 /** Ward's name flags for a run (design/0078-task-named-windows/). */
 // A launched run's name, then the one `--settings` Ward passes it: the title
-// setting and the at-start command (design/0106-whoami-at-start/).
-const named = (name: string) => [
+// setting and the at-start command (design/0106-whoami-at-start/), which names
+// the run it is passed to (design/0107-record-run-after-clear/).
+const named = (name: string, nativeId: string) => [
   '--name',
   name,
   '--settings',
-  claudeSettings(name, AT_START_COMMAND) ?? '',
+  claudeSettings(name, atStartCommandFor(`claude:${nativeId}`)) ?? '',
 ];
 const wsName = () => `ws-${caseId}`;
 
@@ -126,7 +127,7 @@ test('the resolved configuration becomes the argv — absent keys omit their fla
   expect(ward(['session', 'open', '--purpose', 'configured']).exitCode).toBe(0);
   const [run] = runs();
   expect(run?.argv.slice(2)).toEqual([
-    ...named(`${wsName()} coord`),
+    ...named(`${wsName()} coord`, run?.argv[1] ?? ''),
     '--model',
     'sonnet',
     '--effort',
@@ -142,7 +143,7 @@ test('the resolved configuration becomes the argv — absent keys omit their fla
   writeGlobalConfig(undefined);
   await writeWorkspaceAgent(undefined);
   expect(ward(['session', 'open', '--purpose', 'unconfigured']).exitCode).toBe(0);
-  expect(runs()[1]?.argv.slice(2)).toEqual(named(`${wsName()} coord`));
+  expect(runs()[1]?.argv.slice(2)).toEqual(named(`${wsName()} coord`, runs()[1]?.argv[1] ?? ''));
   const unconfigured = (await readSessions(ws, ''))[1];
   expect(unconfigured?.model).toBeUndefined(); // nothing chosen, nothing recorded
   expect(unconfigured?.effort).toBeUndefined();
@@ -170,9 +171,14 @@ test('whoami.atStart: false — the run is passed its name and the title setting
   expect(settings.terminalTitleFromRename).toBe(false);
   expect(settings.hooks.SessionStart[0].hooks[0]).toEqual({
     type: 'command',
-    command: AT_START_COMMAND,
+    command: atStartCommandFor(`claude:${runs()[1]?.argv[1]}`),
     timeout: 5,
   });
+  expect(atStartCommandFor('claude:abc-123')).toBe(
+    'ward whoami --at-start --launched-as claude:abc-123 2>/dev/null || true',
+  );
+  // A handle that would not stand bare on a command line is not put there.
+  expect(atStartCommandFor("claude:x'; rm -rf ~")).toBe(AT_START_COMMAND);
   expect(AT_START_COMMAND).toBe('ward whoami --at-start 2>/dev/null || true');
 });
 
@@ -189,7 +195,7 @@ test("agent.command is how the harness is invoked here: its words first, then Wa
   expect(run?.argv[1]).toBe('--session-id');
   expect(run?.argv[2]).toMatch(UUID);
   expect(run?.argv.slice(3)).toEqual([
-    ...named(`${wsName()} coord`),
+    ...named(`${wsName()} coord`, run?.argv[2] ?? ''),
     '--dangerously-skip-permissions',
   ]);
   expect(run?.wardAgent).toBe('workspace-1@test');
@@ -204,7 +210,7 @@ test("agent.command is how the harness is invoked here: its words first, then Wa
     'claude',
     '--resume',
     nativeId,
-    ...named(`${wsName()} coord`),
+    ...named(`${wsName()} coord`, nativeId),
     '--dangerously-skip-permissions',
   ]);
 
@@ -286,7 +292,7 @@ test('resume: the same id, in the recorded directory, with the attempt recorded'
   expect(runs()[1]?.argv).toEqual([
     '--resume',
     nativeId,
-    ...named(`${wsName()} coord`),
+    ...named(`${wsName()} coord`, nativeId),
     '--dangerously-skip-permissions',
   ]);
   expect(runs()[1]?.cwd).toBe(ws);
@@ -321,7 +327,7 @@ test('resume works on a manually recorded task session — any claude: handle', 
   fabricateTranscript('abc-123', ws);
   const resumed = ward(['session', 'resume', 'feature-1@test']);
   expect(resumed.exitCode).toBe(0);
-  expect(runs()[0]?.argv).toEqual(['--resume', 'abc-123', ...named('f0t1 feature')]);
+  expect(runs()[0]?.argv).toEqual(['--resume', 'abc-123', ...named('f0t1 feature', 'abc-123')]);
   expect(eventsOf(await readSessions(ws, 'projects/0-workspace/tasks/t1-feature'))).toEqual([
     'opened',
     'resumed',

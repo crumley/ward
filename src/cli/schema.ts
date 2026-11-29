@@ -842,6 +842,26 @@ const reflectionActShape = z.strictObject({
   command: z.string().optional(),
 });
 
+/**
+ * Where one harness history stands on the machine asked. `path` and `bytes`
+ * are present exactly when `found`: the size is what lets a reader plan its
+ * chunks before opening a file that may run to megabytes.
+ */
+const reflectionHistoryShape = z.strictObject({
+  standing: z.enum(['found', 'gone', 'elsewhere', 'unlocatable']),
+  path: z.string().optional(),
+  bytes: z.number().int().nonnegative().optional(),
+  /**
+   * The run's sub-agent transcripts, kept beside its own (0099) — where a
+   * sub-agent that recorded a session under its parent's handle did its work.
+   */
+  subagents: z
+    .array(z.strictObject({ path: z.string(), bytes: z.number().int().nonnegative() }))
+    .optional(),
+  /** The other sessions in this packet whose history is this same file: read it once. */
+  sharedWith: z.array(z.string()).optional(),
+});
+
 const reflectionSessionShape = z.strictObject({
   id: z.string(),
   purpose: z.string(),
@@ -858,6 +878,7 @@ const reflectionSessionShape = z.strictObject({
       host: z.string().optional(),
       task: z.string().optional(),
       session: z.string().optional(),
+      handle: z.string().optional(),
     }),
   ),
   /**
@@ -867,25 +888,22 @@ const reflectionSessionShape = z.strictObject({
    */
   continues: z.string().optional(),
   continuedBy: z.string().optional(),
+  /** Where the harness history of the run the record names stands on the machine asked. */
+  history: reflectionHistoryShape,
   /**
-   * Where the harness history stands on the machine asked. `path` and
-   * `bytes` are present exactly when `found`: the size is what lets a reader
-   * plan its chunks before opening a file that may run to megabytes.
+   * The runs the session held before a clear (0107), oldest first: each its
+   * own history, the conversation as it stood until that clear. `history`
+   * above is the run the record names now.
    */
-  history: z.strictObject({
-    standing: z.enum(['found', 'gone', 'elsewhere', 'unlocatable']),
-    path: z.string().optional(),
-    bytes: z.number().int().nonnegative().optional(),
-    /**
-     * The run's sub-agent transcripts, kept beside its own (0099) — where a
-     * sub-agent that recorded a session under its parent's handle did its work.
-     */
-    subagents: z
-      .array(z.strictObject({ path: z.string(), bytes: z.number().int().nonnegative() }))
-      .optional(),
-    /** The other sessions in this packet whose history is this same file: read it once. */
-    sharedWith: z.array(z.string()).optional(),
-  }),
+  earlier: z
+    .array(
+      z.strictObject({
+        handle: z.string(),
+        clearedAt: z.string(),
+        history: reflectionHistoryShape,
+      }),
+    )
+    .optional(),
 });
 
 /**
@@ -1383,6 +1401,7 @@ export const sessionMutationShape = z.strictObject({
           'task-named',
           'task-cleared',
           'continued',
+          'cleared',
           'closed',
         ]),
         at: z.string(),
@@ -1392,6 +1411,8 @@ export const sessionMutationShape = z.strictObject({
         task: z.string().optional(),
         /** On `continued` (0084): the id of the session that continues this one. */
         session: z.string().optional(),
+        /** On `cleared` (0107): the handle held before the clear — the earlier run. */
+        handle: z.string().optional(),
         /** The detached host a launch was placed in (0031); absent for a foreground run. */
         host: z.enum(['tmux']).optional(),
       }),
@@ -1666,6 +1687,22 @@ export const sessionLocateShape = z.strictObject({
   machine: z.string().optional(),
   outcome: z.enum(['found', 'gone']),
   path: z.string(),
+  /**
+   * The runs the session held before a clear (0107), oldest first, each
+   * located as the handle above is: found or gone, with the path either way.
+   * Present when the session was ever cleared.
+   */
+  earlier: z
+    .array(
+      z.strictObject({
+        handle: z.string(),
+        clearedAt: z.string(),
+        nativeId: z.string(),
+        outcome: z.enum(['found', 'gone']),
+        path: z.string(),
+      }),
+    )
+    .optional(),
   /**
    * The live half (design/0031-detached-session-hosting/): where the run
    * stands in its detached host, derived at read time — null for a session

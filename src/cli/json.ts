@@ -1085,6 +1085,7 @@ export function sessionMutationJson(
             ...(event.host === undefined ? {} : { host: event.host }),
             ...(event.task === undefined ? {} : { task: event.task }),
             ...(event.session === undefined ? {} : { session: event.session }),
+            ...(event.handle === undefined ? {} : { handle: event.handle }),
           })),
         }),
     openedAt: record.openedAt,
@@ -1241,6 +1242,17 @@ export function sessionLocateJson(location: SessionLocation): SessionLocateShape
     ...(location.record.machine === undefined ? {} : { machine: location.record.machine }),
     outcome: location.outcome,
     path: location.path,
+    ...(location.earlier.length === 0
+      ? {}
+      : {
+          earlier: location.earlier.map((run) => ({
+            handle: run.handle,
+            clearedAt: run.clearedAt,
+            nativeId: run.nativeId,
+            outcome: run.outcome,
+            path: run.path,
+          })),
+        }),
     host: location.live === undefined ? null : liveJson(location.live),
   };
 }

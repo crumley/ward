@@ -430,6 +430,10 @@ export type HostedKind = z.infer<typeof hostedKindSchema>;
  * `continued` (design/0084-session-move/) is written on a session as it is
  * closed because a new record at another scope carries its conversation on:
  * the episode here ended, and the event names the session that continues it.
+ * `cleared` (design/0107-record-run-after-clear/) is written when the
+ * conversation was cleared inside a run Ward launched: the harness began a
+ * new run there, the record's `handle` moved to it, and the event keeps the
+ * handle it held before, so the earlier history stays reachable.
  */
 export const sessionEventSchema = z.object({
   event: z.enum([
@@ -441,6 +445,7 @@ export const sessionEventSchema = z.object({
     'task-named',
     'task-cleared',
     'continued',
+    'cleared',
     'closed',
   ]),
   at: z.string().min(1),
@@ -457,6 +462,13 @@ export const sessionEventSchema = z.object({
    * Present exactly on `continued`.
    */
   session: z.string().min(1).optional(),
+  /**
+   * The handle the session held BEFORE a clear, on a `cleared` event
+   * (design/0107-record-run-after-clear/): the earlier run, whose history is
+   * the conversation as it stood until the clear. The record's own `handle`
+   * names the run the clear began. Present exactly on `cleared`.
+   */
+  handle: z.string().min(1).optional(),
   /**
    * Why it failed — on `resume-failed`, per the intent's "with its cause". A
    * `resumed` event may carry one too (design/0031-detached-session-hosting/):
