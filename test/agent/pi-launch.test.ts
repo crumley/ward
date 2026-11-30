@@ -40,12 +40,13 @@ let stub: string;
 let caseId = 0;
 
 /** One CLI invocation with the pi stub wired in through WARD_PI_BIN. */
-function ward(argv: string[]): CliResult {
+function ward(argv: string[], env: Record<string, string> = {}): CliResult {
   return runWardEnv(argv, ws, {
     NO_COLOR: '1',
     WARD_PI_BIN: stub,
     PI_CODING_AGENT_DIR: piHome,
     WARD_CONFIG_DIR: configHome,
+    ...env,
   });
 }
 
@@ -127,15 +128,40 @@ test('resume re-attaches with --session, no model or thinking', async () => {
   expect(opened.exitCode).toBe(0);
   const [record] = await readSessions(ws, '');
   const nativeId = piNativeId(record?.handle ?? '') ?? '';
-  fabricatePiHistory(nativeId); // resume locates first; the history must be here
+  // Resume locates first; the history must be here, and it is the file
+  // located that pi is handed (design/0109-pi-histories-elsewhere/).
+  const file = fabricatePiHistory(nativeId);
 
   const resumed = ward(['session', 'resume', 'workspace-1@test']);
   expect(resumed.exitCode).toBe(0);
   const resumeRun = runs()[1];
   expect(resumeRun?.argv[0]).toBe('--session');
-  expect(resumeRun?.argv[1]).toBe(nativeId);
+  expect(resumeRun?.argv[1]).toBe(file);
   expect(resumeRun?.argv).not.toContain('--model');
   expect(resumeRun?.argv).not.toContain('--thinking');
+});
+
+test('a history a teammate launcher filed in its own tree is located, and resumed by its path', async () => {
+  // design/0109-pi-histories-elsewhere/ (ward #178): recorded from outside
+  // with its handle, the run's history under `<agentDir>/team-sessions/<key>/`.
+  const id = '0192bbbb-0000-7000-8000-000000000178';
+  const opened = ward(
+    ['session', 'open', '--floor', '0', '--purpose', 'teammate', '--handle', `pi:${id}`],
+    { WARD_AGENT: '1' },
+  );
+  expect(opened.exitCode).toBe(0);
+  const sid = opened.stdout.match(/session (\S+)/)?.[1] ?? '';
+  const dir = join(piHome, 'team-sessions', 'team-1');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `2026-11-23T10-00-00-000Z_${id}.jsonl`);
+  writeFileSync(file, `${JSON.stringify({ type: 'session', id, cwd: ws })}\n`);
+
+  const located = ward(['session', 'locate', sid, '--json']);
+  expect(located.exitCode).toBe(0);
+  expect(JSON.parse(located.stdout)).toMatchObject({ outcome: 'found', path: file });
+
+  expect(ward(['session', 'resume', sid]).exitCode).toBe(0);
+  expect(runs()[0]?.argv.slice(0, 2)).toEqual(['--session', file]);
 });
 
 // -- whoami at start, carried by an extension (design/0108-pi-start-statement/) --

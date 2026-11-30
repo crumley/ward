@@ -223,9 +223,19 @@ export interface HarnessAdapter {
    * the run's `name` again when given, so a name that changed since the last
    * launch is what the resumed run shows (design/0078-task-named-windows/),
    * and `atStart` again, since what a harness is passed at launch lasts only
-   * as long as that process (design/0106-whoami-at-start/).
+   * as long as that process (design/0106-whoami-at-start/). `history` is the
+   * file `locate` found, for a harness that can be handed its history by path
+   * and so resume exactly what was found wherever it is filed
+   * (design/0109-pi-histories-elsewhere/); an adapter whose harness resumes by
+   * id alone ignores it.
    */
-  resumeArgv(nativeId: string, args: readonly string[], name?: string, atStart?: string): string[];
+  resumeArgv(
+    nativeId: string,
+    args: readonly string[],
+    name?: string,
+    atStart?: string,
+    history?: string,
+  ): string[];
   /** Resolve a native id to its history on THIS machine — found, or gone. */
   locate(nativeId: string, cwd: string, env?: Env): LocateResult;
   /**

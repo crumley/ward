@@ -66,6 +66,27 @@ test('start argv: every key that resolved, in order — thinking, not effort', (
   }
 });
 
+test('a resume handed the history locate found opens that file, wherever it is filed', () => {
+  // design/0109-pi-histories-elsewhere/: `--session` takes a path as well as
+  // an id, and a path opens exactly that file — so a history pi's own id
+  // lookup would not reach from the recorded directory resumes all the same.
+  const file = '/pi/agent/team-sessions/k1/2026-11-23T10-00-00-000Z_' + ID + '.jsonl';
+  expect(piResumeArgv(ID, ['--offline'], 'f7t5 x', undefined, file, null)).toEqual([
+    '--session',
+    file,
+    '--name',
+    'f7t5 x',
+    '--offline',
+  ]);
+  // Through the seam's surface too, with the extension still carried.
+  expect(piAdapter.resumeArgv(ID, [], undefined, CMD, file).slice(0, 4)).toEqual([
+    '--session',
+    file,
+    '--extension',
+    PI_AT_START_EXTENSION,
+  ]);
+});
+
 test('resume argv: --session, the args, and never a model or a thinking level', () => {
   expect(piResumeArgv(ID, [])).toEqual(['--session', ID]);
   // The name again, before the args (design/0078-task-named-windows/).
@@ -107,7 +128,7 @@ test('an at-start command rides as the extension and its flag, after the name an
     ],
     [
       'a resume is passed it again — an extension lasts only as long as its process',
-      piResumeArgv(ID, ['--offline'], 'f7t5 x', CMD, EXT),
+      piResumeArgv(ID, ['--offline'], 'f7t5 x', CMD, undefined, EXT),
       ['--session', ID, '--name', 'f7t5 x', ...flags, '--offline'],
     ],
     [
@@ -122,7 +143,7 @@ test('an at-start command rides as the extension and its flag, after the name an
     ],
     [
       'the resume without an extension',
-      piResumeArgv(ID, [], undefined, CMD, null),
+      piResumeArgv(ID, [], undefined, CMD, undefined, null),
       ['--session', ID],
     ],
   ];
@@ -203,6 +224,106 @@ test('locate reports found and gone as distinct outcomes, with the path either w
   writeFileSync(file, '{"type":"session"}\n');
   const found = locatePiRun(ID, cwd, env);
   expect(found).toEqual({ outcome: 'found', path: file });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a history filed elsewhere in the agent dir is found when its header names the run', () => {
+  // design/0109-pi-histories-elsewhere/: a run started with its own
+  // --session-dir (a teammate launcher's `team-sessions/<key>/`, another
+  // working directory's folder) is still the agent dir's, and its id names it.
+  // Each row: where the files stand (path under the agent dir → header), and
+  // what locate answers.
+  const OTHER = '0192aaaa-0000-7000-8000-000000000000';
+  const header = (id: string, cwd?: string) =>
+    `${JSON.stringify({ type: 'session', version: 3, id, ...(cwd ? { cwd } : {}) })}\n`;
+  const name = (id: string) => `2026-11-23T10-00-00-000Z_${id}.jsonl`;
+  const table: ReadonlyArray<[string, Record<string, string>, string | null]> = [
+    [
+      'a teammate tree, two levels down',
+      { [`team-sessions/k1/${name(ID)}`]: header(ID) },
+      `team-sessions/k1/${name(ID)}`,
+    ],
+    ['a tree one level down', { [`helpers/${name(ID)}`]: header(ID) }, `helpers/${name(ID)}`],
+    [
+      'another working directory’s per-cwd folder',
+      { [`sessions/--elsewhere--/${name(ID)}`]: header(ID) },
+      `sessions/--elsewhere--/${name(ID)}`,
+    ],
+    [
+      'a file named for the id whose header is another session: not the run',
+      { [`team-sessions/k1/${name(ID)}`]: header(OTHER) },
+      null,
+    ],
+    [
+      'a file named for the id with no header: not the run',
+      { [`team-sessions/k1/${name(ID)}`]: 'not json\n' },
+      null,
+    ],
+    [
+      'deeper than two levels: not looked for',
+      { [`team-sessions/a/b/${name(ID)}`]: header(ID) },
+      null,
+    ],
+    [
+      'two copies: the one whose header names the recorded directory',
+      {
+        [`team-sessions/k1/${name(ID)}`]: header(ID, '/somewhere/else'),
+        [`team-sessions/k2/${name(ID)}`]: header(ID, 'WS'),
+      },
+      `team-sessions/k2/${name(ID)}`,
+    ],
+    [
+      'two copies neither of which names it: none — never a guess between copies',
+      {
+        [`team-sessions/k1/${name(ID)}`]: header(ID),
+        [`team-sessions/k2/${name(ID)}`]: header(ID),
+      },
+      null,
+    ],
+  ];
+  for (const [label, files, expected] of table) {
+    const dir = join(tmpdir(), `ward-pi-elsewhere-${process.pid}`);
+    const agentDir = join(dir, 'agent');
+    const cwd = join(dir, 'ws');
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(join(agentDir, path, '..'), { recursive: true });
+      writeFileSync(join(agentDir, path), content.replace('"WS"', JSON.stringify(cwd)));
+    }
+    const located = locatePiRun(ID, cwd, { PI_CODING_AGENT_DIR: agentDir });
+    if (expected === null) {
+      // Gone still names where pi itself would have filed it.
+      expect(located, label).toEqual({
+        outcome: 'gone',
+        path: join(agentDir, 'sessions', piSessionDirName(cwd), `*_${ID}.jsonl`),
+      });
+    } else {
+      expect(located, label).toEqual({ outcome: 'found', path: join(agentDir, expected) });
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the run’s own folder wins over a copy elsewhere, and a flat session dir falls back too', () => {
+  const dir = join(tmpdir(), `ward-pi-order-${process.pid}`);
+  const agentDir = join(dir, 'agent');
+  const cwd = join(dir, 'ws');
+  const file = `2026-11-23T10-00-00-000Z_${ID}.jsonl`;
+  const head = `${JSON.stringify({ type: 'session', id: ID })}\n`;
+  const own = join(agentDir, 'sessions', piSessionDirName(cwd));
+  const team = join(agentDir, 'team-sessions', 'k1');
+  for (const at of [own, team]) {
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, file), head);
+  }
+  expect(locatePiRun(ID, cwd, { PI_CODING_AGENT_DIR: agentDir }).path).toBe(join(own, file));
+  // PI_CODING_AGENT_SESSION_DIR names a flat dir with nothing in it: the agent
+  // dir's trees are still searched, and gone names the flat dir.
+  const flat = join(dir, 'flat');
+  const env = { PI_CODING_AGENT_DIR: agentDir, PI_CODING_AGENT_SESSION_DIR: flat };
+  rmSync(own, { recursive: true, force: true });
+  expect(locatePiRun(ID, cwd, env)).toEqual({ outcome: 'found', path: join(team, file) });
+  rmSync(team, { recursive: true, force: true });
+  expect(locatePiRun(ID, cwd, env)).toEqual({ outcome: 'gone', path: join(flat, `*_${ID}.jsonl`) });
   rmSync(dir, { recursive: true, force: true });
 });
 
