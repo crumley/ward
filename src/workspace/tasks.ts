@@ -269,7 +269,7 @@ export async function closeTask(
   // the first attempt did (§6 — the only safe operation repeats cleanly).
   // The gates run outside the store lock — they are read-only and may wait
   // on the forge — so the lock covers only the brief mutate-and-commit span.
-  steps.push(...(await resolvePrSet(root, task.record, outcome)));
+  steps.push(...(await resolvePrSet(root, task, outcome)));
   const worktrees = await readTaskWorktrees(root, task.dir);
   for (const worktree of worktrees) {
     validateTeardown(root, task.record, worktree, outcome);
@@ -366,11 +366,8 @@ export async function closeTask(
  * line strands the work — the one place that difference destroys a
  * deliverable is exactly here, where the answer decides teardown.
  */
-async function resolvePrSet(
-  root: string,
-  record: TaskRecord,
-  outcome: Outcome,
-): Promise<CloseStep[]> {
+async function resolvePrSet(root: string, task: FoundTask, outcome: Outcome): Promise<CloseStep[]> {
+  const { record } = task;
   const step = 'pr set';
   if (record.prs.length === 0) return [{ step, detail: 'no linked PRs' }];
   const probe = await probeForge(record.prs);
@@ -396,7 +393,7 @@ async function resolvePrSet(
   }
   const resolved = { step, detail: `resolved (${states.map((pr) => pr.state).join(', ')})` };
   if (outcome !== 'delivered') return [resolved];
-  return [resolved, ...(await verifyMainLine(root, states))];
+  return [resolved, ...(await verifyMainLine(root, taskAddress(task), states))];
 }
 
 // -- main-line reachability (design/0012-close-gate-reachability/) ---------
@@ -413,18 +410,23 @@ const TRUST = "trusting the stated outcome 'delivered'";
  * refuses, because that is the one answer proven against the current main
  * line rather than assumed.
  */
-async function verifyMainLine(root: string, prs: readonly PrForgeState[]): Promise<CloseStep[]> {
+async function verifyMainLine(
+  root: string,
+  address: string,
+  prs: readonly PrForgeState[],
+): Promise<CloseStep[]> {
   const repositories = await listRepositories(root);
   const refreshed = new Map<string, RefreshReport>();
   const steps: CloseStep[] = [];
   for (const pr of prs) {
-    steps.push(await verifyReachability(root, pr, repositories, refreshed));
+    steps.push(await verifyReachability(root, address, pr, repositories, refreshed));
   }
   return steps;
 }
 
 async function verifyReachability(
   root: string,
+  address: string,
   pr: PrForgeState,
   repositories: readonly RepositoryRecord[],
   refreshed: Map<string, RefreshReport>,
@@ -469,12 +471,19 @@ async function verifyReachability(
       detail: `${pr.url} — cannot refresh ${checkoutLabel(root, repo.name)} (${refresh.detail}); reachability unverifiable — ${TRUST}`,
     };
   }
+  // The remedy never says "merge the branch that received it": that branch
+  // is only known to be ahead of where it forked, and one that fell behind
+  // the main line would revert later work if merged
+  // (design/0111-close-refusal-safe-remedy/).
   throw new WardError(
     `${pr.url} is merged, but its merge commit ${short} is not reachable from ${target} in ` +
       `${checkoutLabel(root, repo.name)} — it merged into a base branch that never reached the main line, so a ` +
-      `delivered close would tear down the worktree and strand the work. Re-land it first: open ` +
-      `a PR onto ${repo.mainLine} from the surviving branch (the one that received the merge) ` +
-      `and merge that, then close.`,
+      `delivered close would tear down the worktree and strand the work. If another PR already ` +
+      `landed this work on ${repo.mainLine}, take this one out of the set: ` +
+      `ward task pr --unlink ${address} ${pr.url}. Otherwise re-land it first: cherry-pick its ` +
+      `commits onto a new branch cut from ${target}, open that PR, link it, and close once it ` +
+      `merges. Do not merge the branch it landed on into ${repo.mainLine}: that branch can be ` +
+      `behind ${repo.mainLine}, and merging it would revert later work.`,
   );
 }
 

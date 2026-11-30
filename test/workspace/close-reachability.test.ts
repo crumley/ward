@@ -21,7 +21,7 @@ import { GROUND_FLOOR } from '../../src/workspace/projects.ts';
 import { addRepository } from '../../src/workspace/repos.ts';
 import { resolveOpenTask } from '../../src/workspace/scan.ts';
 import { openSession, readSessions } from '../../src/workspace/sessions.ts';
-import { addTaskPr, closeTask, openTask } from '../../src/workspace/tasks.ts';
+import { addTaskPr, closeTask, openTask, removeTaskPr } from '../../src/workspace/tasks.ts';
 import { createWorktree } from '../../src/workspace/worktrees.ts';
 import {
   applyGitTestEnv,
@@ -63,13 +63,54 @@ test('the incident replay: a PR merged into a dead base refuses the close, befor
   expect(refusal).toContain(oid.slice(0, 7));
   expect(refusal).toContain('not reachable from origin/main in repos/demo');
   expect(refusal).toContain('a base branch that never reached the main line');
-  expect(refusal).toContain('Re-land it first');
+  // Both safe remedies, and never "merge the branch that received it": that
+  // branch can be behind main, and merging it would revert later work
+  // (design/0111-close-refusal-safe-remedy/).
+  expect(refusal).toContain(`ward task pr --unlink f0t1 ${PR}`);
+  expect(refusal).toContain('cherry-pick its commits onto a new branch cut from origin/main');
+  expect(refusal).toContain('Do not merge the branch it landed on into main');
+  expect(refusal).not.toContain('surviving branch');
 
   // Refused before any teardown: worktree on disk, session open, task active.
   expect(existsSync(wtDir)).toBe(true);
   const task = await resolveOpenTask(ws, 't1');
   expect(task.record.state).toBe('active');
   expect((await readSessions(ws, task.dir)).map((s) => s.state)).toEqual(['open']);
+});
+
+test('a superseded PR: the refusal names the unlink, and once unlinked the re-landed set delivers', async () => {
+  const relanded = 'https://forge.example/demo/pull/25';
+  await openTask(ws, 'entry', { floor: GROUND_FLOOR });
+  const { record: wt } = await createWorktree(ws, 't1', 'demo');
+  const wtDir = join(ws, wt.path);
+  await commitAndPush(wtDir, 'entry', 'work.txt');
+  await addTaskPr(ws, 't1', PR);
+  await addTaskPr(ws, 't1', relanded);
+  // PR #24 merged into a dead base; the same work re-landed on main as #25.
+  const stranded = mergeOnRemote('dead-base', 'entry');
+  const landed = mergeOnRemote('main', 'entry');
+  process.env.WARD_GH = writeFakeGh(scratch, `gh-${caseId}`, {
+    responses: {
+      [PR]: { state: 'MERGED', mergeCommit: stranded },
+      [relanded]: { state: 'MERGED', mergeCommit: landed },
+    },
+  });
+
+  let refusal = '';
+  try {
+    await closeTask(ws, 'f0t1', 'delivered');
+  } catch (error) {
+    refusal = (error as Error).message;
+  }
+  expect(refusal).toContain(`ward task pr --unlink f0t1 ${PR}`);
+  expect(existsSync(wtDir)).toBe(true);
+
+  // Following the named remedy is enough: the set that carried the work closes.
+  await removeTaskPr(ws, 'f0t1', PR);
+  const report = await closeTask(ws, 'f0t1', 'delivered');
+  expect(report.task.record.outcome).toBe('delivered');
+  expect(report.task.record.prs).toEqual([relanded]);
+  expect(existsSync(wtDir)).toBe(false);
 });
 
 test('a merge commit that reached the main line closes — verified against the refreshed tip', async () => {
@@ -178,7 +219,7 @@ test('the refusal reaches the CLI as an error exit, like every gate', async () =
   const result = await callWardEnv(['task', 'close', 't1'], ws, { NO_COLOR: '1', WARD_GH: fakeGh });
   expect(result.exitCode).toBe(1);
   expect(result.stderr).toContain('not reachable from origin/main in repos/demo');
-  expect(result.stderr).toContain('Re-land it first');
+  expect(result.stderr).toContain(`ward task pr --unlink f0t1 ${PR}`);
   expect(existsSync(join(ws, wt.path))).toBe(true); // still not torn down
 });
 
