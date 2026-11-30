@@ -124,6 +124,47 @@ test('a history gone on THIS machine records resume-failed instead of a doomed s
   expect(record?.state).toBe('open'); // unresumable is not closed
 });
 
+test('an unresumable session’s refusal names the close, what it still is, and why it may be gone', () => {
+  // design/0110-unresumable-says-how-to-end/ (ward #177): Ward never closes it,
+  // and while it is open a coordinator or a floor's attending is still the
+  // session wsa joins — so the refusal names the close before the fresh start,
+  // and the harness's note names a run that ended before its first message.
+  ward(['session', 'open', '--purpose', 'coordinator']);
+  expect(ward(['project', 'open', 'alpha']).exitCode).toBe(0);
+  ward(['session', 'open', '--floor', '1', '--purpose', 'attending']);
+  ward(['session', 'open', '--floor', '1', '--purpose', 'second']);
+  const table: ReadonlyArray<[string, string[]]> = [
+    [
+      'workspace-1@test',
+      [
+        'still a coordinator wsa joins',
+        'ward session close workspace-1@test, then wsa (or ward session open --purpose TEXT)',
+      ],
+    ],
+    [
+      'f1-1@test',
+      [
+        "still floor 1's attending, the session wsa 1 joins",
+        'ward session close f1-1@test, then wsa 1 (or ward session open --floor 1 --purpose TEXT)',
+      ],
+    ],
+    // A second general floor session is not what wsa 1 joins: no role.
+    [
+      'f1-2@test',
+      ['ward session close f1-2@test, then ward session open --floor 1 --purpose TEXT'],
+    ],
+  ];
+  for (const [id, says] of table) {
+    const refused = ward(['session', 'resume', id]);
+    expect(refused.exitCode, id).toBe(1);
+    const text = refused.stderr.replace(/\s+/g, ' ');
+    expect(text, id).toContain('Ward never closes it for you');
+    expect(text, id).toContain('no transcript until a conversation has its first message');
+    for (const line of says) expect(text, id).toContain(line);
+  }
+  expect(ward(['session', 'resume', 'f1-2@test']).stderr).not.toContain('still');
+});
+
 test('a transcript that is here resumes, whatever machine the record names', () => {
   // Facts beat assumptions: a synced transcript is a history this machine
   // really holds, so the record's machine does not veto it.
