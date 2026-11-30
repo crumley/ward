@@ -8,9 +8,10 @@
 // not installed (CI installs none); src/harness/pi-at-start.ts's own logic is
 // covered without it by test/agent/pi-at-start.test.ts.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { atStartCommandFor } from '../../src/agent/at-start.ts';
 import { PI_AT_START_EXTENSION } from '../../src/harness/pi.ts';
 
 const pi = Bun.which('pi');
@@ -35,6 +36,20 @@ test.skipIf(!real)(
     // Resumed after something changed: the new statement.
     await runPi(['--session', ID, ...flags('printf "standing B"'), '-p', 'third']);
     expect(lastRequest().slice(-2)).toEqual(['third', 'standing B']);
+  },
+);
+
+test.skipIf(!real)(
+  'the command as Ward composes it reaches ward intact, with its stdin closed',
+  async () => {
+    // A stand-in `ward` first on the run's PATH says what it was given.
+    const command = atStartCommandFor(`pi:${ID}`);
+    const ran = await runPi(['--no-session', ...flags(command), '-p', 'hi']);
+    expect(ran.exitCode).toBe(0);
+    expect(lastRequest()).toEqual([
+      'hi',
+      `ward whoami --at-start --launched-as pi:${ID} stdin=closed`,
+    ]);
   },
 );
 
@@ -78,7 +93,7 @@ async function runPi(argv: string[]): Promise<{ exitCode: number; stderr: string
     cwd: join(scratch, 'cwd'),
     env: {
       HOME: join(scratch, 'home'),
-      PATH: `${dirname(node ?? '/usr/bin/node')}:/usr/bin:/bin`,
+      PATH: `${join(scratch, 'bin')}:${dirname(node ?? '/usr/bin/node')}:/usr/bin:/bin`,
       LANG: 'en_US.UTF-8',
       PI_CODING_AGENT_DIR: join(scratch, 'agent'),
       PI_OFFLINE: '1',
@@ -94,7 +109,15 @@ async function runPi(argv: string[]): Promise<{ exitCode: number; stderr: string
 
 beforeAll(() => {
   if (!real) return;
-  for (const dir of ['cwd', 'home', 'agent']) mkdirSync(join(scratch, dir), { recursive: true });
+  for (const dir of ['cwd', 'home', 'agent', 'bin'])
+    mkdirSync(join(scratch, dir), { recursive: true });
+  // Prints its own argv, and whether its stdin is at end of file at once (a
+  // hook's input would be there to read; the extension passes none).
+  writeFileSync(
+    join(scratch, 'bin', 'ward'),
+    '#!/bin/sh\nif read -r line; then s=open; else s=closed; fi\necho "ward $* stdin=$s"\n',
+  );
+  chmodSync(join(scratch, 'bin', 'ward'), 0o755);
   server = Bun.serve({ port: 0, fetch: answer });
   writeFileSync(
     join(scratch, 'agent', 'models.json'),
