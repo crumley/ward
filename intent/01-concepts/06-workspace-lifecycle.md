@@ -195,6 +195,14 @@ drift (no record mentions them). They are reported against what the running Ward
 today, **never repaired and never an error**: by the global-state boundary (below), their worst
 state costs a shortcut.
 
+**Doctor also carries upkeep that has come due.** A floor whose reflection is due, or notes that
+need a dream ([`04-reflection-and-evolution.md`](04-reflection-and-evolution.md), which owns both
+rules), are neither a broken precondition nor drift: nothing is wrong, something is waiting. Doctor
+reports each as a **recommendation naming the step that acts on it, and the workspace stays
+healthy** (why it is never ill health is stated with the rule, in that slice). _Why doctor carries
+it at all:_ doctor is where a human asks what this workspace needs from them, and upkeep that has
+come due is part of the answer — doctor diagnoses **and recommends**.
+
 **What may live outside the workspace.** Ward carries global, machine-level configuration alongside
 workspace-local configuration
 ([`../02-subsystems/07-human-shell.md`](../02-subsystems/07-human-shell.md)). The durable boundary:
@@ -759,8 +767,10 @@ read as an omission rather than a decision.
   removal refused while an open task's worktree stands on the checkout or it carries unrecorded
   work.
 - **Preconditions** — that §3's self-sufficiency is about the **record, not the machine**; the
-  required/optional split that gives `doctor` its subject; and the **global-state boundary**
-  (preferences only; nothing resumption depends on).
+  required/optional split that gives `doctor` its subject; that doctor also carries **upkeep that
+  has come due** as recommendations, never ill health (the rules are
+  [`04-reflection-and-evolution.md`](04-reflection-and-evolution.md)'s); and the **global-state
+  boundary** (preferences only; nothing resumption depends on).
 - **Workspace integrity** — the classes of drift between record and world, and the **repair
   posture** (report all, repair only the local and reversible, gate the rest).
 - **The workspace's own main line** — the **journal** (Ward's bookkeeping landing directly: the
@@ -847,7 +857,11 @@ read as an omission rather than a decision.
   them when no session is attached — a resident background process, or opportunistic work on CLI
   invocation. It bears on this slice because "what is running while I am away?" is a
   workspace-scoped question, and on the store's no-resident-process constraint
-  ([`../02-subsystems/00-metadata-store.md`](../02-subsystems/00-metadata-store.md)).
+  ([`../02-subsystems/00-metadata-store.md`](../02-subsystems/00-metadata-store.md)). (_Settled in
+  part for cadence reflection and dream: nothing fires them; whether one is due is derived whenever
+  a surface is asked, and a human or their agent runs it —
+  [`04-reflection-and-evolution.md`](04-reflection-and-evolution.md). Refresh and rebase, and
+  whether Ward should ever start a reflection itself, remain open._)
 - **Precedence between composed layers.** "Later wins" is well defined for configuration and fuzzy
   for two conflicting instructions sitting in one context window. What an agent should do when the
   human's layer contradicts Ward's, beyond ordering, is unsettled.
