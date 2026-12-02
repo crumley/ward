@@ -1,6 +1,7 @@
 // Doctor: machine preconditions everywhere, record↔world integrity inside a
 // workspace. Report-only — it never repairs
 // (intent/01-concepts/06-workspace-lifecycle.md, the repair posture).
+
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -73,6 +74,7 @@ import { CADENCE_FORMAT_LEVEL, cadenceClause } from './cadence.ts';
 import { checkoutLabel, resolveCheckout, unboundMessage } from './checkouts.ts';
 import { type CommandKind, unknownPlaceholders } from './commands.ts';
 import { type WaitingFloor, waitedFor, waitingHandOffs } from './dispatch.ts';
+import { type DreamDue, dreamDue } from './dream.ts';
 import { identityClashes } from './floor-identity.ts';
 import { carriesManifest, floorManifestPaths } from './floor-manifest.ts';
 import { orphanFloorDirs, staleViews, strayOutsideLinks } from './floor-move.ts';
@@ -852,6 +854,7 @@ async function workspaceChecks(
   findings.push(...(await briefFindings(root)));
   findings.push(...(await handOffFindings(root)));
   findings.push(...(await reflectionDueFindings(root, now)));
+  findings.push(...(await dreamDueFindings(root, now)));
 
   // The agent configuration, resolved from the record just validated above
   // and the global config already read — never from a second read of either.
@@ -984,6 +987,39 @@ async function handOffFindings(root: string): Promise<Finding[]> {
         `ward session open --task ${first?.address ?? 'ADDRESS'}`,
     };
   });
+}
+
+/**
+ * Whether the floors' notes are due a dream (design/0114-dream/): one line,
+ * a warning with the command to run when they are, and never an error —
+ * untidy notes are not ill health, and the workspace stays healthy. Silent
+ * while a dream is open or the cadence is off, and when it cannot be read.
+ */
+async function dreamDueFindings(root: string, now: Date): Promise<Finding[]> {
+  let due: DreamDue | undefined;
+  try {
+    due = await dreamDue(root, now);
+  } catch {
+    return []; // a record that will not read is its own finding elsewhere
+  }
+  if (due === undefined) return [];
+  const reasons = [
+    ...due.over.map(
+      (floor) => `floor ${floor.floor}'s notes are ${floor.bytes} bytes, past the size`,
+    ),
+    ...(due.days === undefined
+      ? []
+      : [
+          `${due.days} days since ${due.since === undefined ? 'the workspace began' : 'the last dream of every floor'}, and the notes have changed since`,
+        ]),
+  ];
+  return [
+    {
+      check: 'dream due',
+      severity: 'warn',
+      message: `the notes are due a dream: ${reasons.join('; ')} — read what there is with ward dream packet, then: ${due.command}`,
+    },
+  ];
 }
 
 /**

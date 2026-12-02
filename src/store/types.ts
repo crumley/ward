@@ -48,6 +48,27 @@ export const cadenceSchema = z.object({
 });
 export type CadenceRecord = z.infer<typeof cadenceSchema>;
 
+/**
+ * When the notes are due a dream (design/0114-dream/): `bytes`, the size a
+ * floor's notes reach, and `days` since the last dream of every floor. Kept on
+ * the workspace record alone: a dream is the workspace's, not a floor's.
+ */
+export const dreamCadenceSchema = z.object({
+  bytes: cadenceRuleSchema.optional(),
+  days: cadenceRuleSchema.optional(),
+});
+export type DreamCadenceRecord = z.infer<typeof dreamCadenceSchema>;
+
+/**
+ * The workspace record's cadence block: the routines' parts a floor may
+ * override, and the dream's part (design/0114-dream/), which only the
+ * workspace carries. Guarded by format level 8.
+ */
+export const workspaceCadenceSchema = cadenceSchema.extend({
+  dream: dreamCadenceSchema.optional(),
+});
+export type WorkspaceCadenceRecord = z.infer<typeof workspaceCadenceSchema>;
+
 export const workspaceRecordSchema = z.object({
   type: z.literal('workspace'),
   name: z.string().min(1),
@@ -84,7 +105,7 @@ export const workspaceRecordSchema = z.object({
    * cadence is about the floors, which travel, and not about the computer.
    * Written only by `ward reflection cadence`; absent means Ward's defaults.
    */
-  cadence: cadenceSchema.optional(),
+  cadence: workspaceCadenceSchema.optional(),
   /**
    * The workspace's immutable id (design/0054-workspace-id/;
    * intent/01-concepts/00-domain-model.md, Identity): minted once by
@@ -293,8 +314,12 @@ export const taskSchema = z.object({
    * carry one floor's reflection to the gated merge. A Ward from before that
    * entry rejects the value, which is why the workspace format moved with it
    * (src/store/format.ts, level 2).
+   *
+   * `dream` (design/0114-dream/) marks the task Ward opened to carry one
+   * dream, the tidying of the floors' notes, to the gated merge. An older Ward
+   * rejects the value, which is why it rides a format level (level 8).
    */
-  stewardship: z.enum(['upgrade', 'reflection']).optional(),
+  stewardship: z.enum(['upgrade', 'reflection', 'dream']).optional(),
   /**
    * The floor a reflection task reflects on (design/0069-floor-reflection/):
    * written with `stewardship: reflection` and only with it. The task itself
@@ -303,6 +328,12 @@ export const taskSchema = z.object({
    * "is a reflection of floor N already open?" a question the record answers.
    */
   reflects: z.number().int().nonnegative().optional(),
+  /**
+   * The one floor a dream task tidies (design/0114-dream/): written with
+   * `stewardship: dream` and only with it, and only when the dream was opened
+   * focused on a floor. Absent, the dream tidies every floor's notes.
+   */
+  focus: z.number().int().nonnegative().optional(),
   /**
    * The registered repositories this task touches
    * (design/0037-repo-floor-affinity/), recorded at open from `--repo NAME`.
@@ -718,6 +749,42 @@ export function reflectionRecordType(
     relPath: `${projectDir}/reflections/${number}.md`,
     schema: reflectionSchema,
   };
+}
+
+/**
+ * One dream (design/0114-dream/): the tidying of the floors' notes in one
+ * pass, proposed on a stewardship branch. Written by `ward dream record` into
+ * the dream's worktree, so it reaches the main line only with the gated
+ * merge; its body is the dreaming agent's summary, which gives the reason for
+ * every note it retired.
+ *
+ * It is no cursor of anything a reflection reads: it names no task and no
+ * session, and a floor's reflections never read it. Its one reader is the
+ * `dream due` finding, which asks when the last dream of every floor landed.
+ */
+export const dreamSchema = z.object({
+  type: z.literal('dream'),
+  /** The workspace's Nth dream, from 1: the file's name. */
+  number: z.number().int().positive(),
+  /** The stewardship task that carried it, by its record directory. */
+  task: z.string().min(1),
+  /** The recorded session that wrote it, when the caller declared one. */
+  session: z.string().min(1).optional(),
+  /**
+   * The floor it was focused on, as numbered when it was recorded — absent
+   * when it tidied every floor. A quotation: a later renumber leaves it.
+   */
+  focus: z.number().int().nonnegative().optional(),
+  /** When the previous dream was recorded; absent on the first. */
+  from: z.string().min(1).optional(),
+  /** When this one was recorded. */
+  through: z.string().min(1),
+});
+export type DreamRecord = z.infer<typeof dreamSchema>;
+
+/** The workspace's dreams live on the ground floor: `projects/0-workspace/dreams/<n>.md`. */
+export function dreamRecordType(groundDir: string, number: number): DocumentType<DreamRecord> {
+  return { name: 'dream', relPath: `${groundDir}/dreams/${number}.md`, schema: dreamSchema };
 }
 
 export const baselinesSchema = z.object({

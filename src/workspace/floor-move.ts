@@ -686,6 +686,8 @@ async function moveRecords(
  *   hand-off is this floor's only when its sending session is.
  * - `reflects` on the ground floor's reflection tasks of this floor — on a
  *   shared number, only those this floor's reflections name.
+ * - `focus` on an open dream task focused on this floor, when the number was
+ *   this floor's alone.
  *
  * Quotations of what was said at the time — a hand-off's `task`, a brief's
  * `for`, the trail's old `task-named` events — are left as they were. No
@@ -770,6 +772,21 @@ async function renumberRecords(
     const current = await readDocument(root, type);
     await writeDocument(root, type, {
       data: { ...current.data, reflects: toFloor },
+      body: current.body,
+    });
+    written.push(type.relPath);
+  }
+
+  // An open dream focused on this floor (design/0114-dream/) follows it; on a
+  // shared number nothing says which floor it meant, so it is left as it is.
+  // A landed dream's `focus` is a quotation and stays as it was said.
+  for (const task of everyone) {
+    if (collided || task.record.state === 'closed') continue;
+    if (task.record.stewardship !== 'dream' || task.record.focus !== fromFloor) continue;
+    const type = taskRecordType(task.dir);
+    const current = await readDocument(root, type);
+    await writeDocument(root, type, {
+      data: { ...current.data, focus: toFloor },
       body: current.body,
     });
     written.push(type.relPath);

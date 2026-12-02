@@ -398,6 +398,20 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   say what you could not read, and quote no transcript in it. Landing is the human's act —
   \`ward workspace merge BRANCH --preview\`, then the merge. Left unmerged, nothing has changed, and
   the floor's next reflection covers the same work.
+- **Dream to tidy the notes across the workspace.** Where a reflection reads finished work, a
+  dream reads the notes themselves: every floor's in one pass, since a duplicate or a note filed on
+  the wrong floor shows only with both floors in view, or one floor's and the ground floor's with
+  \`--floor N\`. \`ward dream packet\` lists each floor's notes with their size, their count and the
+  dates they span, and the repositories each floor claims; \`ward dream open\` opens the dream: a
+  ground-floor task and a worktree of the workspace's own repository. In that worktree and nowhere
+  else, edit the notes: retire a note that is no longer true, merge notes that say one thing, move a
+  note to the floor (or the ground floor) where it belongs, and shorten what can be said shorter.
+  To decide whether what a note describes still exists, read the code in the repository's canonical
+  checkout, and change nothing there. \`ward dream record FILE\` takes your summary, which gives the
+  reason for every note you retired, writes the dream record and commits the branch; after review,
+  run it again with no FILE to commit your revisions. A dream never moves a floor's reflection
+  cursor. Landing is the human's merge, as a reflection's is. \`ward doctor\` says when the notes
+  are due one, and \`ward dream cadence\` shows or sets when that is.
 - **Name the task explicitly.** Deriving the task from the working directory is a human
   affordance; a declared agent is refused it and passes the **full address** (\`f3t22\`) on every
   task-addressed verb, read from \`address\` in \`--json\` (\`ward task list --json\` says what
@@ -486,6 +500,10 @@ the task's sessions, commits, and pull requests, which already carry it.
   directly, and reaches this file only when the human merges it. A lesson true of one of the
   floor's repositories goes into that repository as well, as a task and pull request on this floor,
   so every agent working there meets it and not only this floor's sessions.
+- **A dream tidies the notes of every floor at once.** \`ward dream open\` gives the same kind of
+  worktree, with every floor's notes in it: a note that belongs on another floor is moved there, a
+  duplicate is merged and a note that stopped being true is retired, and nothing reaches this file
+  until the human merges it.
 
 The notes follow. A harness that expands imports loads them from the next line; any other harness
 reads that line as a pointer to \`notes.md\` beside this file.

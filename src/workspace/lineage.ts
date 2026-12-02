@@ -478,8 +478,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '8ab7b2bcda75b44848f32253cde75d15e1a46ced72209357c2e46354ec751445',
         era: 'design 0106 (whoami at start)',
       },
-      // Current since design 0108: a pi session is shown it too, by an
-      // extension passed with the run.
+      // design 0108 — a pi session is shown it too, by an extension passed
+      // with the run.
+      {
+        sha256: '2d82b22fa48011f24e52354470d98824109da9052d53740c118ef38f9a25a127',
+        era: 'design 0108 (pi start statement)',
+      },
+      // Current since design 0114: a dream tidies the notes across the
+      // workspace, beside reflection.
     ],
   },
 ];

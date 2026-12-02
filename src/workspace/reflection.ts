@@ -156,6 +156,14 @@ async function readCursor(root: string, projectDir: string, except?: string): Pr
 }
 
 /**
+ * The stewardship acts that tend the notes themselves: a reflection's own
+ * vehicle, and a dream's (design/0114-dream/). Neither is finished work on the
+ * ground floor for a reflection to read; counted, each would leave one more
+ * task for the next reflection of the ground floor to cover.
+ */
+const OWN_ACTS: ReadonlySet<string> = new Set(['reflection', 'dream']);
+
+/**
  * The floor's closed tasks no reflection in this tree has covered, oldest
  * close first. A reflection's own vehicle is left out: it is the act of
  * reflecting, and counting it would have every reflection leave one more task
@@ -171,7 +179,7 @@ function unreflected(
       (task) =>
         task.dir.startsWith(`${project.dir}/tasks/`) &&
         task.record.state === 'closed' &&
-        task.record.stewardship !== 'reflection' &&
+        !OWN_ACTS.has(task.record.stewardship ?? '') &&
         !cursor.covered.has(task.dir),
     )
     .sort((a, b) => (a.record.closedAt ?? '').localeCompare(b.record.closedAt ?? ''));
@@ -811,22 +819,8 @@ export async function recordReflection(
     const number = own?.record.number ?? (last?.record.number ?? 0) + 1;
     const type = reflectionRecordType(project.dir, number);
 
-    // What the branch holds beyond the main line, committed or not — checked
-    // against the short list before a byte is written.
-    const mainLine = resolveWorkspaceMainLine(root);
-    const base = gitOrThrow(copy, 'merge-base', mainLine, 'HEAD').stdout.trim();
-    const touched = changedSince(copy, base);
     const editable = editablePaths(project);
-    const foreign = touched.filter((path) => path !== type.relPath && !editable.includes(path));
-    if (foreign.length > 0) {
-      throw new WardError(
-        `the reflection branch changes ${foreign.join(', ')} — a reflection may change only ` +
-          `${editable.join(' and ')}; nothing was recorded. Take the other changes off the ` +
-          `branch (in ${worktree.path}), or carry them in a task of their own`,
-      );
-    }
-    const changed = touched.filter((path) => editable.includes(path));
-    const dirty = changedSince(copy, 'HEAD').filter((path) => editable.includes(path));
+    const { changed, dirty } = branchProposal(root, worktree, type.relPath, editable, 'reflection');
     // The deliveries (design/0101-reflection-repository-deliveries/): what an
     // earlier recording of this vehicle named, and what this call adds. Read
     // from the workspace, where the tasks were opened after the copy was cut.
@@ -845,7 +839,10 @@ export async function recordReflection(
       path: type.relPath,
       changed,
       deliveries: deliveries.map((delivery) => deliveryFacts(delivery.task, everyone)),
-      remaining: afterRecording(floor, worktree, address, editable),
+      remaining: afterRecording(worktree, address, editable, {
+        revise: `ward reflection record ${floor}`,
+        declined: 'the floor stays unreflected',
+      }),
     };
 
     if (summary === undefined && own !== undefined) {
@@ -986,14 +983,50 @@ function deliveryFacts(dir: string, everyone: readonly FoundTask[]): DeliverySta
   };
 }
 
-/** A summary as given, trimmed, or a refusal saying what is wrong with it. */
-function checkedSummary(input: string): string {
+/**
+ * What a stewardship branch proposes beyond the main line, committed or not,
+ * checked against the short list of files its act may change before a byte is
+ * written: a reflection's, and a dream's (design/0114-dream/), which shares
+ * the rule. `record` is the act's own record, which the verb writes. Returns
+ * the listed files the branch changes, and those of them not yet committed.
+ */
+export function branchProposal(
+  root: string,
+  worktree: WorktreeRecord,
+  record: string,
+  editable: readonly string[],
+  act: 'reflection' | 'dream',
+): { changed: string[]; dirty: string[] } {
+  const copy = worktreeDir(root, worktree);
+  const mainLine = resolveWorkspaceMainLine(root);
+  const base = gitOrThrow(copy, 'merge-base', mainLine, 'HEAD').stdout.trim();
+  const touched = changedSince(copy, base);
+  const foreign = touched.filter((path) => path !== record && !editable.includes(path));
+  if (foreign.length > 0) {
+    throw new WardError(
+      `the ${act} branch changes ${foreign.join(', ')} — a ${act} may change only ` +
+        `${spoken(editable)}; nothing was recorded. Take the other changes off the ` +
+        `branch (in ${worktree.path}), or carry them in a task of their own`,
+    );
+  }
+  return {
+    changed: touched.filter((path) => editable.includes(path)),
+    dirty: changedSince(copy, 'HEAD').filter((path) => editable.includes(path)),
+  };
+}
+
+/**
+ * A summary as given, trimmed, or a refusal saying what is wrong with it. A
+ * dream's summary (design/0114-dream/) is held to the same bound, for the
+ * same reason.
+ */
+export function checkedSummary(input: string, act: 'reflection' | 'dream' = 'reflection'): string {
   const summary = input.trim();
-  if (summary === '') throw new WardError('a reflection needs a summary — the file is empty');
+  if (summary === '') throw new WardError(`a ${act} needs a summary — the file is empty`);
   const size = Buffer.byteLength(summary, 'utf8');
   if (size > REFLECTION_SUMMARY_LIMIT) {
     throw new WardError(
-      `the summary is ${size} bytes and a reflection's summary holds at most ` +
+      `the summary is ${size} bytes and a ${act}'s summary holds at most ` +
         `${REFLECTION_SUMMARY_LIMIT} — it is the distilled result, committed to the record; ` +
         'quote no transcript in it, and put durable facts in the notes instead',
     );
@@ -1010,12 +1043,14 @@ function checkedSummary(input: string): string {
  * What is left once a reflection is on its branch. Review comes first, and a
  * review that asks for changes is answered on the branch: the notes edited in
  * the worktree, then `record` again with no summary (design/0098-reflection-revision/).
+ * A dream's branch (design/0114-dream/) is left with the same acts: `revise`
+ * is its own record verb, and `declined` says what an unmerged one leaves.
  */
-function afterRecording(
-  floor: number,
+export function afterRecording(
   worktree: WorktreeRecord,
   address: string,
   editable: readonly string[],
+  act: { readonly revise: string; readonly declined: string },
 ): ReflectionAct[] {
   return [
     {
@@ -1026,10 +1061,10 @@ function afterRecording(
     {
       step: 'revise',
       detail:
-        `answer the review on the branch: edit ${editable.join(' and ')} in ${worktree.path}, ` +
+        `answer the review on the branch: edit ${spoken(editable)} in ${worktree.path}, ` +
         'then record again with no FILE — the record stays as written and the revision is ' +
         'committed beside it',
-      command: `ward reflection record ${floor}`,
+      command: act.revise,
     },
     {
       step: 'merge',
@@ -1043,10 +1078,17 @@ function afterRecording(
     },
     {
       step: 'decline',
-      detail: 'or leave it unmerged: the floor stays unreflected and nothing else changes',
+      detail: `or leave it unmerged: ${act.declined} and nothing else changes`,
       command: `ward task close ${address} --outcome abandoned`,
     },
   ];
+}
+
+/** A list as a sentence says it: `a`, `a and b`, `a, b and c`. */
+function spoken(items: readonly string[]): string {
+  return items.length <= 2
+    ? items.join(' and ')
+    : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
 /** The reflection this vehicle already recorded in its copy, if it has. */
@@ -1062,7 +1104,7 @@ async function ownRecord(
  * Every path that differs from `base` in the worktree at `dir`: committed
  * since, staged, unstaged, or untracked. A rename counts as both its paths.
  */
-function changedSince(dir: string, base: string): string[] {
+export function changedSince(dir: string, base: string): string[] {
   const committed = gitOrThrow(dir, 'diff', '--name-only', '--no-renames', '-z', base, 'HEAD');
   const working = gitOrThrow(dir, 'status', '--porcelain', '--no-renames', '-z', '-uall');
   const paths = new Set<string>(committed.stdout.split('\0').filter((path) => path !== ''));
@@ -1072,7 +1114,7 @@ function changedSince(dir: string, base: string): string[] {
   return [...paths].sort();
 }
 
-async function recordedSession(root: string, id: string): Promise<string | undefined> {
+export async function recordedSession(root: string, id: string): Promise<string | undefined> {
   try {
     return (await findSession(root, id)).record.id;
   } catch (error) {

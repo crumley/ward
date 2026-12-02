@@ -16,7 +16,7 @@ import {
 } from '../../src/cli/schema.ts';
 import { WardError } from '../../src/errors.ts';
 import { readDocument, writeDocument } from '../../src/store/document.ts';
-import { readFormat } from '../../src/store/format.ts';
+import { FORMAT_LEVEL, readFormat } from '../../src/store/format.ts';
 import { projectRecordType, taskRecordType } from '../../src/store/types.ts';
 import { type CadenceRequest, reflectionCadence } from '../../src/workspace/cadence.ts';
 import { runDoctor } from '../../src/workspace/doctor.ts';
@@ -316,7 +316,7 @@ test('below format 7 the rule is what it always was, until the upgrade', async (
 
   const upgraded = await callWard(['workspace', 'upgrade'], ws);
   expect([upgraded.exitCode, upgraded.stderr]).toEqual([0, '']);
-  expect(readFormat(ws)).toEqual({ state: 'level', level: 7 });
+  expect(readFormat(ws)).toEqual({ state: 'level', level: FORMAT_LEVEL });
   const now = { 1: ['days'], 2: ['tasks', 'days'] };
   expect(await surfaces()).toEqual({ doctor: now, status: now, close: now });
 });

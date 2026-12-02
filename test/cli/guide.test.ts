@@ -149,7 +149,7 @@ test('the top-level help lists every command once, under the purpose it serves',
   ]);
   expect(sections).toEqual([
     ['Where things stand', ['status', 'whoami', 'doctor', 'search', 'context']],
-    ['Work', ['project', 'task', 'worktree', 'reflection']],
+    ['Work', ['project', 'task', 'worktree', 'reflection', 'dream']],
     ['Sessions', ['session']],
     ['The workspace', ['workspace', 'repo', 'shell']],
     ['Reference', ['guide', 'schema']],

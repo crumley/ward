@@ -10,9 +10,10 @@
 // any collection another tool keeps there are never read or written. Keyword
 // mode loads no model, so nothing is downloaded either.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { searchShape } from '../../src/cli/schema.ts';
+import { gitOrThrow } from '../../src/workspace/git.ts';
 import { applyGitTestEnv, callWard, callWardEnv, makeTempDir, removeDir } from '../helpers.ts';
 import { preparedWorkspace } from '../prepared.ts';
 
@@ -80,4 +81,53 @@ describe.skipIf(QMD === null)('ward search, on a real qmd with a scratch index',
       'projects/1-alpha/tasks/t1-feature/brief.md',
     ]);
   });
+
+  // design/0114-dream/: a dream's tidying reaches search through the merge
+  // alone — the refresh before every search reads the record as it stands.
+  test("after a dream's merge, the rewritten note is found and the retired one is not", async () => {
+    const ok = async (argv: string[]) => {
+      const result = await callWard(argv, ws);
+      if (result.exitCode !== 0) throw new Error(`${argv.join(' ')}: ${result.stderr}`);
+      return result;
+    };
+    // The mask fixtures above were written straight into the tree; the merge
+    // lands on a clean root only, so they are put aside first.
+    gitOrThrow(ws, 'stash', '--include-untracked');
+    await ok(['project', 'note', '1', 'the trellis is cedar']);
+    const hits = async (term: string) => {
+      const parsed = searchShape.parse(
+        JSON.parse((await callWardEnv(['search', term, '--json'], ws, env)).stdout),
+      );
+      if (parsed.mode !== 'qmd') throw new Error('expected qmd mode');
+      return parsed.hits.map((hit) => [hit.kind, hit.path]);
+    };
+    expect(await hits('cedar')).toEqual([['notes', 'projects/1-alpha/notes.md']]);
+
+    // The dream: retire the quillwort note, rewrite the trellis note.
+    await ok(['dream', 'open']);
+    const notes = join(ws, 'floors/0-workspace/f0t1-steward-dream/projects/1-alpha/notes.md');
+    const text = readFileSync(notes, 'utf8')
+      .split('\n')
+      .filter((line) => !line.includes('quillwort'))
+      .join('\n')
+      .replace('the trellis is cedar', 'the trellis was rebuilt in larch');
+    writeFileSync(notes, text);
+    writeFileSync(
+      join(scratch, 'dream.md'),
+      'Retired one note that no longer held (snapdragon).\n',
+    );
+    await ok(['dream', 'record', join(scratch, 'dream.md')]);
+    // Unmerged, nothing has changed: search still reads the main line.
+    expect(await hits('larch')).toEqual([]);
+    expect(await hits('cedar')).toEqual([['notes', 'projects/1-alpha/notes.md']]);
+
+    await ok(['workspace', 'merge', 'steward/dream']);
+    // No step between the merge and the search.
+    expect(await hits('larch')).toEqual([['notes', 'projects/1-alpha/notes.md']]);
+    expect(await hits('cedar')).toEqual([]);
+    expect(await hits('quillwort')).toEqual([
+      ['brief', 'projects/1-alpha/tasks/t1-feature/brief.md'],
+    ]);
+    expect(await hits('snapdragon')).toEqual([['dream', 'projects/0-workspace/dreams/1.md']]);
+  }, 60_000);
 });
