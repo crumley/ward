@@ -606,9 +606,12 @@ test('task close says when a floor has enough unreflected work, and never before
   const doc = taskCloseShape.parse(
     await json(['task', 'close', `f1t${next}`, '--outcome', 'abandoned', '--json']),
   );
-  expect(doc.reflection).toEqual({
+  expect(doc.reflection).toMatchObject({
     floor: 1,
     unreflected: REFLECTION_HINT_THRESHOLD + 1,
+    reasons: ['tasks'],
+    oldestDays: 0,
+    cadence: { tasks: { value: 5, from: 'default' }, days: { value: 14, from: 'default' } },
     command: 'ward reflection packet 1',
   });
 

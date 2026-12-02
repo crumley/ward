@@ -30,6 +30,7 @@ import {
   taskFloor,
 } from './address.ts';
 import { type BriefStanding, briefPath, readBrief } from './briefs.ts';
+import { readCadenceContext } from './cadence.ts';
 import {
   type DispatchFilter,
   type DispatchStanding,
@@ -40,7 +41,7 @@ import {
 import { recordedWorkspaceId } from './identity.ts';
 import { type NextStep, nextStep, prAttention } from './next.ts';
 import { type FoundProject, readProjects } from './projects.ts';
-import { unreflectedCount } from './reflection.ts';
+import { type ReflectionDue, reflectionDue, unreflectedCount } from './reflection.ts';
 import { listRepositories } from './repos.ts';
 import { ambiguous, type FoundTask, readTasks } from './scan.ts';
 import { readAllSessions, readSessions, workingTaskOf } from './sessions.ts';
@@ -319,6 +320,15 @@ export interface ProjectStatus {
    * not the window: settled work drops off the glance and is still unread.
    */
   readonly unreflected: number;
+  /**
+   * Present when the floor is due a reflection (design/0113-reflection-due/):
+   * the same answer doctor and the task-close line give.
+   */
+  readonly reflectionDue?: ReflectionDue;
+}
+
+function dueField(due: ReflectionDue | undefined): { reflectionDue?: ReflectionDue } {
+  return due === undefined ? {} : { reflectionDue: due };
 }
 
 /**
@@ -421,6 +431,12 @@ export interface StatusReport {
 export interface StatusOptions {
   /** Lift the settled-work window: show every task and every floor (0036). */
   readonly all?: boolean;
+  /**
+   * The moment the report is taken at — whether a floor is due a reflection
+   * depends on it (design/0113-reflection-due/). The clock when absent; a
+   * test fixes it.
+   */
+  readonly now?: Date;
 }
 
 /**
@@ -438,7 +454,9 @@ export async function statusReport(
   const projects = await readProjects(root);
   const repositories = await listRepositories(root);
   const probe = await probeForge(openPrUrls(tasks.map((task) => task.record)));
-  const now = Date.now();
+  const at = options.now ?? new Date();
+  const now = at.getTime();
+  const cadence = await readCadenceContext(root);
 
   // Which open sessions are their floor's attendings (design/0089-floor-attending/):
   // derived over every scope at once, since the coordinator, floor 0's
@@ -487,6 +505,7 @@ export async function statusReport(
       derived,
       sessions,
       unreflected: await unreflectedCount(root, project, tasks),
+      ...dueField(await reflectionDue(root, project, tasks, at, cadence)),
       tasks: glanceOrder(
         await taskStatuses(root, shown, probe, tasks),
         (status) => status.task.state,

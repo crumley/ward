@@ -39,11 +39,22 @@ import {
   taskAddress,
 } from './address.ts';
 import { briefPath } from './briefs.ts';
+import {
+  type CadenceContext,
+  cadenceOff,
+  type DueReason,
+  judgeReflection,
+  REFLECTION_DEFAULTS,
+  type ReflectionCadence,
+  readCadenceContext,
+  resolveReflectionCadence,
+} from './cadence.ts';
 import { carriesManifest, floorManifestPaths } from './floor-manifest.ts';
 import { gitOrThrow } from './git.ts';
 import {
   type FoundProject,
   GROUND_FLOOR_DIR,
+  readProjects,
   requireGroundFloor,
   resolveProject,
 } from './projects.ts';
@@ -62,12 +73,10 @@ import { createWorkspaceWorktree, readTaskWorktrees, worktreeDir } from './workt
 
 /**
  * How many closed tasks a floor holds, covered by no reflection, before Ward
- * mentions it at a task close and in `ward status`. Below it the mention
- * would arrive at nearly every close and stop being read; a handful of
- * finished tasks is also the least a floor-level reflection can say anything
- * general about.
+ * says it is due — the default count, and the whole rule in a workspace below
+ * the cadence's format level (design/0113-reflection-due/, src/workspace/cadence.ts).
  */
-export const REFLECTION_HINT_THRESHOLD = 5;
+export const REFLECTION_HINT_THRESHOLD = REFLECTION_DEFAULTS.tasks;
 
 /**
  * The most a reflection's summary may hold, in bytes. A summary is the
@@ -1072,29 +1081,107 @@ async function recordedSession(root: string, id: string): Promise<string | undef
   }
 }
 
-// -- the hint ---------------------------------------------------------------
+// -- reflection due (design/0113-reflection-due/) ---------------------------
 
-export interface ReflectionHint {
+/**
+ * A floor that is due a reflection, and why. The one answer `ward doctor`,
+ * `ward status` and `ward task close` each word in their own way.
+ */
+export interface ReflectionDue {
   readonly floor: number;
   /** Closed tasks on the floor no landed reflection has covered. */
   readonly unreflected: number;
+  /** The rules met: `tasks` (the count) and/or `days` (the oldest one's age). */
+  readonly reasons: readonly DueReason[];
+  /** The oldest uncovered task's recorded close, and whole days since it. */
+  readonly oldestClosedAt?: string;
+  readonly oldestDays?: number;
+  /** The cadence the floor was judged by, each key with the level that set it. */
+  readonly cadence: ReflectionCadence;
   readonly command: string;
 }
 
+/** The answer under the name the close report has always carried. */
+export type ReflectionHint = ReflectionDue;
+
 /**
- * The one line `ward task close` adds when the closed task's floor has
- * finished work waiting on a reflection: present from the threshold up, and
- * absent while the floor's reflection is already open — the human has been
- * told, and the branch is the reminder. Never a prompt and never a gate.
+ * Whether a floor is due a reflection, at `now`: THE one function every
+ * surface asks. Nothing is due on a closed floor, on a floor whose cadence is
+ * off, or while the floor's reflection is already open — the human has been
+ * told, and the branch is the reminder. Otherwise the cadence's rule decides
+ * (`judgeReflection`). `tasks` is the caller's own read of the workspace and
+ * `context` its read of the workspace record, so a listing of every floor
+ * reads each once.
+ */
+export async function reflectionDue(
+  root: string,
+  project: FoundProject,
+  tasks: readonly FoundTask[],
+  now: Date = new Date(),
+  context?: CadenceContext,
+): Promise<ReflectionDue | undefined> {
+  if (project.record.state === 'closed') return undefined;
+  const { level, workspace } = context ?? (await readCadenceContext(root));
+  const cadence = resolveReflectionCadence(level, workspace, project.record.cadence?.reflection);
+  if (cadenceOff(cadence)) return undefined;
+  const uncovered = unreflected(project, tasks, await readCursor(root, project.dir));
+  const verdict = judgeReflection(
+    cadence,
+    uncovered.map((task) =>
+      task.record.closedAt === undefined ? {} : { closedAt: task.record.closedAt },
+    ),
+    now,
+  );
+  if (!verdict.due) return undefined;
+  const floor = project.record.floor;
+  if ((await findOpenReflection(root, floor, tasks)) !== undefined) return undefined;
+  return {
+    floor,
+    unreflected: verdict.unreflected,
+    reasons: verdict.reasons,
+    ...(verdict.oldestClosedAt === undefined ? {} : { oldestClosedAt: verdict.oldestClosedAt }),
+    ...(verdict.oldestDays === undefined ? {} : { oldestDays: verdict.oldestDays }),
+    cadence,
+    command: `ward reflection packet ${floor}`,
+  };
+}
+
+/** Every floor due a reflection, lowest floor first — what doctor reports. */
+export async function reflectionsDue(
+  root: string,
+  now: Date = new Date(),
+): Promise<ReflectionDue[]> {
+  const context = await readCadenceContext(root);
+  const tasks = await readTasks(root);
+  const due: ReflectionDue[] = [];
+  for (const project of await readProjects(root)) {
+    const found = await reflectionDue(root, project, tasks, now, context);
+    if (found !== undefined) due.push(found);
+  }
+  return due;
+}
+
+/**
+ * The one line `ward task close` adds when the closed task's floor is due a
+ * reflection (`reflectionDue`). Never a prompt and never a gate.
  */
 export async function reflectionHint(
   root: string,
   floor: number,
+  now: Date = new Date(),
 ): Promise<ReflectionHint | undefined> {
-  const project = await resolveProject(root, floor);
-  const tasks = await readTasks(root);
-  const count = await unreflectedCount(root, project, tasks);
-  if (count < REFLECTION_HINT_THRESHOLD) return undefined;
-  if ((await findOpenReflection(root, floor, tasks)) !== undefined) return undefined;
-  return { floor, unreflected: count, command: `ward reflection packet ${floor}` };
+  return reflectionDue(root, await resolveProject(root, floor), await readTasks(root), now);
+}
+
+/**
+ * What makes a floor due, in words every surface shares: the count, and the
+ * oldest one's age when the time rule is what fired.
+ */
+export function dueClause(due: ReflectionDue): string {
+  const count = `${due.unreflected} closed task${due.unreflected === 1 ? '' : 's'}`;
+  const age =
+    due.reasons.includes('days') && due.oldestDays !== undefined
+      ? `, the oldest closed ${due.oldestDays} day${due.oldestDays === 1 ? '' : 's'} ago`
+      : '';
+  return `${count} no reflection has covered${age}`;
 }

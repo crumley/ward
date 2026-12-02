@@ -36,6 +36,7 @@ import type { FloorColor } from '../theme/palette.ts';
 import { taskAddress } from '../workspace/address.ts';
 import type { ClaimReport, ReleaseReport } from '../workspace/affinity.ts';
 import type { BriefReport } from '../workspace/briefs.ts';
+import type { CadenceReport, ReflectionCadence } from '../workspace/cadence.ts';
 import type { ContextChain } from '../workspace/context.ts';
 import type { StepReport } from '../workspace/converge.ts';
 import type { CreateReport } from '../workspace/create.ts';
@@ -52,6 +53,7 @@ import {
 } from '../workspace/guide.ts';
 import type { FloorNoteReport } from '../workspace/projects.ts';
 import type {
+  ReflectionDue,
   ReflectionHint,
   ReflectionOpenReport,
   ReflectionPacket,
@@ -90,6 +92,8 @@ import type {
   ProjectOpenShape,
   ProjectRenameShape,
   ProjectRenumberShape,
+  ReflectionCadenceReportShape,
+  ReflectionDueShape,
   RepoAddShape,
   RepoListShape,
   RepoPathShape,
@@ -307,6 +311,9 @@ export function statusJson(report: StatusReport): StatusShape {
       sessions: project.sessions.map(statusSessionJson),
       tasks: project.tasks.map(statusTaskJson),
       unreflected: project.unreflected,
+      ...(project.reflectionDue === undefined
+        ? {}
+        : { reflectionDue: reflectionDueJson(project.reflectionDue) }),
     })),
     bareTasks: report.bareTasks.map(statusTaskJson),
     hidden: {
@@ -868,15 +875,42 @@ export function taskCloseJson(report: CloseReport, hint?: ReflectionHint): TaskC
     task: taskMutationJson(report.task.record, taskAddress(report.task)),
     outcome: report.outcome,
     steps: report.steps.map((step) => ({ step: step.step, detail: step.detail })),
-    ...(hint === undefined
-      ? {}
-      : {
-          reflection: {
-            floor: hint.floor,
-            unreflected: hint.unreflected,
-            command: hint.command,
-          },
-        }),
+    ...(hint === undefined ? {} : { reflection: reflectionDueJson(hint) }),
+  };
+}
+
+/** A floor due a reflection (design/0113-reflection-due/), as status and task close carry it. */
+export function reflectionDueJson(due: ReflectionDue): ReflectionDueShape {
+  return {
+    floor: due.floor,
+    unreflected: due.unreflected,
+    reasons: [...due.reasons],
+    ...(due.oldestClosedAt === undefined ? {} : { oldestClosedAt: due.oldestClosedAt }),
+    ...(due.oldestDays === undefined ? {} : { oldestDays: due.oldestDays }),
+    cadence: cadenceJson(due.cadence),
+    command: due.command,
+  };
+}
+
+function cadenceJson(cadence: ReflectionCadence): ReflectionDueShape['cadence'] {
+  return {
+    tasks: { value: cadence.tasks.value, from: cadence.tasks.from },
+    days: { value: cadence.days.value, from: cadence.days.from },
+  };
+}
+
+/** `reflection cadence` (design/0113-reflection-due/). */
+export function reflectionCadenceJson(report: CadenceReport): ReflectionCadenceReportShape {
+  return {
+    scope: report.scope,
+    ...(report.floor === undefined ? {} : { floor: report.floor }),
+    outcome: report.outcome,
+    recorded: {
+      ...(report.recorded.tasks === undefined ? {} : { tasks: report.recorded.tasks }),
+      ...(report.recorded.days === undefined ? {} : { days: report.recorded.days }),
+    },
+    effective: cadenceJson(report.effective),
+    off: report.off,
   };
 }
 

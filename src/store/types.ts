@@ -15,6 +15,39 @@ import type { DocumentType } from './document.ts';
  */
 export const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 
+/**
+ * One cadence rule (design/0113-reflection-due/): a whole number from 1 — the
+ * count or the days the rule waits for — or `off`, which turns that rule off.
+ * A key that is absent means the level below decides; there is no spelling of
+ * "the default" in the record, because absence already says it.
+ */
+export const cadenceRuleSchema = z.union([z.number().int().positive(), z.literal('off')]);
+export type CadenceRule = z.infer<typeof cadenceRuleSchema>;
+
+/**
+ * When a floor is due a reflection (design/0113-reflection-due/): `tasks`, the
+ * count of closed tasks no reflection has covered, and `days`, the age of the
+ * oldest of them. The floor is due when either rule is met.
+ */
+export const reflectionCadenceSchema = z.object({
+  tasks: cadenceRuleSchema.optional(),
+  days: cadenceRuleSchema.optional(),
+});
+export type ReflectionCadenceRecord = z.infer<typeof reflectionCadenceSchema>;
+
+/**
+ * The cadence block (design/0113-reflection-due/), carried by the workspace
+ * record (the workspace's defaults) and by a floor's record (that floor's
+ * override, per key). One sub-block per routine, named for the routine's verb
+ * family, so a later routine adds its own beside `reflection` without moving
+ * it. Guarded by format level 7: an older Ward would drop the block when it
+ * rewrites the record.
+ */
+export const cadenceSchema = z.object({
+  reflection: reflectionCadenceSchema.optional(),
+});
+export type CadenceRecord = z.infer<typeof cadenceSchema>;
+
 export const workspaceRecordSchema = z.object({
   type: z.literal('workspace'),
   name: z.string().min(1),
@@ -44,6 +77,14 @@ export const workspaceRecordSchema = z.object({
    */
   agent: agentSettingsSchema.optional(),
   createdAt: z.string().min(1),
+  /**
+   * The workspace's routine cadences (design/0113-reflection-due/): the
+   * defaults every floor inherits, per key, unless its own record overrides
+   * the key. Kept in the record rather than in a machine's config because the
+   * cadence is about the floors, which travel, and not about the computer.
+   * Written only by `ward reflection cadence`; absent means Ward's defaults.
+   */
+  cadence: cadenceSchema.optional(),
   /**
    * The workspace's immutable id (design/0054-workspace-id/;
    * intent/01-concepts/00-domain-model.md, Identity): minted once by
@@ -172,6 +213,13 @@ export const projectSchema = z
     state: workStateSchema,
     openedAt: z.string().min(1),
     closedAt: z.string().min(1).optional(),
+    /**
+     * This floor's routine cadences (design/0113-reflection-due/): each key
+     * set here overrides the workspace record's for this floor alone, and a
+     * key left out inherits it. Written only by `ward reflection cadence
+     * --floor`.
+     */
+    cadence: cadenceSchema.optional(),
     /**
      * The floor's visual identity (design/0060-floor-identity/;
      * intent/02-subsystems/05-visual-theming.md): a color, by its name in the

@@ -91,6 +91,13 @@ import {
   requireRegistered,
 } from '../workspace/affinity.ts';
 import { recordBrief } from '../workspace/briefs.ts';
+import {
+  type CadenceSource,
+  parseCadenceChange,
+  REFLECTION_DEFAULTS,
+  REFLECTION_KEYS,
+  reflectionCadence,
+} from '../workspace/cadence.ts';
 import { resolveCheckout } from '../workspace/checkouts.ts';
 import { contextChain, contextTarget } from '../workspace/context.ts';
 import type { StepReport } from '../workspace/converge.ts';
@@ -129,9 +136,10 @@ import {
 import type { Publication } from '../workspace/publish.ts';
 import {
   type DeliveryStanding,
+  dueClause,
   openReflection,
-  REFLECTION_HINT_THRESHOLD,
   type ReflectionAct,
+  type ReflectionDue,
   type ReflectionHint,
   type ReflectionPacket,
   recordReflection,
@@ -238,6 +246,7 @@ import {
   projectOpenJson,
   projectRenameJson,
   projectRenumberJson,
+  reflectionCadenceJson,
   reflectionOpenJson,
   reflectionPacketJson,
   reflectionRecordJson,
@@ -825,6 +834,36 @@ const reflection = command(
       }),
       {
         brief: message`Record a floor's reflection from the summary in FILE (- for stdin) and commit it, with the notes changes, on its branch; with no FILE, commit a revision of the notes under the record as written.`,
+      },
+    ),
+    // The cadence (design/0113-reflection-due/): when a floor is due a
+    // reflection. With no rule named it shows; with one it sets and commits.
+    command(
+      'cadence',
+      object({
+        action: constant('reflection-cadence'),
+        floor: optional(
+          option('--floor', floorNumber('any'), {
+            description: message`The floor whose own cadence to show or set. Left out, the workspace's defaults, which every floor inherits per rule.`,
+          }),
+        ),
+        tasks: optional(
+          option('--tasks', string({ metavar: 'N|off|default' }), {
+            description: message`Due once this many closed tasks wait on a reflection; off turns the count rule off; default drops the setting here so it is inherited.`,
+          }),
+        ),
+        days: optional(
+          option('--days', string({ metavar: 'N|off|default' }), {
+            description: message`Due once the oldest closed task no reflection has covered closed more than this many days ago; off and default as for --tasks.`,
+          }),
+        ),
+        off: option('--off', {
+          description: message`Turn the reminder off here: both rules off.`,
+        }),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`Show or set when a floor is due a reflection: a count of unreflected closed tasks, or the age of the oldest (defaults 5 tasks, 14 days).`,
       },
     ),
   ),
@@ -1690,6 +1729,10 @@ async function answer(invoked: Invocation): Promise<void> {
               `  a reflection may change: ${report.editable.join(', ')}`,
           );
           renderReflectionActs(report.remaining);
+          break;
+        }
+        case 'reflection-cadence': {
+          await cmdReflectionCadence(result);
           break;
         }
         case 'reflection-record': {
@@ -3840,6 +3883,71 @@ function renderPacketHistory(
   }
 }
 
+async function cmdReflectionCadence(asked: {
+  floor?: number | undefined;
+  tasks?: string | undefined;
+  days?: string | undefined;
+  off: boolean;
+  json: boolean;
+}): Promise<void> {
+  if (asked.off && (asked.tasks !== undefined || asked.days !== undefined)) {
+    throw new WardError('--off sets both rules off — name it alone, or set --tasks and --days');
+  }
+  const tasks = asked.off
+    ? 'off'
+    : asked.tasks === undefined
+      ? undefined
+      : parseCadenceChange('--tasks', asked.tasks);
+  const days = asked.off
+    ? 'off'
+    : asked.days === undefined
+      ? undefined
+      : parseCadenceChange('--days', asked.days);
+  const writes = tasks !== undefined || days !== undefined;
+  const root = writes ? await requireMutableWorkspace() : await requireWorkspace();
+  const report = await reflectionCadence(root, {
+    ...(asked.floor === undefined ? {} : { floor: asked.floor }),
+    ...(tasks === undefined ? {} : { tasks }),
+    ...(days === undefined ? {} : { days }),
+  });
+  if (asked.json) {
+    printJson(reflectionCadenceJson(report));
+    return;
+  }
+  const where = report.floor === undefined ? "the workspace's defaults" : `floor ${report.floor}`;
+  const said = report.outcome === 'shown' ? '' : ` — ${pc.green(report.outcome)}`;
+  console.log(`Reflection cadence of ${pc.bold(where)}${said}`);
+  for (const key of REFLECTION_KEYS) {
+    const setting = report.effective[key];
+    console.log(
+      `  ${key.padEnd(5)} ${String(setting.value).padEnd(4)} ${pc.dim(cadenceSource(setting.from))}`,
+    );
+  }
+  if (report.effective.tasks.from === 'format') {
+    console.log(
+      pc.dim(
+        `\nthis workspace's format predates the cadence: a floor is due at ${REFLECTION_DEFAULTS.tasks} ` +
+          'unreflected closed tasks, with no time rule and no doctor finding, until: ward workspace upgrade',
+      ),
+    );
+  } else if (report.off) {
+    console.log(pc.dim('\nthe reminder is off here: nothing says this floor is due'));
+  }
+}
+
+function cadenceSource(from: CadenceSource): string {
+  switch (from) {
+    case 'floor':
+      return "set on the floor's record";
+    case 'workspace':
+      return 'the workspace default';
+    case 'default':
+      return "Ward's default";
+    case 'format':
+      return "the workspace's format";
+  }
+}
+
 async function cmdTaskClose(
   code: string,
   outcome: 'delivered' | 'abandoned',
@@ -3859,12 +3967,7 @@ async function cmdTaskClose(
   const verb = outcome === 'delivered' ? pc.green('delivered') : pc.yellow('abandoned');
   console.log(`\nTask ${pc.bold(code)} closed — ${verb}.`);
   if (hint !== undefined) {
-    console.log(
-      pc.dim(
-        `floor ${hint.floor} has ${hint.unreflected} closed tasks no reflection has covered — ` +
-          `see: ${hint.command}`,
-      ),
-    );
+    console.log(pc.dim(`floor ${hint.floor} has ${dueClause(hint)} — see: ${hint.command}`));
   }
 }
 
@@ -5139,6 +5242,14 @@ function renderStillOpen(id: string, json: boolean): void {
   );
 }
 
+/** A due floor on its status row: `5 closed tasks unreflected, oldest 20 days`. */
+function statusDue(due: ReflectionDue): string {
+  const count = `${due.unreflected} closed task${due.unreflected === 1 ? '' : 's'} unreflected`;
+  return due.reasons.includes('days') && due.oldestDays !== undefined
+    ? `${count}, oldest ${due.oldestDays} day${due.oldestDays === 1 ? '' : 's'}`
+    : count;
+}
+
 async function cmdStatus(all: boolean, json: boolean): Promise<void> {
   const report = await statusReport(await requireWorkspace(), { all });
   if (json) {
@@ -5159,11 +5270,11 @@ async function cmdStatus(all: boolean, json: boolean): Promise<void> {
         `${floorGlyph(project.project)}${project.project.slug}` +
         `${groundFloorNote(project.project)} [${renderState(project.derived)}]` +
         floorColorCue(project.project) +
-        // Said only from the threshold the close hint uses
-        // (design/0069-floor-reflection/): below it, it is not yet worth a glance.
-        (project.unreflected >= REFLECTION_HINT_THRESHOLD
-          ? pc.dim(` · ${project.unreflected} closed tasks unreflected`)
-          : ''),
+        // Said only when the floor is due a reflection — the one answer the
+        // close line and doctor give too (design/0113-reflection-due/).
+        (project.reflectionDue === undefined
+          ? ''
+          : pc.dim(` · ${statusDue(project.reflectionDue)}`)),
     );
     // The floor's own sessions lead its row (design/0051-floor-scope-sessions/):
     // whoever is responsible for the floor reads before the work on it.
