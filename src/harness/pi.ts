@@ -11,7 +11,7 @@
 // single transcript at a computed path. Model, session id, and the extra-args
 // tail map straight across, which is why parity is reached without pi-shaped
 // concepts leaking upward.
-import { existsSync, readdirSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homeDir } from '../global/paths.ts';
 import {
@@ -112,24 +112,31 @@ export function piStartArgv(
 }
 
 /**
- * The argv of a resumed pi run. `--session <id>` selects the existing session
- * by exact id within the project and errors if it is gone — the honest resume,
- * where `--session-id` would silently mint a fresh session under the id when
- * the history has been removed. No model or thinking: a resumed run restores
- * what it was saved with, as for claude. `args` rides along — per-invocation
- * flags a resumed process needs as much as a fresh one — and so does the
- * at-start command, since an extension lasts only as long as its process.
+ * The argv of a resumed pi run. `--session` selects the existing session and
+ * errors if it is gone — the honest resume, where `--session-id` would
+ * silently mint a fresh session under the id when the history has been
+ * removed. Given the file `locate` found (`history`), it is passed BY PATH,
+ * so pi opens exactly the file Ward found wherever it is filed — a history
+ * pi's own id lookup would not reach from the recorded working directory (a
+ * teammate launcher's separate tree, design/0109-pi-histories-elsewhere/) is
+ * resumed as surely as an ordinary one, and lookup and resume can never
+ * disagree. Without one, the id. No model or thinking: a resumed run
+ * restores what it was saved with, as for claude. `args` rides along —
+ * per-invocation flags a resumed process needs as much as a fresh one — and
+ * so does the at-start command, since an extension lasts only as long as its
+ * process.
  */
 export function piResumeArgv(
   nativeId: string,
   args: readonly string[],
   name?: string,
   atStart?: string,
+  history?: string,
   extension: string | null = piAtStartExtension(),
 ): string[] {
   return [
     '--session',
-    nativeId,
+    history ?? nativeId,
     ...flag('--name', name),
     ...piAtStartFlags(atStart, extension),
     ...args,
@@ -148,8 +155,12 @@ export function piResumeArgv(
 export function piSessionDir(cwd: string, env: Env = process.env): string {
   const flat = env.PI_CODING_AGENT_SESSION_DIR;
   if (flat !== undefined && flat !== '') return resolve(flat);
-  const agentDir = env.PI_CODING_AGENT_DIR ?? join(homeDir(env), '.pi', 'agent');
-  return join(resolve(agentDir), 'sessions', piSessionDirName(cwd));
+  return join(piAgentDir(env), 'sessions', piSessionDirName(cwd));
+}
+
+/** pi's agent dir: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */
+export function piAgentDir(env: Env = process.env): string {
+  return resolve(env.PI_CODING_AGENT_DIR ?? join(homeDir(env), '.pi', 'agent'));
 }
 
 /** The per-cwd directory name pi computes: `--<cwd, separators dashed>--`. */
@@ -162,23 +173,101 @@ export function piSessionDirName(cwd: string): string {
 /**
  * Resolve a session id to its history on THIS machine — found, or gone. pi
  * names each file `<timestamp>_<session-id>.jsonl`, so the run is the file
- * whose name ends `_<id>.jsonl` in the session directory. Gone reports the
- * pattern Ward looked for, because "we looked HERE" is what makes a gone
- * answer actionable — and gone is ordinary, since a missing directory (pi
- * never ran here, or its storage moved) is a fact reflection must be able to
- * read, never an error.
+ * whose name ends `_<id>.jsonl`. It is looked for first where pi itself files
+ * a run started in the recorded directory ({@link piSessionDir}), and then
+ * across the agent dir's own trees ({@link piHistoryElsewhere}), because a
+ * run started with its own `--session-dir` — a teammate launcher's histories
+ * under `<agentDir>/team-sessions/<key>/` — is filed there, and its id still
+ * names it (design/0109-pi-histories-elsewhere/). Gone reports the pattern
+ * Ward looked for first, because "we looked HERE" is what makes a gone answer
+ * actionable — and gone is ordinary, since a missing directory (pi never ran
+ * here, or its storage moved) is a fact reflection must be able to read,
+ * never an error.
  */
 export function locatePiRun(nativeId: string, cwd: string, env: Env = process.env): LocateResult {
   const dir = piSessionDir(cwd, env);
   const suffix = `_${nativeId}.jsonl`;
-  try {
-    for (const name of readdirSync(dir)) {
-      if (name.endsWith(suffix)) return { path: join(dir, name), outcome: 'found' };
-    }
-  } catch {
-    // The directory is not there: pi kept no history here. Fall through to gone.
+  for (const name of entries(dir)) {
+    if (name.endsWith(suffix)) return { path: join(dir, name), outcome: 'found' };
   }
+  const elsewhere = piHistoryElsewhere(nativeId, cwd, piAgentDir(env), dir);
+  if (elsewhere !== null) return { path: elsewhere, outcome: 'found' };
   return { path: join(dir, `*${suffix}`), outcome: 'gone' };
+}
+
+/**
+ * A run's history filed elsewhere in pi's agent dir: a file named for the id
+ * one or two directories down (`<agentDir>/<tree>/<file>` or
+ * `<agentDir>/<tree>/<key>/<file>`, which covers every per-cwd directory under
+ * `sessions/` and a teammate launcher's `team-sessions/<key>/`), whose header
+ * says it IS that session — the file's name is a claim, the header the fact
+ * pi's own lookup reads. One such file is the run. Of several (copies of one
+ * conversation), the one whose header names the recorded working directory;
+ * when that still leaves more than one, none — Ward never chooses between two
+ * copies of a conversation on a guess. Null when nothing matches. `skip` is
+ * the directory already searched.
+ */
+export function piHistoryElsewhere(
+  nativeId: string,
+  cwd: string,
+  agentDir: string,
+  skip: string,
+): string | null {
+  const suffix = `_${nativeId}.jsonl`;
+  const candidates: { path: string; cwd: string | undefined }[] = [];
+  const look = (dir: string) => {
+    if (dir === skip) return;
+    for (const name of entries(dir)) {
+      if (!name.endsWith(suffix)) continue;
+      const header = piSessionHeader(join(dir, name));
+      if (header?.id === nativeId) candidates.push({ path: join(dir, name), cwd: header.cwd });
+    }
+  };
+  for (const tree of entries(agentDir)) {
+    const top = join(agentDir, tree);
+    look(top);
+    for (const key of entries(top)) look(join(top, key));
+  }
+  if (candidates.length === 1) return candidates[0]?.path ?? null;
+  const here = candidates.filter((candidate) => candidate.cwd === resolve(cwd));
+  return here.length === 1 ? (here[0]?.path ?? null) : null;
+}
+
+/** The longest first line read as a session header — pi's own discovery bound. */
+const HEADER_BYTES = 1024 * 1024;
+
+/**
+ * A pi history file's header — its first line, `{"type":"session","id":…,
+ * "cwd":…}` — or null when the file cannot be read or does not begin with
+ * one.
+ */
+export function piSessionHeader(path: string): { id: string; cwd: string | undefined } | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const buffer = Buffer.alloc(HEADER_BYTES);
+    const read = readSync(fd, buffer, 0, HEADER_BYTES, 0);
+    const text = buffer.subarray(0, read).toString('utf8');
+    const end = text.indexOf('\n');
+    const header: unknown = JSON.parse(end === -1 ? text : text.slice(0, end));
+    if (typeof header !== 'object' || header === null) return null;
+    const { type, id, cwd } = header as Record<string, unknown>;
+    if (type !== 'session' || typeof id !== 'string') return null;
+    return { id, cwd: typeof cwd === 'string' ? resolve(cwd) : undefined };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** A directory's entry names, or none when it is not one that can be read. */
+function entries(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 /** The pi coding agent as a harness adapter — the seam's surface. */
@@ -192,7 +281,8 @@ export const piAdapter: HarnessAdapter = {
   handle: piHandle,
   nativeId: piNativeId,
   startArgv: piStartArgv,
-  resumeArgv: piResumeArgv,
+  resumeArgv: (nativeId, args, name, atStart, history) =>
+    piResumeArgv(nativeId, args, name, atStart, history),
   locate: locatePiRun,
   // Measured on pi 1.4.0 (design/0091-session-restart/): `/quit` at an idle
   // prompt exits 0. Without a screen reader (inputLine, busy) a pi run is

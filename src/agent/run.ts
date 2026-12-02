@@ -335,6 +335,7 @@ export async function resumeSession(
     argsOf(agent.args),
     await resumeName(root, open),
     await atStartCommand(adapter.handle(nativeId)),
+    history.path,
   );
   const choice = await chooseHost(root, launch.hostFlag, agent.host);
   // The gate runs whatever this resume's host: a window still running from a
@@ -421,18 +422,20 @@ export async function resumeRunOf(
 }> {
   const { adapter, nativeId } = adapterAndIdOf(listing.record);
   const agent = await readAgentConfig(root);
+  const history = adapter.locate(nativeId, resolve(root, listing.record.workingDirectory));
   const argv = adapter.resumeArgv(
     nativeId,
     argsOf(agent.args),
     await resumeName(root, listing),
     await atStartCommand(adapter.handle(nativeId)),
+    history.outcome === 'found' ? history.path : undefined,
   );
   return {
     adapter,
     nativeId,
     argv,
     configuredCommand: commandOf(agent.command),
-    history: adapter.locate(nativeId, resolve(root, listing.record.workingDirectory)),
+    history,
   };
 }
 
