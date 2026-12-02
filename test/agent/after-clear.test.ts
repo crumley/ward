@@ -134,7 +134,7 @@ test("Claude Code's hook input: the boundary and the run it fires in, or nothing
 });
 
 test('a cleared event needs format 6: a workspace below it is refused the write', () => {
-  expect(FORMAT_LEVEL).toBe(6);
+  expect(FORMAT_LEVEL).toBeGreaterThanOrEqual(6);
   expect(levelNeededBy('session', record({ events: [opened, clearedFromA] }))).toBe(6);
   expect(levelNeededBy('session', record({ events: [opened, resumed] }))).toBe(0);
 });

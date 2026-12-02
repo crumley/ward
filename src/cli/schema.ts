@@ -220,6 +220,41 @@ export const taskDispatchesShape = z.strictObject({
 });
 export type TaskDispatchesShape = z.infer<typeof taskDispatchesShape>;
 
+// -- cadence (design/0113-reflection-due/) -----------------------------------
+
+/** One cadence rule: a whole number from 1, or `off`. */
+const cadenceRuleShape = z.union([z.number().int().positive(), z.literal('off')]);
+
+/** One key as it resolved, with the level of the record that set it. */
+const cadenceSettingShape = z.strictObject({
+  value: cadenceRuleShape,
+  /** `floor`, `workspace`, Ward's `default`, or `format` — a workspace below level 7. */
+  from: z.enum(['floor', 'workspace', 'default', 'format']),
+});
+
+const reflectionCadenceShape = z.strictObject({
+  tasks: cadenceSettingShape,
+  days: cadenceSettingShape,
+});
+
+/**
+ * A floor due a reflection (0113): by the count of closed tasks no reflection
+ * has covered (`tasks`), the age of the oldest of them (`days`), or both. The
+ * one answer `status`, `task close` and `doctor` share.
+ */
+const reflectionDueShape = z.strictObject({
+  floor: z.number().int().nonnegative(),
+  /** Closed tasks on the floor no landed reflection has covered. */
+  unreflected: z.number().int().positive(),
+  reasons: z.array(z.enum(['tasks', 'days'])),
+  /** The oldest uncovered task's recorded close, and whole days since it. */
+  oldestClosedAt: z.string().optional(),
+  oldestDays: z.number().int().nonnegative().optional(),
+  cadence: reflectionCadenceShape,
+  command: z.string(),
+});
+export type ReflectionDueShape = z.infer<typeof reflectionDueShape>;
+
 /**
  * `ward task dispatch` (design/0067-floor-dispatch/): the hand-off as
  * recorded, the brief written with it, and what became of the nudge — one
@@ -276,6 +311,11 @@ export const statusShape = z.strictObject({
        * counted over the floor's whole record, settled work included.
        */
       unreflected: z.number().int().nonnegative(),
+      /**
+       * Present when the floor is due a reflection (0113): the same answer
+       * `doctor` and `task close` give.
+       */
+      reflectionDue: reflectionDueShape.optional(),
     }),
   ),
   /** Legacy bare tasks under `tasks/` — read, never written again (0041). */
@@ -1030,6 +1070,27 @@ export const reflectionRecordShape = z.strictObject({
 export type ReflectionRecordShape = z.infer<typeof reflectionRecordShape>;
 
 /**
+ * `reflection cadence` (0113): the cadence at one level of the record — the
+ * workspace's defaults, or one floor's override — shown, or changed there.
+ */
+export const reflectionCadenceReportShape = z.strictObject({
+  scope: z.enum(['workspace', 'floor']),
+  floor: z.number().int().nonnegative().optional(),
+  /** `shown`: nothing was asked to change; `changed`: committed; `unchanged`: it already said this. */
+  outcome: z.enum(['shown', 'changed', 'unchanged']),
+  /** What this level of the record holds; an absent key is inherited. */
+  recorded: z.strictObject({
+    tasks: cadenceRuleShape.optional(),
+    days: cadenceRuleShape.optional(),
+  }),
+  /** The cadence as it resolves here — for the workspace, what a floor with no override gets. */
+  effective: reflectionCadenceShape,
+  /** Both rules resolve to off: nothing at this level is ever said to be due. */
+  off: z.boolean(),
+});
+export type ReflectionCadenceReportShape = z.infer<typeof reflectionCadenceReportShape>;
+
+/**
  * The task record as a mutation wrote it — shared by `task open`, `task
  * pause`, `task resume`, and `task pr`, and carried inside `task close`,
  * because each writes the same record and reports it back. `outcome` and
@@ -1068,13 +1129,7 @@ export const taskCloseShape = z.strictObject({
    * reflection has covered to be worth saying (design/0069-floor-reflection/).
    * Advice, never a gate: the close above has already happened.
    */
-  reflection: z
-    .strictObject({
-      floor: z.number().int().nonnegative(),
-      unreflected: z.number().int().positive(),
-      command: z.string(),
-    })
-    .optional(),
+  reflection: reflectionDueShape.optional(),
 });
 export type TaskCloseShape = z.infer<typeof taskCloseShape>;
 
@@ -1998,6 +2053,7 @@ export const mutationVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'project note': projectNoteShape,
   'reflection open': reflectionOpenShape,
   'reflection record': reflectionRecordShape,
+  'reflection cadence': reflectionCadenceReportShape,
   'task open': taskMutationShape,
   'task pause': taskMutationShape,
   'task resume': taskMutationShape,

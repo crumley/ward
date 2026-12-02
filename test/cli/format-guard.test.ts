@@ -48,6 +48,8 @@ const REFUSED: ReadonlyArray<readonly [action: string, argv: readonly string[]]>
   ['reflection-packet', ['reflection', 'packet', '0']],
   ['reflection-open', ['reflection', 'open', '0']],
   ['reflection-record', ['reflection', 'record', '0', 'workspace.md']],
+  ['reflection-cadence', ['reflection', 'cadence']],
+  ['reflection-cadence', ['reflection', 'cadence', '--floor', '0', '--tasks', '3']],
   ['task-list', ['task', 'list']],
   ['task-list', ['task', 'list', '--all', '--json']],
   ['task-open', ['task', 'open', 'another']],

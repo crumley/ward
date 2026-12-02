@@ -153,6 +153,14 @@ export const TERMS: readonly Term[] = [
     verbs: ['ward project note FLOOR TEXT', 'ward reflection packet FLOOR'],
   },
   {
+    said: 'reflection due, remind me less often, turn the reflection reminder off',
+    means:
+      'A floor is due a reflection once enough closed tasks wait on one, or the oldest has ' +
+      'waited long enough. Doctor, status and task close say so; the cadence is set for the ' +
+      'workspace and overridden per floor.',
+    verbs: ['ward reflection cadence --floor FLOOR --tasks N --days N'],
+  },
+  {
     said: 'move it to another floor, rename the floor',
     means:
       'A task or a session moves between floors and its address follows; a floor keeps its ' +

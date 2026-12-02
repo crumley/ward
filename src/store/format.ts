@@ -147,6 +147,20 @@ export const FORMAT_LEVELS: readonly FormatLevel[] = [
         (event) => event.event === 'cleared',
       ),
   },
+  {
+    level: 7,
+    entry: '0113-reflection-due',
+    introduces:
+      "a `cadence` block on the workspace record and on a floor's record: when a floor is due " +
+      'a reflection, by a count of unreflected closed tasks or the age of the oldest',
+    older:
+      'a ward that reads only format 6 refuses this workspace until it is updated; a ward from ' +
+      'before the guard (design 0066) is not stopped, and drops `cadence` from any workspace or ' +
+      'floor record it rewrites — update ward on every machine that shares this workspace',
+    needs: (type, data) =>
+      (type === 'workspace' || type === 'project') &&
+      (data as { cadence?: unknown }).cadence !== undefined,
+  },
 ];
 
 /** The highest level this Ward reads and writes. */

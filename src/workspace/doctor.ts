@@ -54,7 +54,7 @@ import {
   inspectInstalledShellArtifacts,
 } from '../shell/installed.ts';
 import { type DocumentType, readDocument } from '../store/document.ts';
-import { checkFormat, FORMAT_LEVEL, type FormatVerdict } from '../store/format.ts';
+import { checkFormat, FORMAT_LEVEL, type FormatVerdict, readFormat } from '../store/format.ts';
 import { inspectLock, inspectStoreLock } from '../store/lock.ts';
 import {
   baselinesType,
@@ -69,6 +69,7 @@ import { collidingRooms, distinctAddress, taskAddress, taskFloor } from './addre
 import { claimsOf } from './affinity.ts';
 import { sha256OfFile } from './baselines.ts';
 import { readBrief } from './briefs.ts';
+import { CADENCE_FORMAT_LEVEL, cadenceClause } from './cadence.ts';
 import { checkoutLabel, resolveCheckout, unboundMessage } from './checkouts.ts';
 import { type CommandKind, unknownPlaceholders } from './commands.ts';
 import { type WaitingFloor, waitedFor, waitingHandOffs } from './dispatch.ts';
@@ -85,6 +86,7 @@ import {
   LEGACY_WORKTREES_IGNORE,
 } from './layout.ts';
 import { findStandingProject, GROUND_FLOOR, readProjects } from './projects.ts';
+import { dueClause, type ReflectionDue, reflectionsDue } from './reflection.ts';
 import { listRepositoryNames, remoteKey } from './repos.ts';
 import { dirFloor, type FoundTask, projectDirs, readTasks } from './scan.ts';
 import { readOpenSessions, sharedHandles } from './sessions.ts';
@@ -171,7 +173,11 @@ export interface DoctorReport {
   readonly healthy: boolean;
 }
 
-export async function runDoctor(cwd: string): Promise<DoctorReport> {
+/**
+ * `now` is the moment the report is taken at — a floor's reflection being due
+ * depends on it (design/0113-reflection-due/); the clock when absent.
+ */
+export async function runDoctor(cwd: string, now: Date = new Date()): Promise<DoctorReport> {
   // Read once, use twice: the machine section names the config file's own
   // state, and the workspace section resolves the agent block out of it
   // against the workspace record. Two reads could disagree; one cannot.
@@ -189,7 +195,7 @@ export async function runDoctor(cwd: string): Promise<DoctorReport> {
   const inside =
     workspaceRoot === null || verdict?.readable === false
       ? null
-      : await workspaceChecks(workspaceRoot, config.config);
+      : await workspaceChecks(workspaceRoot, config.config, now);
   const workspace =
     verdict?.readable === false
       ? [{ check: 'workspace format', severity: 'error' as const, message: verdict.message }]
@@ -796,6 +802,7 @@ async function recordIndexFindings(root: string, id: string): Promise<Finding[]>
 async function workspaceChecks(
   root: string,
   config: GlobalConfig,
+  now: Date,
 ): Promise<{ findings: Finding[]; agent: ResolvedAgentConfig; workspaceId: string | null }> {
   const findings: Finding[] = [];
 
@@ -844,6 +851,7 @@ async function workspaceChecks(
   findings.push(...(await staleViewFindings(root)));
   findings.push(...(await briefFindings(root)));
   findings.push(...(await handOffFindings(root)));
+  findings.push(...(await reflectionDueFindings(root, now)));
 
   // The agent configuration, resolved from the record just validated above
   // and the global config already read — never from a second read of either.
@@ -913,6 +921,32 @@ async function workspaceChecks(
   findings.push(...(await strayLinkFindings(root)));
 
   return { findings, agent, workspaceId: record?.id ?? null };
+}
+
+/**
+ * Floors due a reflection (design/0113-reflection-due/), one `warn` each with
+ * the command that reads what the reflection would cover. A warning, never an
+ * error: an unreflected floor is work waiting, not a broken workspace, so it
+ * never makes doctor unhealthy. The answer is `reflectionsDue`, the one the
+ * status row and the task-close line give. A workspace below the cadence's
+ * format level gets no finding, as before that level existed.
+ */
+async function reflectionDueFindings(root: string, now: Date): Promise<Finding[]> {
+  const recorded = readFormat(root);
+  if (recorded.state === 'level' && recorded.level < CADENCE_FORMAT_LEVEL) return [];
+  let due: ReflectionDue[];
+  try {
+    due = await reflectionsDue(root, now);
+  } catch {
+    return []; // a record that will not read is its own finding elsewhere
+  }
+  return due.map((floor) => ({
+    check: 'reflection due',
+    severity: 'warn' as const,
+    message:
+      `floor ${floor.floor} is due a reflection: ${dueClause(floor)} (cadence: ` +
+      `${cadenceClause(floor.cadence)}) — read what it would cover: ${floor.command}`,
+  }));
 }
 
 /**
