@@ -7,6 +7,11 @@
 > the question cannot be answered honestly.
 >
 > **Status:** accepted · **Started:** 2026-08-11
+>
+> **Partially superseded by [0111](../0111-close-refusal-safe-remedy/README.md):** the refusal no
+> longer tells the caller to merge the branch that received the PR. It names the unlink for a
+> superseded PR and a re-land cut from the main line, and warns against that merge. The gate itself
+> is unchanged.
 
 The motivating incident is in this repository's own record, dated 2026-08-11. PR #24 (entry 0010)
 was stacked on 0009's branch, and its base was never retargeted after 0009's PR #22 merged. When #24
