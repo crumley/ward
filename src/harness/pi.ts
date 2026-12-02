@@ -275,9 +275,13 @@ export const piAdapter: HarnessAdapter = {
   name: PI_HARNESS,
   defaultCommand: DEFAULT_PI_COMMAND,
   binEnvVar: PI_BIN_ENV,
+  // Measured on pi 1.4.0 (design/0110-unresumable-says-how-to-end/): a run
+  // ended before its first message writes no session file at all.
   retentionNote:
-    'pi keeps a session until a human deletes it, so a missing one was removed on purpose or ' +
-    "its storage moved — the session's own record is what survives either way",
+    'pi writes no session file until a conversation has its first message, and keeps one until ' +
+    'a human deletes it, so a missing one was never written (the run ended before anything was ' +
+    "said), was removed, or is filed where Ward does not look — the session's own record is " +
+    'what survives either way',
   handle: piHandle,
   nativeId: piNativeId,
   startArgv: piStartArgv,

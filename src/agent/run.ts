@@ -38,6 +38,7 @@ import {
   type OpenSessionOptions,
   openFloorSession,
   openWorkspaceSession,
+  readOpenSessions,
   recordResume,
   requireOpenSession,
 } from '../workspace/sessions.ts';
@@ -55,6 +56,7 @@ import {
   type ResumeGate,
 } from './host.ts';
 import { launchName, readNaming } from './naming.ts';
+import { attendingFloorOf, attendingOf, isCoordinator } from './placement.ts';
 import type { Resolved } from './settings.ts';
 import { setTerminalTitle } from './title.ts';
 
@@ -325,7 +327,9 @@ export async function resumeSession(
   // binding check, and any clearing, happen again under the lock.)
   await guardResume(root, open);
   const history = adapter.locate(nativeId, resolve(root, open.record.workingDirectory));
-  if (history.outcome === 'gone') await refuseUnresumable(root, open.record, history.path);
+  if (history.outcome === 'gone') {
+    await refuseUnresumable(root, open.record, history.path, adapter.retentionNote);
+  }
   const agent = await readAgentConfig(root);
   // The name again, from the record as it stands now: a floor session that
   // has moved to another task comes back under that task's name
@@ -502,8 +506,22 @@ export async function locateSession(
  * continues in a fresh run, which is a DIFFERENT act with a different word
  * (intent/01-concepts/02-sessions-and-lifecycle.md — continuing a gone thread
  * is never called resume).
+ *
+ * The refusal on this machine says what is known — no history where the
+ * harness would keep it — and leaves the cause to the harness's own note,
+ * which names the possibilities (a run that ended before its first message
+ * wrote none, design/0110-unresumable-says-how-to-end/). It names the close
+ * as well as the fresh open, because Ward never closes an unresumable session
+ * on its behalf and an open one stays what it was: a coordinator or a floor's
+ * attending is still the session `wsa` joins, so a fresh open alone would
+ * leave the human meeting the same refusal there.
  */
-async function refuseUnresumable(root: string, record: SessionRecord, path: string): Promise<void> {
+async function refuseUnresumable(
+  root: string,
+  record: SessionRecord,
+  path: string,
+  note: string,
+): Promise<void> {
   const here = (await readMachine()).name;
   const there = record.machine;
   if (there !== undefined && there !== here) {
@@ -513,11 +531,33 @@ async function refuseUnresumable(root: string, record: SessionRecord, path: stri
     );
   }
   await appendSessionEvent(root, record.id, 'resume-failed', `history not found at ${path}`);
+  const role = await standingRole(root, record, here);
   throw new WardError(
-    `session ${record.id} has no harness history on ${here} (looked at ${path}) — the harness ` +
-      'owns retention, and the attempt is recorded as resume-failed. The session stays open; ' +
-      `start a fresh session here: ${freshOpen(record)}`,
+    `session ${record.id} has no harness history on ${here} (looked at ${path}) — ${note}. ` +
+      'The attempt is recorded as resume-failed, and the session stays open: Ward never closes ' +
+      `it for you${role === undefined ? '' : `, and while it is open it is still ${role.is}`}. ` +
+      `If its run held nothing to keep, end it and start afresh: ward session close ${record.id}, ` +
+      `then ${role === undefined ? freshOpen(record) : `${role.join} (or ${freshOpen(record)})`}`,
   );
+}
+
+/**
+ * What an open session still is to the shell's way in, when it is anything:
+ * a coordinator `wsa` offers, or its floor's attending on this machine, the
+ * one `wsa N` joins rather than opening another — with the shorthand that
+ * would open its successor once it is closed.
+ */
+async function standingRole(
+  root: string,
+  record: SessionRecord,
+  machine: string,
+): Promise<{ readonly is: string; readonly join: string } | undefined> {
+  if (isCoordinator(record)) return { is: 'a coordinator wsa joins', join: 'wsa' };
+  const floor = attendingFloorOf(record);
+  if (floor === undefined) return undefined;
+  const attending = attendingOf(await readOpenSessions(root), floor, machine);
+  if (attending?.record.id !== record.id) return undefined;
+  return { is: `floor ${floor}'s attending, the session wsa ${floor} joins`, join: `wsa ${floor}` };
 }
 
 /**

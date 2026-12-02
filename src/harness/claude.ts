@@ -526,8 +526,9 @@ export const claudeAdapter: HarnessAdapter = {
   defaultCommand: DEFAULT_CLAUDE_COMMAND,
   binEnvVar: CLAUDE_BIN_ENV,
   retentionNote:
-    'the harness owns retention (claude discards transcripts after cleanupPeriodDays, 30 by ' +
-    "default) — the session's own record is what survives",
+    'the harness owns retention (claude writes no transcript until a conversation has its first ' +
+    'message, and discards transcripts after cleanupPeriodDays, 30 by default) — the ' +
+    "session's own record is what survives",
   ambientEnvVar: CLAUDE_AMBIENT_ENV,
   runEnvVars: CLAUDE_RUN_ENV,
   handle: claudeHandle,
