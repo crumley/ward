@@ -1069,6 +1069,134 @@ export const reflectionRecordShape = z.strictObject({
 });
 export type ReflectionRecordShape = z.infer<typeof reflectionRecordShape>;
 
+// -- dream (design/0114-dream/) ------------------------------------------------
+
+/** The cadence the `dream due` finding reads, as the packet reports it. */
+const dreamRulesShape = z.strictObject({
+  /** A floor's notes at or past this many bytes make a dream due; `off`, never. */
+  bytes: cadenceRuleShape,
+  /** This many days since the last dream of every floor, with the notes changed since; `off`, never. */
+  days: cadenceRuleShape,
+});
+
+/**
+ * `dream packet`: what a dream would tidy — every floor's notes, or with
+ * `focus` one floor's and the ground floor's. With a dream open (`vehicle`),
+ * the notes are measured in its worktree's copy.
+ */
+export const dreamPacketShape = z.strictObject({
+  focus: z.number().int().nonnegative().optional(),
+  /** The workspace's last dream — absent before the first. */
+  since: z
+    .strictObject({
+      number: z.number().int().positive(),
+      through: z.string(),
+      path: z.string(),
+      focus: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  /** The open dream, when one is. */
+  vehicle: z
+    .strictObject({
+      task: z.string(),
+      focus: z.number().int().nonnegative().optional(),
+      branch: z.string().optional(),
+      path: z.string().optional(),
+    })
+    .optional(),
+  /** The files a dream with this focus may change on its branch. */
+  editable: z.array(z.string()),
+  floors: z.array(
+    z.strictObject({
+      floor: z.number().int().nonnegative(),
+      slug: z.string(),
+      /** Workspace-relative path of the notes. */
+      path: z.string(),
+      /** The ground floor: what holds across the workspace belongs here. */
+      ground: z.literal(true).optional(),
+      /** The floor carries no notes file at all. */
+      missing: z.literal(true).optional(),
+      bytes: z.number().int().nonnegative(),
+      lines: z.number().int().nonnegative(),
+      /** Bullets: one note each. */
+      notes: z.number().int().nonnegative(),
+      /** Bullets that open with a date, and the oldest and newest of those dates. */
+      dated: z.number().int().nonnegative(),
+      oldest: z.string().optional(),
+      newest: z.string().optional(),
+      /** At or past the size the `dream due` finding warns at. */
+      over: z.boolean(),
+      /** The floor's claimed repositories, each with its canonical checkout here when it has one. */
+      repositories: z.array(z.strictObject({ name: z.string(), checkout: z.string().optional() })),
+    }),
+  ),
+  total: z.strictObject({
+    files: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+    notes: z.number().int().nonnegative(),
+  }),
+  cadence: dreamRulesShape,
+});
+export type DreamPacketShape = z.infer<typeof dreamPacketShape>;
+
+/** `dream open`: the vehicle, built or found. */
+export const dreamOpenShape = z.strictObject({
+  outcome: z.enum(['opened', 'reused']),
+  focus: z.number().int().nonnegative().optional(),
+  /** The stewardship task's address. */
+  task: z.string(),
+  branch: z.string(),
+  /** Workspace-relative path of the stewardship worktree. */
+  path: z.string(),
+  editable: z.array(z.string()),
+  remaining: z.array(reflectionActShape),
+});
+export type DreamOpenShape = z.infer<typeof dreamOpenShape>;
+
+const dreamMeasureShape = z.strictObject({
+  bytes: z.number().int().nonnegative(),
+  notes: z.number().int().nonnegative(),
+});
+
+/** `dream record`: the record written and the commit that carries it. */
+export const dreamRecordShape = z.strictObject({
+  number: z.number().int().positive(),
+  /** As `reflection record`'s (0098). */
+  outcome: z.enum(['recorded', 'replaced', 'revised', 'unchanged']),
+  focus: z.number().int().nonnegative().optional(),
+  task: z.string(),
+  branch: z.string(),
+  /** The record's path, relative to the workspace and to the worktree. */
+  path: z.string(),
+  commit: z.string(),
+  /** The notes files the branch changes. */
+  changed: z.array(z.string()),
+  /** The covered notes where the branch was cut, and on the branch now. */
+  notes: z.strictObject({ before: dreamMeasureShape, after: dreamMeasureShape }),
+  remaining: z.array(reflectionActShape),
+});
+export type DreamRecordShape = z.infer<typeof dreamRecordShape>;
+
+const dreamSettingShape = z.strictObject({
+  value: cadenceRuleShape,
+  /** `workspace`: set on the workspace record; `default`: Ward's. */
+  from: z.enum(['workspace', 'default']),
+});
+
+/** `dream cadence` (0114): the dream's part of the workspace's cadence, shown or changed. */
+export const dreamCadenceShape = z.strictObject({
+  outcome: z.enum(['shown', 'changed', 'unchanged']),
+  /** What the workspace record holds; an absent key is Ward's default. */
+  recorded: z.strictObject({
+    bytes: cadenceRuleShape.optional(),
+    days: cadenceRuleShape.optional(),
+  }),
+  effective: z.strictObject({ bytes: dreamSettingShape, days: dreamSettingShape }),
+  /** Both rules resolve to off: the notes are never said to be due. */
+  off: z.boolean(),
+});
+export type DreamCadenceShape = z.infer<typeof dreamCadenceShape>;
+
 /**
  * `reflection cadence` (0113): the cadence at one level of the record — the
  * workspace's defaults, or one floor's override — shown, or changed there.
@@ -1959,6 +2087,7 @@ export const searchShape = z.discriminatedUnion('mode', [
           'project',
           'notes',
           'reflection',
+          'dream',
           'task',
           'brief',
           'hand-off',
@@ -2027,6 +2156,7 @@ export const argumentReadVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'workspace path': workspacePathShape,
   'repo path': repoPathShape,
   'reflection packet': reflectionPacketShape,
+  'dream packet': dreamPacketShape,
   'session locate': sessionLocateShape,
   'session show': sessionMutationShape,
   'task show': taskShowShape,
@@ -2054,6 +2184,9 @@ export const mutationVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'reflection open': reflectionOpenShape,
   'reflection record': reflectionRecordShape,
   'reflection cadence': reflectionCadenceReportShape,
+  'dream open': dreamOpenShape,
+  'dream record': dreamRecordShape,
+  'dream cadence': dreamCadenceShape,
   'task open': taskMutationShape,
   'task pause': taskMutationShape,
   'task resume': taskMutationShape,

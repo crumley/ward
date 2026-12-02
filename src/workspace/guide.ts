@@ -146,11 +146,12 @@ export const TERMS: readonly Term[] = [
     ],
   },
   {
-    said: 'remember this for the floor, a lesson, a retro',
+    said: 'remember this for the floor, a lesson, a retro, tidy the notes',
     means:
       'A floor note is one dated fact the next session on that floor reads. A reflection ' +
-      'rewrites the notes from finished work, for the human to merge.',
-    verbs: ['ward project note FLOOR TEXT', 'ward reflection packet FLOOR'],
+      "rewrites the notes from finished work, and a dream tidies every floor's notes, each " +
+      'for the human to merge.',
+    verbs: ['ward project note FLOOR TEXT', 'ward reflection packet FLOOR', 'ward dream packet'],
   },
   {
     said: 'reflection due, remind me less often, turn the reflection reminder off',

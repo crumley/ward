@@ -111,6 +111,14 @@ import {
   waitedFor,
 } from '../workspace/dispatch.ts';
 import { type Finding, runDoctor } from '../workspace/doctor.ts';
+import {
+  DREAM_KEYS,
+  type DreamPacket,
+  dreamPacket,
+  openDream,
+  recordDream,
+  setDreamCadence,
+} from '../workspace/dream.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
 import { type FloorMoveReport, renameFloor, renumberFloor } from '../workspace/floor-move.ts';
 import { type FloorsResolved, resolveFloorArgs } from '../workspace/floor-ref.ts';
@@ -236,6 +244,10 @@ import {
 import {
   contextJson,
   doctorJson,
+  dreamCadenceJson,
+  dreamOpenJson,
+  dreamPacketJson,
+  dreamRecordJson,
   guideIndexJson,
   guideJson,
   printJson,
@@ -870,6 +882,81 @@ const reflection = command(
   { brief: message`Reflect on a floor's finished work, proposed on a stewardship branch.` },
 );
 
+// Dream (design/0114-dream/): reflection's three acts over the notes
+// themselves — every floor's in one pass, or one floor's with --floor.
+const dream = command(
+  'dream',
+  or(
+    command(
+      'packet',
+      object({
+        action: constant('dream-packet'),
+        floor: optional(
+          option('--floor', floorNumber('any'), {
+            description: message`Focus on this floor's notes and the ground floor's.`,
+          }),
+        ),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`What a dream would tidy: every floor's notes, with their sizes and ages, and the repositories each may be checked against.`,
+      },
+    ),
+    command(
+      'open',
+      object({
+        action: constant('dream-open'),
+        floor: optional(
+          option('--floor', floorNumber(), {
+            description: message`Focus the dream on this floor's notes and the ground floor's.`,
+          }),
+        ),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`Open a dream: a ground-floor task and a worktree of the workspace's own repository to tidy the notes in.`,
+      },
+    ),
+    command(
+      'record',
+      object({
+        action: constant('dream-record'),
+        file: optional(argument(string({ metavar: 'FILE' }))),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`Record the open dream from the summary in FILE (- for stdin) and commit it, with the notes changes, on its branch; with no FILE, commit a revision of the notes under the record as written.`,
+      },
+    ),
+    // The dream's part of the workspace's cadence (design/0114-dream/), set
+    // as the reflection cadence is: with no rule named it shows.
+    command(
+      'cadence',
+      object({
+        action: constant('dream-cadence'),
+        bytes: optional(
+          option('--bytes', string({ metavar: 'N|off|default' }), {
+            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so Ward's default applies.`,
+          }),
+        ),
+        days: optional(
+          option('--days', string({ metavar: 'N|off|default' }), {
+            description: message`Due once this many days have passed since the last dream of every floor, with the notes changed since; off and default as for --bytes.`,
+          }),
+        ),
+        off: option('--off', {
+          description: message`Turn the reminder off: both rules off.`,
+        }),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`Show or set when the notes are due a dream: a floor's notes past a size, or days since the last dream (defaults 16384 bytes, 30 days).`,
+      },
+    ),
+  ),
+  { brief: message`Tidy the notes across the workspace, proposed on a stewardship branch.` },
+);
+
 const task = command(
   'task',
   or(
@@ -1435,7 +1522,7 @@ const version = object({
 
 const cli = or(
   group('Where things stand', or(status, whoami, doctor, search, context)),
-  group('Work', or(project, task, worktree, reflection)),
+  group('Work', or(project, task, worktree, reflection, dream)),
   group('Sessions', session),
   group('The workspace', or(workspace, repo, shell)),
   group('Reference', or(guide, schema)),
@@ -1772,6 +1859,99 @@ async function answer(invoked: Invocation): Promise<void> {
               report.deliveries
                 .map((delivery) => `\n  delivers ${renderDelivery(delivery)}`)
                 .join(''),
+          );
+          renderReflectionActs(report.remaining);
+          break;
+        }
+        case 'dream-packet': {
+          const packet = await dreamPacket(await requireWorkspace(), result.floor);
+          if (result.json) {
+            printJson(dreamPacketJson(packet));
+            break;
+          }
+          renderDreamPacket(packet);
+          break;
+        }
+        case 'dream-open': {
+          const report = await openDream(await requireMutableWorkspace(), result.floor);
+          if (result.json) {
+            printJson(dreamOpenJson(report));
+            break;
+          }
+          console.log(
+            `${pc.green(report.outcome)} a dream of ` +
+              (report.focus === undefined
+                ? 'every floor'
+                : `floor ${pc.bold(String(report.focus))}`) +
+              `: task ${pc.bold(report.task)}, branch ${report.branch}\n  ${report.path}\n` +
+              `  a dream may change: ${report.editable.join(', ')}`,
+          );
+          renderReflectionActs(report.remaining);
+          break;
+        }
+        case 'dream-cadence': {
+          if (result.off && (result.bytes !== undefined || result.days !== undefined)) {
+            throw new WardError(
+              '--off sets both rules off — name it alone, or set --bytes and --days',
+            );
+          }
+          const bytes = result.off
+            ? 'off'
+            : result.bytes === undefined
+              ? undefined
+              : parseCadenceChange('--bytes', result.bytes);
+          const days = result.off
+            ? 'off'
+            : result.days === undefined
+              ? undefined
+              : parseCadenceChange('--days', result.days);
+          const writes = bytes !== undefined || days !== undefined;
+          const root = writes ? await requireMutableWorkspace() : await requireWorkspace();
+          const report = await setDreamCadence(root, {
+            ...(bytes === undefined ? {} : { bytes }),
+            ...(days === undefined ? {} : { days }),
+          });
+          if (result.json) {
+            printJson(dreamCadenceJson(report));
+            break;
+          }
+          const said = report.outcome === 'shown' ? '' : ` — ${pc.green(report.outcome)}`;
+          console.log(`Dream cadence of ${pc.bold('the workspace')}${said}`);
+          for (const key of DREAM_KEYS) {
+            const setting = report.effective[key];
+            console.log(
+              `  ${key.padEnd(5)} ${String(setting.value).padEnd(5)} ${pc.dim(setting.from === 'workspace' ? 'set on the workspace record' : "Ward's default")}`,
+            );
+          }
+          if (report.off)
+            console.log(pc.dim('\nthe reminder is off: nothing says the notes are due'));
+          break;
+        }
+        case 'dream-record': {
+          const root = await requireMutableWorkspace();
+          const text =
+            result.file === undefined
+              ? undefined
+              : result.file === '-'
+                ? await invocation().readStdin()
+                : await readSummaryFile(result.file);
+          const report = await recordDream(root, text, declaredSession());
+          if (result.json) {
+            printJson(dreamRecordJson(report));
+            break;
+          }
+          const { before, after } = report.notes;
+          console.log(
+            `${pc.green(report.outcome)} dream ${report.number} ` +
+              pc.dim(`(${report.path}, commit ${report.commit} on ${report.branch})`) +
+              (report.outcome === 'unchanged'
+                ? '\n  nothing to revise — the notes are as last committed'
+                : '') +
+              (report.changed.length === 0
+                ? '\n  proposes no change to the notes'
+                : `\n  proposes changes to ${report.changed.join(', ')}`) +
+              `\n  the notes: ${before.notes} notes in ${before.bytes} bytes before, ` +
+              `${after.notes} in ${after.bytes} after`,
           );
           renderReflectionActs(report.remaining);
           break;
@@ -3767,6 +3947,53 @@ function renderReflectionActs(acts: readonly ReflectionAct[]): void {
   }
 }
 
+function renderDreamPacket(packet: DreamPacket): void {
+  const since =
+    packet.since === undefined
+      ? 'never dreamt'
+      : `since dream ${packet.since.number} (${packet.since.through}` +
+        `${packet.since.focus === undefined ? '' : `, floor ${packet.since.focus}`})`;
+  console.log(
+    `${packet.focus === undefined ? 'Every floor' : `Floor ${pc.bold(String(packet.focus))} and the ground floor`}: ` +
+      `${packet.total.notes} notes in ${packet.total.files} files, ${packet.total.bytes} bytes, ${since}` +
+      pc.dim(` — due at ${packet.cadence.bytes} bytes a floor, or ${packet.cadence.days} days`),
+  );
+  if (packet.vehicle !== undefined) {
+    console.log(
+      `  dream open: task ${pc.bold(packet.vehicle.task)}` +
+        (packet.vehicle.path === undefined
+          ? ''
+          : `, ${packet.vehicle.path} (branch ${packet.vehicle.branch}) — measured there`),
+    );
+  }
+  for (const notes of packet.floors) {
+    const range =
+      notes.oldest === undefined
+        ? 'undated'
+        : `${notes.oldest} to ${notes.newest} (${notes.dated} dated)`;
+    console.log(
+      `\n  ${pc.bold(`floor ${notes.floor}`)} ${notes.slug}${notes.ground === true ? pc.dim(' (ground)') : ''} ` +
+        pc.dim(notes.path) +
+        (notes.missing === true
+          ? pc.yellow(' [no notes file]')
+          : `\n      ${notes.notes} notes, ${notes.lines} lines, ${notes.bytes} bytes` +
+            `${notes.over ? pc.yellow(' [past the size]') : ''} — ${range}`),
+    );
+    for (const repo of notes.repositories) {
+      console.log(
+        pc.dim(
+          `      claims ${repo.name}${repo.checkout === undefined ? '' : ` — check read-only in ${repo.checkout}`}`,
+        ),
+      );
+    }
+  }
+  if (packet.vehicle === undefined) {
+    console.log(
+      `\nOpen it with: ward dream open${packet.focus === undefined ? '' : ` --floor ${packet.focus}`}`,
+    );
+  }
+}
+
 function renderReflectionPacket(packet: ReflectionPacket): void {
   const since =
     packet.since === undefined
@@ -3979,7 +4206,13 @@ async function cmdTaskClose(
  */
 async function closeHint(root: string, report: CloseReport): Promise<ReflectionHint | undefined> {
   const record = report.task.record;
-  if (record.floor === undefined || record.stewardship === 'reflection') return undefined;
+  if (
+    record.floor === undefined ||
+    record.stewardship === 'reflection' ||
+    record.stewardship === 'dream'
+  ) {
+    return undefined;
+  }
   try {
     return await reflectionHint(root, record.floor);
   } catch {

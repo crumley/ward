@@ -29,6 +29,7 @@ export type HitKind =
   | 'project'
   | 'notes'
   | 'reflection'
+  | 'dream'
   | 'task'
   | 'brief'
   | 'hand-off'
@@ -162,6 +163,7 @@ function kindOf(path: string): HitKind {
   if (path.startsWith('repositories/')) return 'repository';
   if (/(^|\/)sessions\/[^/]+$/.test(path)) return 'session';
   if (/\/reflections\/[^/]+$/.test(path)) return 'reflection';
+  if (/\/dreams\/[^/]+$/.test(path)) return 'dream';
   if (TASK_DIR.test(path)) {
     if (file === 'task.md') return 'task';
     if (file === 'brief.md') return 'brief';

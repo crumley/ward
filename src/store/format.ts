@@ -161,6 +161,23 @@ export const FORMAT_LEVELS: readonly FormatLevel[] = [
       (type === 'workspace' || type === 'project') &&
       (data as { cadence?: unknown }).cadence !== undefined,
   },
+  {
+    level: 8,
+    entry: '0114-dream',
+    introduces:
+      'dream: a task marked `stewardship: dream`, with the floor it may `focus` on, the ' +
+      "ground floor's `dreams/` records, and the dream's part of the workspace's `cadence`",
+    older:
+      'a ward that reads only format 7 refuses this workspace until it is updated; a ward from ' +
+      'before the guard (design 0066) is not stopped, and fails on a dream task record wherever ' +
+      "it lists tasks; a ward at format 7 drops the dream's cadence from any workspace record it " +
+      'rewrites — update ward on every machine that shares this workspace',
+    needs: (type, data) =>
+      type === 'dream' ||
+      (type === 'task' && (data as { stewardship?: unknown }).stewardship === 'dream') ||
+      (type === 'workspace' &&
+        (data as { cadence?: { dream?: unknown } }).cadence?.dream !== undefined),
+  },
 ];
 
 /** The highest level this Ward reads and writes. */

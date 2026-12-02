@@ -29,14 +29,14 @@ export const COLLECTION = 'record';
  * changes this constant in the same diff, and the next search re-registers.
  */
 export const RECORD_MASK =
-  '{AGENTS.md,projects/*/!(AGENTS).md,projects/*/{reflections,sessions}/*.md,' +
+  '{AGENTS.md,projects/*/!(AGENTS).md,projects/*/{dreams,reflections,sessions}/*.md,' +
   'projects/*/tasks/*/*.md,projects/*/tasks/*/sessions/*.md,sessions/*.md,' +
   'tasks/*/*.md,tasks/*/sessions/*.md,repositories/*.md}';
 
 /** What qmd is told the collection is: it hands this to its reranker. */
 export const RECORD_CONTEXT =
   'A Ward workspace record: task records, briefs and hand-offs, floor notes and project ' +
-  'records, reflection records, session records, and repository records.';
+  'records, reflection and dream records, session records, and repository records.';
 
 /** How to install qmd, as every degraded surface says it. */
 export const QMD_INSTALL = 'npm install -g @tobilu/qmd';

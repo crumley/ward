@@ -42,6 +42,12 @@ import type { StepReport } from '../workspace/converge.ts';
 import type { CreateReport } from '../workspace/create.ts';
 import type { DispatchReport, DispatchStanding } from '../workspace/dispatch.ts';
 import type { DoctorReport } from '../workspace/doctor.ts';
+import type {
+  DreamCadenceReport,
+  DreamOpenReport,
+  DreamPacket,
+  DreamRecordReport,
+} from '../workspace/dream.ts';
 import { type IdentityReport, identityOf } from '../workspace/floor-identity.ts';
 import type { FloorMoveReport, MovedWorktree } from '../workspace/floor-move.ts';
 import {
@@ -133,6 +139,14 @@ import type {
   WorktreeRebaseShape,
 } from './schema.ts';
 import {
+  type DreamCadenceShape,
+  type DreamOpenShape,
+  type DreamPacketShape,
+  type DreamRecordShape,
+  dreamCadenceShape,
+  dreamOpenShape,
+  dreamPacketShape,
+  dreamRecordShape,
   type ReflectionOpenShape,
   type ReflectionPacketShape,
   type ReflectionRecordShape,
@@ -919,6 +933,23 @@ export function reflectionCadenceJson(report: CadenceReport): ReflectionCadenceR
  * the wire shape; this is the boundary where it is checked as one, so a field
  * added to the report and not to the schema fails here and not in a reader.
  */
+/** `dream packet` (design/0114-dream/): the packet is already the shape. */
+export function dreamPacketJson(packet: DreamPacket): DreamPacketShape {
+  return dreamPacketShape.parse(packet);
+}
+
+export function dreamCadenceJson(report: DreamCadenceReport): DreamCadenceShape {
+  return dreamCadenceShape.parse(report);
+}
+
+export function dreamOpenJson(report: DreamOpenReport): DreamOpenShape {
+  return dreamOpenShape.parse(report);
+}
+
+export function dreamRecordJson(report: DreamRecordReport): DreamRecordShape {
+  return dreamRecordShape.parse(report);
+}
+
 export function reflectionPacketJson(packet: ReflectionPacket): ReflectionPacketShape {
   return reflectionPacketShape.parse(packet);
 }

@@ -92,8 +92,13 @@ export const FLOOR_AGENTS_MD_HISTORY: readonly DefaultVersion[] = [
     sha256: '414567edb7eb172df1f5e64dc12e227b7f1e5033d66a4c5733f4845231385941',
     era: 'design 0069 (floor reflection)',
   },
-  // Current since design 0092: a reflection's repository lessons go into
-  // the repository as a task and pull request.
+  // design 0092 — a reflection's repository lessons go into the repository
+  // as a task and pull request.
+  {
+    sha256: '5e9c77f59713b53255455156183ef9319de91932a2c9bed9a970c7708c7c2e52',
+    era: 'design 0092 (reflection repository lessons)',
+  },
+  // Current since design 0114: a dream tidies the notes of every floor.
 ];
 
 /**
