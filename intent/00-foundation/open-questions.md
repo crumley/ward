@@ -19,8 +19,11 @@ relevant slice (and reflected in tests and code).
   [`../01-concepts/04-reflection-and-evolution.md`](../01-concepts/04-reflection-and-evolution.md))
   but nothing states what fires them when no session is attached — a resident background process, or
   opportunistic work on CLI invocation. It spans the toil, reflection, the store's
-  no-resident-process constraint, and the workspace's own lifecycle. (Owned by
-  [`../01-concepts/06-workspace-lifecycle.md`](../01-concepts/06-workspace-lifecycle.md).)
+  no-resident-process constraint, and the workspace's own lifecycle. _Settled in part:_ cadence
+  reflection and dream are not fired at all — whether one is due is derived whenever a surface is
+  asked, and a human or their agent runs it
+  ([`../01-concepts/04-reflection-and-evolution.md`](../01-concepts/04-reflection-and-evolution.md)).
+  (Owned by [`../01-concepts/06-workspace-lifecycle.md`](../01-concepts/06-workspace-lifecycle.md).)
 
 ## Index of per-slice open questions
 
@@ -36,9 +39,11 @@ relevant slice (and reflected in tests and code).
   for gated actions; hook validation; refresh/rebase cadence; workdir hooks (own set or a degenerate
   case of the worktree hooks); policy-encoding home (_task states now settled_).
 - [`01-concepts/04-reflection-and-evolution.md`](../01-concepts/04-reflection-and-evolution.md) —
-  reflection-type taxonomy; cadence/boundary triggers (_recovery completion now settled as an event
-  trigger_); cross-chunk learnings. (_Versioning, migration, and reconciliation — with migration
-  safety — moved to
+  reflection-type taxonomy; cadence/boundary triggers, narrowed (_recovery completion settled as an
+  event trigger; cadence reflection and dream settled as human-initiated on a derived reminder kept
+  in the record — still open: whether Ward ever starts one itself, and whether scope-boundary
+  reflection fires at the boundary_); cross-chunk learnings. (_Versioning, migration, and
+  reconciliation — with migration safety — moved to
   [`01-concepts/06-workspace-lifecycle.md`](../01-concepts/06-workspace-lifecycle.md)._)
 - [`01-concepts/05-context-loading.md`](../01-concepts/05-context-loading.md) — none open (_the
   append-vs-rewrite line now settled as the two-zone model — below_).
