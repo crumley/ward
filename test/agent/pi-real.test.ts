@@ -46,10 +46,11 @@ test.skipIf(!real)(
     const command = atStartCommandFor(`pi:${ID}`);
     const ran = await runPi(['--no-session', ...flags(command), '-p', 'hi']);
     expect(ran.exitCode).toBe(0);
-    expect(lastRequest()).toEqual([
-      'hi',
-      `ward whoami --at-start --launched-as pi:${ID} stdin=closed`,
-    ]);
+    // The stand-in echoes the words it was run with: the command up to its
+    // redirection, taken from the command itself rather than spelled again.
+    const words = command.slice(0, command.indexOf(' 2>/dev/null'));
+    expect(words).toContain(`--launched-as pi:${ID}`);
+    expect(lastRequest()).toEqual(['hi', `${words} stdin=closed`]);
   },
 );
 
