@@ -244,21 +244,24 @@ function editablePaths(project: FoundProject): string[] {
  * The act that carries a lesson out of the notes and into a repository the
  * floor works on, where every agent working there meets it
  * (design/0092-reflection-repository-lessons/). It travels as ordinary work
- * on the floor — a task and a pull request — never on the reflection's
- * branch, which may change the notes alone. The floor's claims name where to
- * look first; with none, the act names no repository.
+ * — a task and a pull request — never on the reflection's branch, which may
+ * change the notes alone. The task opens where the repository's work lives:
+ * `--repo` routes it to the floor claiming that repository, this one for its
+ * own claims and another for a repository it only uses, which for the ground
+ * floor is every one (design/0116-cross-floor-deliveries/). The floor's
+ * claims name where to look first; with none, the act names no repository.
  */
 function repositoryAct(project: FoundProject): ReflectionAct {
-  const floor = project.record.floor;
   const claims = project.record.repositories ?? [];
   const repos = claims.length === 0 ? 'a repository the floor works on' : claims.join(', ');
   return {
     step: 'deliver',
     detail:
       `carry what is true of ${repos} into it — its guidance, intent, skills or code — as a ` +
-      `task and pull request on floor ${floor}, and name each task when recording ` +
-      '(--delivers ADDRESS, once for each)',
-    command: `ward task open SLUG --project ${floor} --repo ${claims.length === 1 ? claims[0] : 'NAME'}`,
+      'task and pull request on the floor that works on it (--repo opens it on the floor ' +
+      'claiming the repository), and name each task when recording (--delivers ADDRESS, once ' +
+      'for each, on any floor)',
+    command: `ward task open SLUG --repo ${claims.length === 1 ? claims[0] : 'NAME'}`,
   };
 }
 
@@ -826,7 +829,7 @@ export async function recordReflection(
     // from the workspace, where the tasks were opened after the copy was cut.
     const everyone = await readTasks(root);
     const before = own?.record.deliveries ?? [];
-    const added = deliveryTasks(everyone, project, delivers).filter(
+    const added = deliveryTasks(everyone, delivers).filter(
       (task) => !before.some((delivery) => delivery.task === task.dir),
     );
     const deliveries = [...before, ...added.map((task) => ({ task: task.dir }))];
@@ -915,16 +918,16 @@ export async function recordReflection(
 
 /**
  * The tasks named by `--delivers`, each resolved and refused before anything
- * is written: it must name a task, and that task must stand on the reflected
- * floor, where the `deliver` act opens it. An open task answers first, as
+ * is written: it must name a task. The task may stand on any floor
+ * (design/0116-cross-floor-deliveries/): a lesson belongs in a repository,
+ * and the repository's work lives where its floor works on it, which for the
+ * ground floor is never the ground floor. The record keeps the task's
+ * directory, which names its floor, and a move, rename or renumber rewrites
+ * it on every floor's reflections. An open task answers first, as
  * everywhere; a closed one answers while its room names it alone, so a
  * delivery that has already landed can still be named.
  */
-function deliveryTasks(
-  everyone: readonly FoundTask[],
-  project: FoundProject,
-  inputs: readonly string[],
-): FoundTask[] {
+function deliveryTasks(everyone: readonly FoundTask[], inputs: readonly string[]): FoundTask[] {
   const found = new Map<string, FoundTask>();
   for (const input of inputs) {
     const wanted = requireTaskAddress(input);
@@ -942,13 +945,6 @@ function deliveryTasks(
       throw new WardError(
         `--delivers ${input}: no task at ${spellAddress(wanted)} — nothing was recorded ` +
           '(see: ward task list)',
-      );
-    }
-    if (!task.dir.startsWith(`${project.dir}/tasks/`)) {
-      throw new WardError(
-        `--delivers ${input}: ${taskAddress(task)} is not on floor ${project.record.floor} — a ` +
-          "reflection's deliveries are work on the floor it reflects (ward task open SLUG " +
-          `--project ${project.record.floor} --repo NAME); nothing was recorded`,
       );
     }
     found.set(task.dir, task);

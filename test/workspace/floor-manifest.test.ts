@@ -40,7 +40,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 
 test('the floor default is pinned; changing it must move its old hash into the history', () => {
   expect(sha256OfText(FLOOR_AGENTS_MD)).toBe(
-    'ac0080c420c128fbe3d0c71bfc6c4c5002790a8a8d6d3d9cf1c29d061b17c34c', // since design 0114
+    '3cc4f0f4cbe475c41cc54b430a2e6be20cdc2d7d995f2926f0c30ca8860ca703', // since design 0116
   );
   const hashes = [...FLOOR_AGENTS_MD_HISTORY.map((v) => v.sha256), sha256OfText(FLOOR_AGENTS_MD)];
   expect(new Set(hashes).size).toBe(hashes.length);
