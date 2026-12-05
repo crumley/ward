@@ -1319,6 +1319,9 @@ const session = command(
             description: message`With --all: only the sessions whose window belongs in this floor's host.`,
           }),
         ),
+        assumeIdle: option('--assume-idle', {
+          description: message`Your word, in place of Ward's idle check: you have looked at each run this restarts and it sits idle at an empty, ordinary prompt, with no work you need kept running. Restart it even where Ward cannot tell idle from busy (a pi run) or reads it busy. The exit is typed at the prompt as keys: if a run is in fact mid-turn it ends at once and that turn is cut off, and anything the run is still doing when it exits is stopped. A question, a dialog, a draft on the line, background work Ward can see, and a run that does not end in time are still refused, and a restart from inside still waits for its own turn to end. An agent passes it only when its human asks.`,
+        }),
         // The restart helper's own form (design/0091-session-restart/): never typed by hand.
         afterTurn: option('--after-turn', { hidden: true }),
         json: jsonFlag(),
@@ -2205,8 +2208,9 @@ async function answer(invoked: Invocation): Promise<void> {
         }
         case 'session-restart': {
           const id = restartTarget(result);
-          if (id === undefined) await cmdSessionRestartAll(result.go, result.floor, result.json);
-          else await cmdSessionRestart(id, result.afterTurn, result.json);
+          if (id === undefined) {
+            await cmdSessionRestartAll(result.go, result.floor, result.assumeIdle, result.json);
+          } else await cmdSessionRestart(id, result.afterTurn, result.assumeIdle, result.json);
           break;
         }
         case 'session-attach':
@@ -4612,6 +4616,7 @@ interface RestartArgs {
   readonly go: boolean;
   readonly floor: number | undefined;
   readonly afterTurn: boolean;
+  readonly assumeIdle: boolean;
 }
 
 /**
@@ -4656,14 +4661,23 @@ function restartTarget(args: RestartArgs): string | undefined {
  * owns, and the caller is told to end its turn. `--after-turn` is that
  * helper's own form.
  */
-async function cmdSessionRestart(id: string, afterTurn: boolean, json: boolean): Promise<void> {
+async function cmdSessionRestart(
+  id: string,
+  afterTurn: boolean,
+  assumeIdle: boolean,
+  json: boolean,
+): Promise<void> {
   const root = await requireMutableWorkspace();
+  const options = { assumeIdle };
   let row: RestartRow;
   try {
-    if (afterTurn) row = await restartAfterTurn(root, id);
+    if (afterTurn) row = await restartAfterTurn(root, id, options);
     else {
-      const { step } = await assessSession(root, id);
-      row = step === 'self' ? await scheduleSelfRestart(root, id) : await restartSession(root, id);
+      const { step } = await assessSession(root, id, options);
+      row =
+        step === 'self'
+          ? await scheduleSelfRestart(root, id, options)
+          : await restartSession(root, id, options);
     }
   } catch (error) {
     if (error instanceof RestartRefused) {
@@ -4689,7 +4703,8 @@ async function cmdSessionRestart(id: string, afterTurn: boolean, json: boolean):
       : pc.dim(
           ` (${row.placed.group}, window ${row.placed.window}${row.placed.inPlace ? '' : ", placed fresh in its own floor's host"})`,
         );
-  console.log(`${pc.green('restarted')} session ${pc.bold(id)}${where}`);
+  const word = row.idle === 'assumed' ? pc.dim(` — idle assumed on your word (${row.detail})`) : '';
+  console.log(`${pc.green('restarted')} session ${pc.bold(id)}${where}${word}`);
 }
 
 /**
@@ -4699,16 +4714,18 @@ async function cmdSessionRestart(id: string, afterTurn: boolean, json: boolean):
 async function cmdSessionRestartAll(
   go: boolean,
   floor: number | undefined,
+  assumeIdle: boolean,
   json: boolean,
 ): Promise<void> {
   const root = go ? await requireMutableWorkspace() : await requireWorkspace();
-  const plan = await planRestartAll(root, { floor });
+  const plan = await planRestartAll(root, { floor, assumeIdle });
   const width = Math.max(0, ...plan.sessions.map(({ record }) => record.id.length));
   const row = (session: RestartRow) => {
     if (json) return;
-    const word = session.outcome ?? session.step;
+    // A restart on the operator's word reads differently from a measured one.
+    const word = session.outcome ?? (session.idle === 'assumed' ? 'restart*' : session.step);
     const paint =
-      word === 'restarted' || word === 'restart'
+      word === 'restarted' || word === 'restart' || word === 'restart*'
         ? pc.green
         : word === 'scheduled' || word === 'self'
           ? pc.cyan
@@ -4719,7 +4736,9 @@ async function cmdSessionRestartAll(
     console.log(`  ${paint(word.padEnd(11))} ${session.record.id.padEnd(width)}  ${pc.dim(note)}`);
   };
   if (!json) {
-    const where = plan.floor === undefined ? '' : `, floor ${plan.floor} only`;
+    const where =
+      (plan.floor === undefined ? '' : `, floor ${plan.floor} only`) +
+      (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell or reads busy' : '');
     console.log(
       plan.sessions.length === 0
         ? `no open session on ${plan.machine} is hosted${where} — nothing to restart`
@@ -4744,9 +4763,17 @@ async function cmdSessionRestartAll(
         ),
       );
     }
+    if (plan.sessions.some((s) => s.idle === 'assumed')) {
+      console.log(
+        pc.dim(
+          'restart* — idle assumed on your word, not measured: a run that is in fact mid-turn ' +
+            'is cut off when its exit goes',
+        ),
+      );
+    }
     if (!go && plan.sessions.some((s) => s.step === 'restart' || s.step === 'self')) {
       console.log(
-        `restart them: ward session restart --all${plan.floor === undefined ? '' : ` --floor ${plan.floor}`} --go`,
+        `restart them: ward session restart --all${plan.floor === undefined ? '' : ` --floor ${plan.floor}`}${plan.assumeIdle ? ' --assume-idle' : ''} --go`,
       );
     }
   }

@@ -182,6 +182,15 @@ export interface HarnessAdapter {
    */
   inputLine?(screen: string): InputLine | null;
   /**
+   * False keeps hand-off notices out of this harness's runs even though its
+   * input line can be read (design/0115-restart-assume-idle/): the line is
+   * read so a restart can type and verify its exit line, while what a notice
+   * submitted mid-turn does there (pi steers it into the running turn rather
+   * than queueing it) is not yet decided. Absent means notices are typed
+   * wherever {@link inputLine} reads a line.
+   */
+  readonly takesNotices?: false;
+  /**
    * The line that ends a run cleanly when typed at its idle input line
    * (design/0091-session-restart/): `/exit`, `/quit`. Absent for a harness
    * Ward does not know how to end, and such a run is never restarted.

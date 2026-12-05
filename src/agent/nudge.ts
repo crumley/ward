@@ -172,6 +172,12 @@ async function nudgeOne(
       detail: `Ward cannot read the input line of its harness (${adapter?.name ?? 'no handle'})`,
     };
   }
+  if (adapter?.takesNotices === false) {
+    return {
+      outcome: 'unreachable',
+      detail: `Ward does not type notices into its harness (${adapter.name})`,
+    };
+  }
   const host = given ?? hostOf(kind, env);
   const check = host.check();
   if (!check.usable) return { outcome: 'unreachable', detail: `no ${kind} here (${check.reason})` };

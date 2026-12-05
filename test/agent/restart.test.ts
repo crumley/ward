@@ -19,6 +19,7 @@ import {
   restartSession,
   scheduleSelfRestart,
 } from '../../src/agent/restart.ts';
+import { sessionRestartAllJson } from '../../src/cli/json.ts';
 import { sessionRestartAllShape } from '../../src/cli/schema.ts';
 import {
   listRestartNotices,
@@ -26,6 +27,7 @@ import {
   writeRestartNotice,
 } from '../../src/global/restart-notice.ts';
 import { claudeBusy, claudeInputLine, mungeCwd } from '../../src/harness/claude.ts';
+import { piAdapter, piInputLine, piSessionDir } from '../../src/harness/pi.ts';
 import type { FoundWindow } from '../../src/host/host.ts';
 import type { SessionRecord } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
@@ -561,9 +563,9 @@ test('sweep: restarts the idle rows in order, leaves the rest, and is charged on
     [down.id, 'not-running'],
   ]);
   expect(head()).toBe(before);
-  expect(sessionRestartAllShape.safeParse({ ...planJsonOf(plan), enacted: false }).success).toBe(
-    true,
-  );
+  expect(
+    sessionRestartAllShape.safeParse(sessionRestartAllJson(plan, plan.sessions, false)).success,
+  ).toBe(true);
 
   const rows = await enactRestartAll(ws, plan, { host: fake });
   expect(rows.map((r) => r.outcome ?? r.step)).toEqual([
@@ -575,6 +577,441 @@ test('sweep: restarts the idle rows in order, leaves the rest, and is charged on
   expect(fake.typed.map((t) => t.window)).toEqual(['@1', '@2']);
   expect(leftUndone(rows)).toBe(true);
   expect(leftUndone(rows.filter((r) => r.step !== 'busy'))).toBe(false);
+});
+
+// -- on the operator's word: --assume-idle (design/0115-restart-assume-idle/) -------
+
+const PI_FIXTURES = new URL('../fixtures/pi-1.8.0/', import.meta.url).pathname;
+const piScreen = (name: string) => readFileSync(join(PI_FIXTURES, `${name}.txt`), 'utf8');
+
+interface AssumedCase extends StepCase {
+  readonly idle?: 'measured' | 'assumed';
+  readonly signal?: 'screen' | 'program-status';
+  readonly reports?: 'working' | 'blocked' | 'idle';
+}
+
+const ASSUMED: AssumedCase[] = [
+  // What the word passes: no idle reader, and a busy reading.
+  {
+    name: 'a pi run at its idle prompt',
+    handle: 'pi:',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('idle') } }),
+    step: 'restart',
+    idle: 'assumed',
+    says: 'cannot tell whether a pi run is idle',
+  },
+  {
+    // The risk the operator takes on: Ward cannot see this turn, and would type into it.
+    name: 'a pi run that is in fact mid-turn',
+    handle: 'pi:',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('mid-turn') } }),
+    step: 'restart',
+    idle: 'assumed',
+    says: "idle assumed on the operator's word",
+  },
+  {
+    name: 'a Claude Code run its screen reads mid-turn',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('mid-turn') } }),
+    step: 'restart',
+    idle: 'assumed',
+    signal: 'screen',
+    says: 'though its screen shows a turn in progress',
+  },
+  {
+    name: 'a run that reports itself working',
+    reports: 'working',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('idle') } }),
+    step: 'restart',
+    idle: 'assumed',
+    signal: 'program-status',
+    says: 'though it reports itself working',
+  },
+  // A run Ward reads idle needs no word: its idle stays measured.
+  {
+    name: 'a Claude Code run it reads idle',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('idle') } }),
+    step: 'restart',
+    idle: 'measured',
+    signal: 'screen',
+    says: 'idle in host-0, window @1',
+  },
+  {
+    name: 'a run that reports itself idle',
+    reports: 'idle',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('mid-turn') } }),
+    step: 'restart',
+    idle: 'measured',
+    signal: 'program-status',
+    says: 'it reports itself idle',
+  },
+  // What the word does not pass: everything that is not the idle check.
+  {
+    name: 'a pi selector open (an unrecognized screen)',
+    handle: 'pi:',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('settings-dialog') } }),
+    signal: 'screen',
+    step: 'no-prompt',
+    says: 'shows no input line',
+  },
+  {
+    name: 'a Claude Code permission question',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('permission-question') } }),
+    signal: 'screen',
+    step: 'no-prompt',
+    says: 'shows no input line',
+  },
+  {
+    name: 'a run reporting itself blocked on a question',
+    reports: 'blocked',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('permission-question') } }),
+    signal: 'screen',
+    step: 'no-prompt',
+    says: 'shows no input line',
+  },
+  {
+    name: 'background work',
+    host: (s) => ({
+      windows: [own(s)],
+      screens: { [s.id]: mainScreen('332', 'background-idle') },
+    }),
+    signal: 'screen',
+    step: 'background',
+    says: 'it holds background work (1 shell)',
+  },
+  {
+    name: 'a pi run with no history to resume from',
+    handle: 'pi:',
+    history: false,
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('idle') } }),
+    step: 'no-history',
+    says: 'no history to resume from yet',
+  },
+  {
+    name: 'a harness Ward cannot end at all',
+    handle: 'codex:run-9',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('idle') } }),
+    step: 'unsupported',
+    says: 'cannot end a',
+  },
+  {
+    name: "another machine's pi session",
+    handle: 'pi:',
+    ranOn: 'laptop',
+    host: () => ({}),
+    step: 'elsewhere',
+    says: 'ran on laptop',
+  },
+  {
+    name: 'a host that cannot answer',
+    host: () => ({ unknown: 'server not answering' }),
+    step: 'unknown',
+    says: 'server not answering',
+  },
+  // From inside: the helper waits on the caller's own turn, which needs a reader.
+  {
+    name: 'the caller stands in a Claude Code window',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('mid-turn') }, caller: '@1' }),
+    step: 'self',
+    says: 'a helper restarts it when this turn ends',
+  },
+  {
+    name: 'the caller stands in a pi window',
+    handle: 'pi:',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('idle') }, caller: '@1' }),
+    step: 'unsupported',
+    says: "cannot see a pi run's turn end",
+  },
+];
+
+test.each(ASSUMED)(
+  'assess --assume-idle: $name → $step',
+  async ({ history, handle, ranOn, host, step, says, idle, signal, reports }) => {
+    const session = await hosted({ handle: handle === 'pi:' ? piHandleNext() : handle, ranOn });
+    if (history !== false) fabricateHistory(session);
+    const before = head();
+    const fake = fakeHost(host(session));
+    if (reports !== undefined) fake.programState = () => ({ outcome: 'reported', state: reports });
+
+    const row = await assessSession(ws, session.id, { host: fake, assumeIdle: true });
+
+    expect(row.step).toBe(step);
+    expect(row.detail).toContain(says);
+    expect(row.idle).toBe(idle);
+    expect(row.signal).toBe(signal);
+    expect(await events(session.id)).toEqual(['opened']);
+    expect(head()).toBe(before);
+    expect([fake.holds, fake.typed, fake.relaunched, fake.detached]).toEqual([[], [], [], []]);
+  },
+);
+
+test.each<[string, (s: SessionRecord) => FakeHostOptions, RestartStep, string]>([
+  [
+    'a pi run, which names the flag for a human who has looked',
+    (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('idle') } }),
+    'unsupported',
+    `ward session restart SESSION --assume-idle`,
+  ],
+])('assess without the flag: %s', async (_, host, step, says) => {
+  const session = await hosted({ handle: piHandleNext() });
+  fabricateHistory(session);
+  const row = await assessSession(ws, session.id, { host: fakeHost(host(session)) });
+  expect(row.step).toBe(step);
+  expect(row.detail).toContain(says.replace('SESSION', session.id));
+  expect(row.idle).toBeUndefined();
+});
+
+test('restart --assume-idle: a pi run is held, sent /quit with no busy check, and resumed in place', async () => {
+  const session = await hosted({ handle: piHandleNext() });
+  const history = fabricateHistory(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: piScreen('idle') },
+    onTyped: 'exit',
+  });
+
+  const row = await restartSession(ws, session.id, { host: fake, assumeIdle: true });
+
+  expect(row).toMatchObject({
+    outcome: 'restarted',
+    step: 'restart',
+    idle: 'assumed',
+    placed: { group: 'host-0', window: '@1', inPlace: true },
+  });
+  expect(fake.holds).toEqual(['hold @1']);
+  const [typed] = fake.typed;
+  expect(typed?.text).toBe(piAdapter.exitLine);
+  // The read-back stays: the line is typed only where pi's editor reads, and
+  // submitted only once it reads back alone.
+  expect(typed?.inputLine).toBe(piInputLine);
+  // The busy check is what the word stands in for: none is made as it is typed.
+  expect(typed?.ready).toBeUndefined();
+  expect(await events(session.id)).toEqual(['opened', 'resumed']);
+  expect(fake.relaunched[0]?.command).toContain(history);
+});
+
+test('restart --assume-idle: a Claude Code run read busy is typed to with no busy check', async () => {
+  const session = await hosted({});
+  fabricateHistory(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+    onTyped: 'exit',
+  });
+
+  const row = await restartSession(ws, session.id, { host: fake, assumeIdle: true });
+
+  expect(row).toMatchObject({ outcome: 'restarted', idle: 'assumed', signal: 'screen' });
+  expect(fake.typed[0]?.ready).toBeUndefined();
+});
+
+test.each<[string, FakeHostOptions['typing'], RestartStep]>([
+  // pi draws no placeholder, so a draft is what the read-back finds, and it is put back.
+  [
+    'a draft on the line',
+    { outcome: 'withheld', reason: 'already held text', why: 'draft' },
+    'draft',
+  ],
+  // The screen turned into a selector or question as the line went: never submitted.
+  [
+    'no input line by the time it is typed',
+    { outcome: 'withheld', reason: 'gone', why: 'no-prompt' },
+    'no-prompt',
+  ],
+  ['a screen the host could not read', { outcome: 'unknown', reason: 'no answer' }, 'unknown'],
+])(
+  'restart --assume-idle: the exit line withheld (%s) still refuses and records nothing',
+  async (_, typing, step) => {
+    const session = await hosted({ handle: piHandleNext() });
+    fabricateHistory(session);
+    const fake = fakeHost({
+      windows: [own(session)],
+      screens: { [session.id]: piScreen('idle') },
+      ...(typing === undefined ? {} : { typing }),
+    });
+    const before = head();
+
+    await expect(
+      restartSession(ws, session.id, { host: fake, assumeIdle: true }),
+    ).rejects.toMatchObject({ step });
+
+    expect(fake.holds).toEqual(['hold @1', 'release @1']);
+    expect(fake.relaunched).toEqual([]);
+    expect(await events(session.id)).toEqual(['opened']);
+    expect(head()).toBe(before);
+  },
+);
+
+test('restart --assume-idle: a run that does not end in time is left going — no signal, no kill', async () => {
+  const session = await hosted({ handle: piHandleNext() });
+  fabricateHistory(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: piScreen('idle') },
+    onTyped: 'stay',
+  });
+
+  await expect(
+    restartSession(ws, session.id, {
+      host: fake,
+      assumeIdle: true,
+      env: { ...process.env, WARD_RESTART_EXIT_WAIT_MS: '200' },
+    }),
+  ).rejects.toMatchObject({ step: 'timeout' });
+  expect(fake.holds).toEqual(['hold @1', 'release @1']);
+  // One line typed, and nothing after it: no second exit, no close of its window.
+  expect(fake.typed).toHaveLength(1);
+  expect(fake.closed).toEqual([]);
+  expect(fake.relaunched).toEqual([]);
+  expect(await events(session.id)).toEqual(['opened']);
+});
+
+test('self --assume-idle: the helper is handed the flag beside --after-turn', async () => {
+  const session = await hosted({});
+  fabricateHistory(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+    caller: '@1',
+  });
+
+  const row = await scheduleSelfRestart(ws, session.id, {
+    host: fake,
+    assumeIdle: true,
+    env: { ...process.env, TMUX: '/tmp/x,1,0', TMUX_PANE: '%1' },
+  });
+
+  expect(row.outcome).toBe('scheduled');
+  expect(fake.detached[0]?.command.slice(-5)).toEqual([
+    'session',
+    'restart',
+    session.id,
+    '--after-turn',
+    '--assume-idle',
+  ]);
+});
+
+test('self --assume-idle: refused for a pi run, whose turn end the helper could not see', async () => {
+  const session = await hosted({ handle: piHandleNext() });
+  fabricateHistory(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: piScreen('idle') },
+    caller: '@1',
+  });
+
+  await expect(
+    scheduleSelfRestart(ws, session.id, { host: fake, assumeIdle: true }),
+  ).rejects.toMatchObject({ step: 'unsupported' });
+  expect(fake.detached).toEqual([]);
+});
+
+test('helper --assume-idle: the caller’s own turn is still waited out, and a withheld retry keeps the flag', async () => {
+  const session = await hosted({});
+  fabricateHistory(session);
+  const busy = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+    onTyped: 'exit',
+  });
+  const env = { ...process.env, [RESTART_OF_ENV]: session.id, WARD_RESTART_GRACE_MS: '600' };
+
+  // The word is about the run at rest, never about this turn: busy past the grace is withheld.
+  await expect(
+    restartAfterTurn(ws, session.id, { host: busy, env, assumeIdle: true }),
+  ).rejects.toMatchObject({ step: 'busy' });
+  expect(busy.typed).toEqual([]);
+  expect((await readRestartNotice(id, session.id))?.retry).toBe(
+    `ward session restart ${session.id} --assume-idle`,
+  );
+});
+
+test('helper --assume-idle: once the turn ends, the restart goes on the word', async () => {
+  const session = await hosted({});
+  fabricateHistory(session);
+  const screens: Record<string, string> = { [session.id]: screenOf('mid-turn') };
+  const fake = fakeHost({ windows: [own(session)], screens, onTyped: 'exit' });
+  setTimeout(() => {
+    screens[session.id] = screenOf('after-turn');
+  }, 700);
+  const env = { ...process.env, [RESTART_OF_ENV]: session.id, WARD_RESTART_GRACE_MS: '5000' };
+
+  const row = await restartAfterTurn(ws, session.id, { host: fake, env, assumeIdle: true });
+
+  expect(row).toMatchObject({ outcome: 'restarted', idle: 'measured' });
+  expect(fake.typed[0]?.ready).toBeUndefined();
+});
+
+test('sweep --assume-idle: pi runs are restarted on the word, one refusal never stops the rest', async () => {
+  await openProject(ws, 'alpha');
+  const coordinator = await openWorkspaceSession(ws, 'coordinate', launch('c'));
+  const piIdle = await openFloorSession(ws, 1, 'pi idle', { handle: piHandleNext(), host: 'tmux' });
+  const piDialog = await openFloorSession(ws, 1, 'pi dialog', {
+    handle: piHandleNext(),
+    host: 'tmux',
+  });
+  const piDraft = await openFloorSession(ws, 1, 'pi draft', {
+    handle: piHandleNext(),
+    host: 'tmux',
+  });
+  const piLast = await openFloorSession(ws, 1, 'pi last', { handle: piHandleNext(), host: 'tmux' });
+  for (const s of [coordinator, piIdle, piDialog, piDraft, piLast]) fabricateHistory(s);
+  const fake = fakeHost({
+    windows: [
+      own(coordinator, 0, '@1'),
+      own(piIdle, 1, '@2'),
+      own(piDialog, 1, '@3'),
+      own(piDraft, 1, '@4'),
+      own(piLast, 1, '@5'),
+    ],
+    screens: {
+      [coordinator.id]: screenOf('idle'),
+      [piIdle.id]: piScreen('idle'),
+      [piDialog.id]: piScreen('settings-dialog'),
+      [piDraft.id]: piScreen('idle'),
+      [piLast.id]: piScreen('idle'),
+    },
+    onTyped: 'exit',
+  });
+  // The draft is found only as the exit line is read back, under the lock.
+  const typing = fake.typeLine.bind(fake);
+  fake.typeLine = (request) =>
+    request.session === piDraft.id
+      ? { outcome: 'withheld', reason: 'its input line already held text', why: 'draft' }
+      : typing(request);
+
+  const plain = await planRestartAll(ws, { host: fake });
+  expect(plain.sessions.map((s) => s.step)).toEqual([
+    'restart',
+    'unsupported',
+    'unsupported',
+    'unsupported',
+    'unsupported',
+  ]);
+
+  const plan = await planRestartAll(ws, { host: fake, assumeIdle: true });
+  expect(plan.assumeIdle).toBe(true);
+  expect(plan.sessions.map((s) => [s.record.id, s.step, s.idle])).toEqual([
+    [coordinator.id, 'restart', 'measured'],
+    [piIdle.id, 'restart', 'assumed'],
+    [piDialog.id, 'no-prompt', undefined],
+    [piDraft.id, 'restart', 'assumed'],
+    [piLast.id, 'restart', 'assumed'],
+  ]);
+  const json = sessionRestartAllJson(plan, plan.sessions, false);
+  expect(sessionRestartAllShape.parse(json)).toMatchObject({ assumeIdle: true });
+  expect(json.sessions.map((s) => s.idle)).toEqual(plan.sessions.map((s) => s.idle));
+
+  // The enactment follows the plan's word, whatever its caller passes.
+  const rows = await enactRestartAll(ws, plan, { host: fake });
+  expect(rows.map((r) => [r.outcome ?? r.step, r.refusedAt])).toEqual([
+    ['restarted', undefined],
+    ['restarted', undefined],
+    ['no-prompt', undefined],
+    ['refused', 'draft'],
+    ['restarted', undefined],
+  ]);
+  expect(fake.relaunched.map((r) => r.window)).toEqual(['@1', '@2', '@5']);
+  expect(leftUndone(rows)).toBe(true);
 });
 
 // -- the verb's refusals --------------------------------------------------------------
@@ -595,6 +1032,19 @@ test.each<[string, string[], string]>([
   expect(head()).toBe(before);
 });
 
+test('ward session restart --help: what --assume-idle asserts, what a wrong word costs, and who may give it', async () => {
+  const help = (await callWard(['session', 'restart', '--help'], ws)).stdout.replace(/\s+/gu, ' ');
+  for (const says of [
+    '--assume-idle',
+    'sits idle at an empty, ordinary prompt',
+    'if a run is in fact mid-turn it ends at once and that turn is cut off',
+    'a draft on the line, background work Ward can see, and a run that does not end in time are still refused',
+    'An agent passes it only when its human asks.',
+  ]) {
+    expect(help).toContain(says);
+  }
+});
+
 test('ward schema session restart: one session, or the sweep', async () => {
   const schema = JSON.parse((await callWard(['schema', 'session', 'restart'], ws)).stdout);
   expect(schema.anyOf).toHaveLength(2);
@@ -609,6 +1059,7 @@ let scratch: string;
 let ws: string;
 let id: string;
 let claudeHome: string;
+let piHome: string;
 let caseId = 0;
 let handles = 0;
 
@@ -642,30 +1093,31 @@ function nativeIdOf(record: SessionRecord): string {
   return (record.handle ?? '').replace(/^[a-z]+:/, '');
 }
 
+let piRuns = 0;
+
+/** A fresh pi handle: its native id is what its history file is named for. */
+function piHandleNext(): string {
+  piRuns += 1;
+  return `pi:0000000${piRuns}-pi-run`;
+}
+
+/** The run's history, where its harness keeps it — returned as the path. */
+function fabricateHistory(record: SessionRecord): string {
+  if (!(record.handle ?? '').startsWith('pi:')) {
+    fabricateTranscript(record);
+    return join(claudeHome, 'projects', mungeCwd(ws), `${nativeIdOf(record)}.jsonl`);
+  }
+  const dir = piSessionDir(ws, { PI_CODING_AGENT_DIR: piHome });
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `2026-12-04T00-00-00-000Z_${nativeIdOf(record)}.jsonl`);
+  writeFileSync(path, `${JSON.stringify({ type: 'session', id: nativeIdOf(record), cwd: ws })}\n`);
+  return path;
+}
+
 function fabricateTranscript(record: SessionRecord): void {
   const dir = join(claudeHome, 'projects', mungeCwd(ws));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${nativeIdOf(record)}.jsonl`), '{"type":"user"}\n');
-}
-
-function planJsonOf(plan: Awaited<ReturnType<typeof planRestartAll>>) {
-  return {
-    machine: plan.machine,
-    kind: plan.kind,
-    sessions: plan.sessions.map((s) => ({
-      id: s.record.id,
-      scope: s.record.scope ?? 'task',
-      purpose: s.record.purpose,
-      floor: s.floor,
-      coordinator: s.coordinator,
-      attending: s.attending,
-      step: s.step,
-      detail: s.detail,
-      ...(s.signal === undefined ? {} : { signal: s.signal }),
-    })),
-    notHosted: plan.notHosted,
-    outside: plan.outside,
-  };
 }
 
 async function events(session: string): Promise<string[]> {
@@ -683,6 +1135,8 @@ beforeEach(async () => {
   ws = join(scratch, `ws-${caseId}`);
   claudeHome = join(scratch, `claude-home-${caseId}`);
   process.env.CLAUDE_CONFIG_DIR = claudeHome;
+  piHome = join(scratch, `pi-home-${caseId}`);
+  process.env.PI_CODING_AGENT_DIR = piHome;
   process.env.WARD_STATE_DIR = join(scratch, `state-${caseId}`);
   await preparedWorkspace(ws);
   id = await workspaceId(ws);
@@ -690,6 +1144,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.PI_CODING_AGENT_DIR;
 });
 
 afterAll(() => {
