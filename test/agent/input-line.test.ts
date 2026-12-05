@@ -7,7 +7,7 @@
 // no input line at all.
 import { expect, test } from 'bun:test';
 import { claudeAdapter, claudeInputLine } from '../../src/harness/claude.ts';
-import { piAdapter } from '../../src/harness/pi.ts';
+import { piAdapter, piInputLine } from '../../src/harness/pi.ts';
 
 const RULE = '─'.repeat(120);
 const STATUS = [
@@ -156,7 +156,9 @@ test.each<[string, string]>([
   expect(claudeInputLine(text)).toBeNull();
 });
 
-test('the reader is the claude adapter’s, and a harness without one has none', () => {
+test('each adapter carries its own reader, and pi’s takes no notices (0115)', () => {
   expect(claudeAdapter.inputLine).toBe(claudeInputLine);
-  expect(piAdapter.inputLine).toBeUndefined();
+  expect(claudeAdapter.takesNotices).toBeUndefined();
+  expect(piAdapter.inputLine).toBe(piInputLine);
+  expect(piAdapter.takesNotices).toBe(false);
 });
