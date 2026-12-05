@@ -5,7 +5,7 @@
 // pi loads it and puts the statement in front of the model is
 // test/agent/pi-real.test.ts.
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import wardAtStart, {
@@ -63,13 +63,19 @@ test('the command is bounded: its output on exit 0, nothing on a failure, nothin
   expect(await runBounded('echo to-stderr >&2', scratch, 2000)).toBe('');
   expect(await runBounded('pwd', scratch, 2000)).toEndWith(scratch.split('/').pop() ?? '');
 
-  // Past the bound the whole command line is ended, not only its shell.
-  const marker = join(scratch, 'survived');
-  const started = Date.now();
-  expect(await runBounded(`sleep 0.4; touch ${marker}`, scratch, 100)).toBe('');
-  expect(Date.now() - started).toBeLessThan(350);
-  await Bun.sleep(600);
-  expect(existsSync(marker)).toBe(false);
+  // Past the bound the whole command line is ended, not only its shell. The
+  // command runs far longer than the bound (a 30 s sleep against 100 ms), so
+  // only the bound can answer it: nothing races it. The inner process is what
+  // ending the shell alone would leave running, orphaned, so it must be gone
+  // as well. When the bound fell before it started, nothing was left to orphan.
+  const inner = join(scratch, 'inner.pid');
+  const waiting = `sh -c 'echo $$ > ${inner}; exec sleep 30' & wait`;
+  expect(await runBounded(waiting, scratch, 100)).toBe('');
+  if (existsSync(inner)) {
+    const pid = Number(readFileSync(inner, 'utf8'));
+    await until(() => !alive(pid));
+    expect(alive(pid)).toBe(false);
+  }
 });
 
 const STANDING = { customType: STATEMENT_TYPE, content: 'standing', display: true };
@@ -156,6 +162,16 @@ interface FakePi {
 
 async function until(done: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(10);
+}
+
+/** Whether a process is there to signal: reaped and gone is false. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A fake pi with the extension loaded, its at-start flag set to `command`. */

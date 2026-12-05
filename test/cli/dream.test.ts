@@ -19,6 +19,7 @@ import {
   statusShape,
 } from '../../src/cli/schema.ts';
 import { readDocument } from '../../src/store/document.ts';
+import { levelNeededBy } from '../../src/store/format.ts';
 import { dreamRecordType } from '../../src/store/types.ts';
 import { DREAM_CADENCE, dreamDue } from '../../src/workspace/dream.ts';
 
@@ -458,17 +459,22 @@ test('a dream record found by search is named a dream, on the ground floor', () 
 test('a workspace below the dream level is told to upgrade before one opens', async () => {
   await floorsWithNotes();
   const file = join(ws, 'workspace.md');
-  writeFileSync(file, readFileSync(file, 'utf8').replace(/^format: \d+$/m, 'format: 7'));
+  // The level a dream needs, asked of the code that decides it.
+  const dreamLevel = levelNeededBy('task', { stewardship: 'dream' });
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replace(/^format: \d+$/m, `format: ${dreamLevel - 1}`),
+  );
   gitOrThrow(ws, 'commit', '-am', 'A workspace no upgrade has raised yet');
   const head = gitOrThrow(ws, 'rev-parse', 'HEAD').stdout;
   // The packet needs no new shape and answers.
   expect((await callWard(['dream', 'packet'], ws)).exitCode).toBe(0);
   const refused = await callWard(['dream', 'open'], ws);
   expect(refused.exitCode).toBe(1);
-  expect(refused.stderr).toContain('this task record needs workspace format 8');
+  expect(refused.stderr).toContain(`this task record needs workspace format ${dreamLevel}`);
   const cadence = await callWard(['dream', 'cadence', '--days', '7'], ws);
   expect(cadence.exitCode).toBe(1);
-  expect(cadence.stderr).toContain('this workspace record needs workspace format 8');
+  expect(cadence.stderr).toContain(`this workspace record needs workspace format ${dreamLevel}`);
   expect(refused.stderr).toContain('raise it first, with: ward workspace upgrade');
   expect(gitOrThrow(ws, 'rev-parse', 'HEAD').stdout).toBe(head);
 });

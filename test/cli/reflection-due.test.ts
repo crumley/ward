@@ -18,7 +18,11 @@ import { WardError } from '../../src/errors.ts';
 import { readDocument, writeDocument } from '../../src/store/document.ts';
 import { FORMAT_LEVEL, readFormat } from '../../src/store/format.ts';
 import { projectRecordType, taskRecordType } from '../../src/store/types.ts';
-import { type CadenceRequest, reflectionCadence } from '../../src/workspace/cadence.ts';
+import {
+  CADENCE_FORMAT_LEVEL,
+  type CadenceRequest,
+  reflectionCadence,
+} from '../../src/workspace/cadence.ts';
 import { runDoctor } from '../../src/workspace/doctor.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
 import { openProject } from '../../src/workspace/projects.ts';
@@ -290,16 +294,18 @@ test('a closed floor has no cadence to set', async () => {
   );
 });
 
-// -- a workspace below format 7 -------------------------------------------------
+// -- a workspace below the cadence's format level --------------------------------
 
-test('below format 7 the rule is what it always was, until the upgrade', async () => {
-  lowerTo(6);
+test('below the cadence level the rule is what it always was, until the upgrade', async () => {
+  lowerTo(CADENCE_FORMAT_LEVEL - 1);
   // Nothing new can be written there: the cadence waits for the level.
   const refused = reflectionCadence(ws, { tasks: 3 });
   await expect(refused).rejects.toBeInstanceOf(WardError);
-  await expect(refused).rejects.toThrow(/needs workspace format 7 .* ward workspace upgrade/);
+  await expect(refused).rejects.toThrow(
+    new RegExp(`needs workspace format ${CADENCE_FORMAT_LEVEL} .* ward workspace upgrade`),
+  );
   await expect(reflectionCadence(ws, { floor: 1, days: 'off' })).rejects.toThrow(
-    'needs workspace format 7',
+    `needs workspace format ${CADENCE_FORMAT_LEVEL}`,
   );
   // Reading it says why the rule is the old one.
   expect(await cadence(['reflection', 'cadence', '--json'])).toMatchObject({
