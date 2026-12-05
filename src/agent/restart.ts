@@ -23,6 +23,14 @@
 // The busy signal is the harness's screen (the adapter's `busy`), the interim
 // technique; a host that keeps a run's own program-status report
 // (`SessionHost.programState`) decides instead wherever it answers.
+//
+// `--assume-idle` (design/0115-restart-assume-idle/) puts the operator's word
+// in place of that signal: a run whose idle Ward cannot read, or reads busy,
+// is restarted all the same, and its row says the idle was assumed. Nothing
+// else gives way — no exit line or input-line reader, no history, another
+// machine, a question or dialog on the screen, a draft, background work, a
+// run that does not end in time, and the caller's own turn are refused or
+// waited for exactly as without it.
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WardError } from '../errors.ts';
@@ -61,7 +69,8 @@ const KIND: HostedKind = 'tmux';
 /**
  * Where a session stands for a restart:
  *
- * - `restart` — live and idle: a restart ends it and starts it again.
+ * - `restart` — live and idle, measured or (`--assume-idle`) assumed: a
+ *   restart ends it and starts it again.
  * - `self` — the caller's own window: handed to a helper, last in a sweep.
  * - `busy` — live, in the middle of a turn: refused, never waited for.
  * - `no-prompt` — live, and its screen shows no input line (a question, a dialog).
@@ -69,7 +78,9 @@ const KIND: HostedKind = 'tmux';
  *   only once the exit line has been typed and read back.
  * - `background` — live and idle, but it holds background work (shells or
  *   agents) its exit would stop: refused, and named (design/0102).
- * - `unsupported` — live, but this build cannot end or read this harness.
+ * - `unsupported` — live, but this build cannot end this harness, or cannot
+ *   read whether it is idle and the operator did not say (`--assume-idle`);
+ *   or the caller stands in a run whose turn end it cannot read.
  * - `no-history` — live, but its harness has written no history to resume
  *   from (a run never sent a message): ending it would lose the run.
  * - `not-running` — no live window here: `resume` is the verb.
@@ -95,6 +106,13 @@ export type RestartOutcome = 'restarted' | 'scheduled' | 'refused' | 'timeout' |
 /** Which technique decided whether the run was idle (design/0091, _The busy signal_). */
 export type BusySignal = 'program-status' | 'screen';
 
+/**
+ * Whose word a `restart` row's idle rests on (design/0115-restart-assume-idle/):
+ * `measured` — Ward read it idle; `assumed` — the operator said so
+ * (`--assume-idle`) where Ward could not read it, or read it busy.
+ */
+export type IdleBasis = 'measured' | 'assumed';
+
 export interface RestartRow {
   readonly record: SessionRecord;
   readonly floor: number;
@@ -104,6 +122,8 @@ export interface RestartRow {
   /** One clause saying why the step is what it is. */
   readonly detail: string;
   readonly signal?: BusySignal;
+  /** On a `restart` row: whether its idle was measured or assumed on the operator's word. */
+  readonly idle?: IdleBasis;
   /** Where the run stands in its host, as assessed. */
   readonly live: LiveState;
   /** Present on an enacted row that was attempted. */
@@ -120,6 +140,12 @@ export interface RestartOptions {
   readonly host?: SessionHost;
   /** The caller's environment: where it stands (`TMUX`, `TMUX_PANE`) and what a helper inherits. */
   readonly env?: Env;
+  /**
+   * The operator's word that the targeted runs are idle at an empty, ordinary
+   * prompt (`--assume-idle`, design/0115-restart-assume-idle/): passes the
+   * idle check where Ward cannot make it or reads busy, and nothing else.
+   */
+  readonly assumeIdle?: boolean;
 }
 
 export interface PlanOptions extends RestartOptions {
@@ -130,6 +156,8 @@ export interface RestartPlan {
   readonly machine: string;
   readonly kind: HostedKind;
   readonly floor?: number;
+  /** Whether the plan was made on the operator's word that the runs are idle. */
+  readonly assumeIdle: boolean;
   /** In the order a sweep takes them; a `self` row last. */
   readonly sessions: readonly RestartRow[];
   /** Open sessions in the narrowing whose latest run was not hosted. */
@@ -193,6 +221,8 @@ interface Context {
   readonly all: readonly OpenSessionListing[];
   /** The window the caller stands in, on this host — undefined when none. */
   readonly callerWindow: string | undefined;
+  /** The operator's word that the runs are idle (`--assume-idle`). */
+  readonly assumeIdle: boolean;
 }
 
 async function contextOf(root: string, options: RestartOptions): Promise<Context> {
@@ -212,6 +242,7 @@ async function contextOf(root: string, options: RestartOptions): Promise<Context
     machine: (await readMachine()).name,
     all: await readAllSessions(root),
     callerWindow: host.callerWindow(env),
+    assumeIdle: options.assumeIdle === true,
   };
 }
 
@@ -254,17 +285,23 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
   }
   const window = own.window;
   const adapter = adapterForHandle(record.handle);
-  if (
-    adapter === null ||
-    adapter.exitLine === undefined ||
-    adapter.inputLine === undefined ||
-    adapter.busy === undefined
-  ) {
-    const name = adapter?.name ?? `handle '${record.handle ?? ''}'`;
+  const name = adapter?.name ?? `handle '${record.handle ?? ''}'`;
+  // No exit line, or no reader to see it typed and read back: no way to end
+  // the run that Ward can verify, and no operator's word supplies one.
+  if (adapter === null || adapter.exitLine === undefined || adapter.inputLine === undefined) {
+    return at(
+      'unsupported',
+      `this build cannot end a ${name} run by itself — end it by hand in its window, ` +
+        `then: ward session attach ${record.id}`,
+    );
+  }
+  const busy = adapter.busy;
+  if (busy === undefined && !ctx.assumeIdle) {
     return at(
       'unsupported',
       `this build cannot tell whether a ${name} run is idle — end it by hand in its window, ` +
-        `then: ward session attach ${record.id}`,
+        `then: ward session attach ${record.id}; or, when you have looked and it sits idle ` +
+        `at an empty prompt: ward session restart ${record.id} --assume-idle`,
     );
   }
   const run = await resumeRunOf(ctx.root, listing);
@@ -275,14 +312,34 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
         'lose the run',
     );
   }
+  const reported = ctx.host.programState?.(window, record.id);
+  const reads = reported?.outcome === 'reported';
   if (ctx.callerWindow !== undefined && ctx.callerWindow === window) {
+    // The helper waits for the caller's own turn to end by reading it busy,
+    // then idle: with nothing to read that by, it could only guess, and the
+    // operator's word is about the run at rest, never about this turn.
+    if (busy === undefined && !reads) {
+      return at(
+        'unsupported',
+        `the caller stands in its window, and this build cannot see a ${name} run's turn end, ` +
+          `so a helper could not wait for it — restart it from another window: ` +
+          `ward session restart ${record.id} --assume-idle`,
+      );
+    }
     return at('self', 'the caller stands in its window: a helper restarts it when this turn ends');
   }
-  const reported = ctx.host.programState?.(window, record.id);
+  // What Ward read against the run being idle, kept to say what the
+  // operator's word was taken over.
+  let against: { readonly said: string; readonly signal: BusySignal } | undefined;
   if (reported?.outcome === 'reported') {
-    return reported.state === 'working' || reported.state === 'blocked'
-      ? at('busy', `it reports itself ${reported.state}`, 'program-status')
-      : at('restart', `idle (it reports itself ${reported.state})`, 'program-status');
+    const working = reported.state === 'working' || reported.state === 'blocked';
+    if (!working) {
+      return measured(
+        at('restart', `idle (it reports itself ${reported.state})`, 'program-status'),
+      );
+    }
+    if (!ctx.assumeIdle) return at('busy', `it reports itself ${reported.state}`, 'program-status');
+    against = { said: `it reports itself ${reported.state}`, signal: 'program-status' };
   }
   const screen = ctx.host.screen(window, record.id);
   if (screen.outcome === 'unknown')
@@ -295,7 +352,10 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
       'screen',
     );
   }
-  if (adapter.busy(screen.screen)) return at('busy', 'in the middle of a turn', 'screen');
+  if (against === undefined && busy?.(screen.screen) === true) {
+    if (!ctx.assumeIdle) return at('busy', 'in the middle of a turn', 'screen');
+    against = { said: 'its screen shows a turn in progress', signal: 'screen' };
+  }
   const background = adapter.backgroundWork?.(screen.screen) ?? null;
   if (background !== null) {
     return at(
@@ -305,7 +365,33 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
       'screen',
     );
   }
-  return at('restart', `idle in ${live.group ?? '?'}, window ${window}`, 'screen');
+  const where = `in ${live.group ?? '?'}, window ${window}`;
+  if (against !== undefined) {
+    return assumed(
+      at(
+        'restart',
+        `idle assumed on the operator's word, though ${against.said} — ${where}`,
+        against.signal,
+      ),
+    );
+  }
+  if (busy === undefined && !reads) {
+    return assumed(
+      at(
+        'restart',
+        `idle assumed on the operator's word: this build cannot tell whether a ${name} run is idle — ${where}`,
+      ),
+    );
+  }
+  return measured(at('restart', `idle ${where}`, 'screen'));
+}
+
+function measured(row: Assessed): Assessed {
+  return { ...row, idle: 'measured' };
+}
+
+function assumed(row: Assessed): Assessed {
+  return { ...row, idle: 'assumed' };
 }
 
 /** One session's step, read now — what `restart ID` decides by. Writes nothing. */
@@ -346,6 +432,7 @@ export async function planRestartAll(
     machine: ctx.machine,
     kind: KIND,
     ...(options.floor === undefined ? {} : { floor: options.floor }),
+    assumeIdle: ctx.assumeIdle,
     sessions: rows,
     notHosted,
     outside,
@@ -403,7 +490,7 @@ export async function restartSession(
         assessed = now;
         if (now.step !== 'restart' || now.own === undefined)
           throw new RestartRefused(now.step, now.detail);
-        return shutdown(ctx.host, now, exitWait, (window) => {
+        return shutdown(ctx.host, now, exitWait, ctx.assumeIdle, (window) => {
           held = window;
         });
       },
@@ -452,6 +539,7 @@ async function shutdown(
   host: SessionHost,
   assessed: Assessed,
   exitWait: number,
+  assumeIdle: boolean,
   onHeld: (window: string) => void,
 ): Promise<string | undefined> {
   const { record } = assessed;
@@ -460,7 +548,9 @@ async function shutdown(
   if (adapter?.exitLine === undefined || adapter.inputLine === undefined) {
     throw new RestartRefused('unsupported', 'this build cannot end this harness');
   }
-  const busy = adapter.busy;
+  // On the operator's word the busy check is not made again as the line is
+  // typed: it is the check the word stands in for. The read-back still is.
+  const busy = assumeIdle ? undefined : adapter.busy;
   if (!host.hold(own.window)) {
     throw new RestartRefused('unknown', `could not hold window ${own.window} for the restart`);
   }
@@ -614,8 +704,17 @@ export async function scheduleSelfRestart(
   }
   helperEnv[RESTART_OF_ENV] = id;
   clearRestartNotice(ctx.workspace, id);
+  // The operator's word travels with the helper (design/0115-restart-assume-idle/),
+  // for the restart it makes once the turn has ended — never for the wait.
   ctx.host.runDetached(
-    [...helperCommand(env), 'session', 'restart', id, '--after-turn'],
+    [
+      ...helperCommand(env),
+      'session',
+      'restart',
+      id,
+      '--after-turn',
+      ...(ctx.assumeIdle ? ['--assume-idle'] : []),
+    ],
     root,
     helperEnv,
   );
@@ -648,7 +747,10 @@ export async function restartAfterTurn(
     );
   }
   const grace = positive(env, 'WARD_RESTART_GRACE_MS', TURN_GRACE_MS);
-  const ctx = await contextOf(root, options);
+  // The wait is for the requesting turn to end, read as Ward reads it: the
+  // operator's word that the run is idle cannot say when THIS turn is over,
+  // so it is set aside here and given back to the restart that follows.
+  const ctx = { ...(await contextOf(root, options)), assumeIdle: false };
   const deadline = Date.now() + grace;
   let assessed = await assess(ctx, await requireOpenSession(root, id));
   while (assessed.step === 'busy' && Date.now() < deadline) {
@@ -675,7 +777,10 @@ export async function restartAfterTurn(
       at: new Date().toISOString(),
       step,
       reason: messageOf(error),
-      retry: error instanceof RestartBroke ? error.retry : `ward session restart ${id}`,
+      retry:
+        error instanceof RestartBroke
+          ? error.retry
+          : `ward session restart ${id}${options.assumeIdle === true ? ' --assume-idle' : ''}`,
     });
     throw error;
   }
@@ -695,15 +800,18 @@ export async function enactRestartAll(
   options: RestartOptions & { readonly onSession?: (row: RestartRow) => void } = {},
 ): Promise<RestartRow[]> {
   const enacted: RestartRow[] = [];
+  // The plan was made on the operator's word or not; its enactment is made on
+  // the same, whatever the caller passes (design/0115-restart-assume-idle/).
+  const each = { ...options, assumeIdle: plan.assumeIdle };
   const settle = (row: RestartRow) => {
     enacted.push(row);
     options.onSession?.(row);
   };
   for (const row of plan.sessions) {
     if (row.step === 'restart')
-      settle(await attempt(row, () => restartSession(root, row.record.id, options)));
+      settle(await attempt(row, () => restartSession(root, row.record.id, each)));
     else if (row.step === 'self')
-      settle(await attempt(row, () => scheduleSelfRestart(root, row.record.id, options)));
+      settle(await attempt(row, () => scheduleSelfRestart(root, row.record.id, each)));
     else settle(row);
   }
   return enacted;

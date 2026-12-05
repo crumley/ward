@@ -216,6 +216,60 @@ describe.skipIf(TMUX === null)('ward session restart, on a real tmux', () => {
     expect(starts(busy.id)).toHaveLength(1);
   });
 
+  test('--assume-idle: a run read busy is restarted on the word, typed to with no busy check, and says so (0115)', async () => {
+    const busy = await opened(['--floor', '1'], { busy: true });
+
+    const result = ward(['session', 'restart', busy.id, '--assume-idle', '--json']);
+    expect(result.exitCode).toBe(0);
+    const row = sessionRestartOneShape.parse(JSON.parse(result.stdout));
+    expect(row).toMatchObject({
+      outcome: 'restarted',
+      step: 'restart',
+      idle: 'assumed',
+      signal: 'screen',
+      window: { window: busy.live?.window, inPlace: true },
+    });
+    await startsSoon(busy.id, 2);
+    expect(show(busy.id).events?.map((e) => e.event)).toEqual(['opened', 'resumed']);
+    await screenSoon(busy, (s) => s.includes('esc to interrupt'));
+    const text = ward(['session', 'restart', busy.id, '--assume-idle']);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toContain('idle assumed on your word');
+  });
+
+  test('--all --assume-idle: planned and enacted on the word; a draft is still refused and the rest go on (0115)', async () => {
+    const coordinator = await opened([]);
+    const drafted = await opened(['--floor', '1']);
+    const busy = await opened(['--floor', '1'], { busy: true });
+    tmux('send-keys', '-t', pane(drafted), '-l', '--', 'half a thought');
+    expect(await lineSoon(drafted, 'half a thought')).toBe('half a thought');
+
+    const plan = sessionRestartAllShape.parse(
+      JSON.parse(ward(['session', 'restart', '--all', '--assume-idle', '--json']).stdout),
+    );
+    expect(plan.assumeIdle).toBe(true);
+    expect(plan.sessions.map((s) => [s.id, s.step, s.idle])).toEqual([
+      [coordinator.id, 'restart', 'measured'],
+      [drafted.id, 'restart', 'measured'],
+      [busy.id, 'restart', 'assumed'],
+    ]);
+    const shown = ward(['session', 'restart', '--all', '--assume-idle']).stdout;
+    expect(shown).toContain('restart --all --assume-idle --go');
+    expect(shown).toContain('restart*');
+
+    const go = ward(['session', 'restart', '--all', '--go', '--assume-idle', '--json']);
+    expect(go.exitCode).toBe(1);
+    const enacted = sessionRestartAllShape.parse(JSON.parse(go.stdout));
+    expect(enacted.sessions.map((s) => [s.outcome, s.refusedAt])).toEqual([
+      ['restarted', undefined],
+      ['refused', 'draft'],
+      ['restarted', undefined],
+    ]);
+    expect(await lineSoon(drafted, 'half a thought')).toBe('half a thought');
+    await startsSoon(busy.id, 2);
+    expect(starts(drafted.id)).toHaveLength(1);
+  });
+
   test("a floor session standing in another floor's host is restarted into its own", async () => {
     const alpha = await opened(['--floor', '1']);
     const stray = await opened(['--floor', '2']);

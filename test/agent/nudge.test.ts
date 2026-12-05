@@ -147,11 +147,12 @@ test.each<[string, OpenSessionOptions, 'own' | 'dead' | 'none', Nudge['outcome']
     'terminal of its own',
   ],
   [
-    'a harness Ward cannot read',
+    // pi's line is read for a restart's exit (design/0115), and notices stay out of it.
+    'a harness Ward does not type notices into',
     { handle: 'pi:run', host: 'tmux' },
     'own',
     'unreachable',
-    'harness (pi)',
+    'does not type notices into its harness (pi)',
   ],
   ['a run that has exited', hostedRun(), 'dead', 'not-running', 'exited 3'],
   ['a window that is gone', hostedRun(), 'none', 'not-running', 'no tmux window'],

@@ -484,8 +484,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '2d82b22fa48011f24e52354470d98824109da9052d53740c118ef38f9a25a127',
         era: 'design 0108 (pi start statement)',
       },
-      // Current since design 0114: a dream tidies the notes across the
-      // workspace, beside reflection.
+      // design 0114 — a dream tidies the notes across the workspace, beside
+      // reflection.
+      {
+        sha256: 'ecb56112b473481358898019cb9e03fe8f1a064c6941aa1cc0ca26a8e6537c37',
+        era: 'design 0114 (dream)',
+      },
+      // Current since design 0115: a restart may stand on the human's word
+      // that its runs are idle (--assume-idle).
     ],
   },
 ];
