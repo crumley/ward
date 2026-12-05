@@ -51,6 +51,13 @@ floor. The same-floor rule was 0101's, not intent's, so no intent feedback is ra
     can. Safe to defer: the entry is honest (it reads as what that task became), the list is
     additive by 0101's design, and no lesson is lost by it.
   - _A typed field for lessons not carried._ Unchanged from 0101, for the same reason.
+  - _Adding deliveries to a reflection that has landed._ `--delivers` writes through the open
+    reflection's copy (0101, and the revision of [0098](../0098-reflection-revision/README.md)), so
+    once the branch is merged and its task closed, no verb names a delivery for it. The ground
+    floor's reflection that met the refusal is in that state: its two tasks stay named in its
+    summary's prose. Safe to defer: the prose already says where they went and nothing about them is
+    lost, while a verb that writes a landed reflection record on the main line would be a new write
+    path into records the human has already merged.
 - **Acceptance:**
   1. `bun test test/cli/reflection.test.ts`: a ground-floor reflection records a delivery on floor 1
      and its revision adds a second; after the merge, `ward project rename`, `ward project renumber`
