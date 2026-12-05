@@ -391,13 +391,14 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   the floor's \`notes.md\` (and the ground floor's, for what holds across the workspace): rewrite,
   merge and prune as well as add. A lesson true of a repository the floor works on — its guidance,
   intent, skills or code — belongs in that repository too, where every agent working there meets
-  it: deliver it as a task and pull request on the floor, outside the reflection's worktree.
-  \`ward reflection record FLOOR FILE --delivers ADDRESS\` (once for each such task) takes your
-  summary, writes the reflection record naming those tasks, and commits the branch; after review,
-  run it again with no FILE to commit your revisions. The summary is committed to the record:
-  say what you could not read, and quote no transcript in it. Landing is the human's act —
-  \`ward workspace merge BRANCH --preview\`, then the merge. Left unmerged, nothing has changed, and
-  the floor's next reflection covers the same work.
+  it: deliver it as a task and pull request on the floor that works on that repository (this one,
+  or the one claiming it), outside the reflection's worktree.
+  \`ward reflection record FLOOR FILE --delivers ADDRESS\` (once for each such task, on any
+  floor) takes your summary, writes the reflection record naming those tasks, and commits the
+  branch; after review, run it again with no FILE to commit your revisions. The summary is
+  committed to the record: say what you could not read, and quote no transcript in it. Landing is
+  the human's act — \`ward workspace merge BRANCH --preview\`, then the merge. Left unmerged,
+  nothing has changed, and the floor's next reflection covers the same work.
 - **Dream to tidy the notes across the workspace.** Where a reflection reads finished work, a
   dream reads the notes themselves: every floor's in one pass, since a duplicate or a note filed on
   the wrong floor shows only with both floors in view, or one floor's and the ground floor's with
@@ -498,8 +499,9 @@ the task's sessions, commits, and pull requests, which already carry it.
 - **A reflection is how the notes are rewritten.** \`ward reflection open FLOOR\` gives a worktree
   of the workspace's own repository; the copy of this floor's notes in it is a proposal, edited
   directly, and reaches this file only when the human merges it. A lesson true of one of the
-  floor's repositories goes into that repository as well, as a task and pull request on this floor,
-  so every agent working there meets it and not only this floor's sessions.
+  floor's repositories goes into that repository as well, as a task and pull request on the floor
+  that works on it (this one, or the one claiming it), so every agent working there meets it and
+  not only this floor's sessions.
 - **A dream tidies the notes of every floor at once.** \`ward dream open\` gives the same kind of
   worktree, with every floor's notes in it: a note that belongs on another floor is moved there, a
   duplicate is merged and a note that stopped being true is retired, and nothing reaches this file

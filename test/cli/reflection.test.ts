@@ -19,12 +19,14 @@ import { transcriptPath } from '../../src/harness/claude.ts';
 import { readDocument } from '../../src/store/document.ts';
 import { FORMAT_LEVEL } from '../../src/store/format.ts';
 import { reflectionRecordType } from '../../src/store/types.ts';
+import { taskAddress } from '../../src/workspace/address.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import {
   REFLECTION_HINT_THRESHOLD,
   REFLECTION_SUMMARY_LIMIT,
 } from '../../src/workspace/reflection.ts';
+import { readTasks, resolveOpenTask } from '../../src/workspace/scan.ts';
 import { workspaceMainLine } from '../../src/workspace/steward.ts';
 import { closeTask, openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, callWard, callWardEnv, makeTempDir, removeDir } from '../helpers.ts';
@@ -99,9 +101,10 @@ test('close, packet, open, propose, record, preview, merge: the cursor advances 
     step: 'deliver',
     detail:
       'carry what is true of a repository the floor works on into it — its guidance, intent, ' +
-      'skills or code — as a task and pull request on floor 1, and name each task when ' +
-      'recording (--delivers ADDRESS, once for each)',
-    command: 'ward task open SLUG --project 1 --repo NAME',
+      'skills or code — as a task and pull request on the floor that works on it (--repo ' +
+      'opens it on the floor claiming the repository), and name each task when recording ' +
+      '(--delivers ADDRESS, once for each, on any floor)',
+    command: 'ward task open SLUG --repo NAME',
   });
   expect(
     readFileSync(join(ws, 'projects/0-workspace/tasks/t1-reflect-floor-1/task.md'), 'utf8'),
@@ -325,26 +328,20 @@ test('deliveries: named and checked at record, added on revision, kept on re-rec
   await openProject(ws, 'other');
   expect((await callWard(['reflection', 'open', '1'], ws)).exitCode).toBe(0);
   // The work the reflection carries out to the repositories: two tasks on
-  // the floor, opened after the copy was cut, and one on another floor.
+  // the floor, opened after the copy was cut.
   await openTask(ws, 'gate-rule', { floor: 1 });
   await openTask(ws, 'test-isolation', { floor: 1 });
-  await openTask(ws, 'elsewhere', { floor: 2 });
   writeFileSync(join(scratch, 'summary.md'), 'Carry the gate rule out.\n');
   const summary = join(scratch, 'summary.md');
   const head = gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout;
 
-  for (const [address, says] of [
-    ['f1t9', '--delivers f1t9: no task at f1t9'],
-    ['f2t1', '--delivers f2t1: f2t1 is not on floor 1'],
-  ] as const) {
-    const refused = await callWard(
-      ['reflection', 'record', '1', summary, '--delivers', address, '--json'],
-      ws,
-    );
-    expect([refused.exitCode, refused.stdout]).toEqual([1, '']);
-    expect(refused.stderr).toContain(says);
-    expect(refused.stderr).toContain('nothing was recorded');
-  }
+  const refused = await callWard(
+    ['reflection', 'record', '1', summary, '--delivers', 'f1t9', '--json'],
+    ws,
+  );
+  expect([refused.exitCode, refused.stdout]).toEqual([1, '']);
+  expect(refused.stderr).toContain('--delivers f1t9: no task at f1t9');
+  expect(refused.stderr).toContain('nothing was recorded');
   expect(existsSync(join(ws, COPY, RECORD))).toBe(false);
   expect(gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout).toBe(head);
 
@@ -417,16 +414,88 @@ test('deliveries: named and checked at record, added on revision, kept on re-rec
   // A delivery's task moved to another floor: the record follows it.
   const moved = await callWard(['task', 'move', 'f1t5', '--to', '2'], ws);
   expect([moved.stderr, moved.exitCode]).toEqual(['', 0]);
+  const movedTo = await taskBySlug('test-isolation');
+  expect(movedTo.dir).toStartWith('projects/2-other/tasks/');
   const landed = (await readDocument(ws, reflectionRecordType('projects/1-demo', 1))).data;
   expect(landed.deliveries).toEqual([
     { task: 'projects/1-demo/tasks/t4-gate-rule' },
-    { task: 'projects/2-other/tasks/t2-test-isolation' },
+    { task: movedTo.dir },
   ]);
   expect((await packet()).since?.deliveries[1]).toMatchObject({
-    address: 'f2t2',
+    address: taskAddress(movedTo),
     slug: 'test-isolation',
     state: 'active',
   });
+});
+
+// -- deliveries on another floor (0116) ---------------------------------------
+
+test("a ground-floor reflection delivers to another floor's tasks, and its record follows them through rename, renumber and move", async () => {
+  await openProject(ws, 'demo');
+  await openTask(ws, 'tidy-hosts', { floor: 0 });
+  await closeTask(ws, 'f0t1', 'abandoned');
+  const opened = reflectionOpenShape.parse(await json(['reflection', 'open', '0', '--json']));
+  // The ground floor claims no repository, so the act's command routes by
+  // the repository's claim rather than naming a floor.
+  expect(opened.remaining.find((act) => act.step === 'deliver')?.command).toBe(
+    'ward task open SLUG --repo NAME',
+  );
+  // The lessons belong in floor 1's repository: the tasks open there.
+  await openTask(ws, 'gate-rule', { floor: 1 });
+  await openTask(ws, 'test-isolation', { floor: 1 });
+  const dirOf = async (address: string) => (await resolveOpenTask(ws, address)).dir;
+  const gateRule = await dirOf('f1t1');
+  writeFileSync(join(scratch, 'summary.md'), 'Carry the lessons to floor 1.\n');
+
+  const recorded = reflectionRecordShape.parse(
+    await json([
+      'reflection',
+      'record',
+      '0',
+      join(scratch, 'summary.md'),
+      '--delivers',
+      'f1t1',
+      '--json',
+    ]),
+  );
+  expect(recorded.deliveries).toEqual([
+    { task: gateRule, address: 'f1t1', slug: 'gate-rule', state: 'active', prs: [] },
+  ]);
+  // A revision adds another floor's task the same way.
+  const revised = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '0', '--delivers', 'f1t2', '--json']),
+  );
+  expect(revised.deliveries.map((delivery) => delivery.address)).toEqual(['f1t1', 'f1t2']);
+  const branch = opened.branch;
+  expect((await callWard(['workspace', 'merge', branch], ws)).exitCode).toBe(0);
+  expect((await callWard(['task', 'close', opened.task], ws)).exitCode).toBe(0);
+
+  // The landed record keeps each task's directory, which names its floor,
+  // and every move of that floor or task rewrites it.
+  const landed = async () =>
+    (
+      await readDocument(ws, reflectionRecordType('projects/0-workspace', recorded.number))
+    ).data.deliveries?.map((delivery) => delivery.task);
+  expect(await landed()).toEqual([gateRule, await dirOf('f1t2')]);
+  const ok = async (argv: string[]): Promise<void> => {
+    const result = await callWard(argv, ws);
+    expect([argv.join(' '), result.stderr, result.exitCode]).toEqual([argv.join(' '), '', 0]);
+  };
+  await ok(['project', 'rename', '1', 'beta']);
+  expect(await landed()).toEqual([await dirOf('f1t1'), await dirOf('f1t2')]);
+  await ok(['project', 'renumber', '1', '22']);
+  expect(await landed()).toEqual([await dirOf('f22t1'), await dirOf('f22t2')]);
+  await ok(['task', 'move', 'f22t2', '--to', '0']);
+  const movedTo = await taskBySlug('test-isolation');
+  expect(await landed()).toEqual([await dirOf('f22t1'), movedTo.dir]);
+  // The next packet of the ground floor reads them where they stand now.
+  await closeTask(ws, 'f22t1', 'abandoned');
+  expect(
+    (await packetOf(0)).since?.deliveries.map((delivery) => [delivery.address, delivery.state]),
+  ).toEqual([
+    ['f22t1', 'closed'],
+    [taskAddress(movedTo), 'active'],
+  ]);
 });
 
 // -- reading what is there (0099) -------------------------------------------
@@ -728,6 +797,12 @@ async function json(argv: string[]): Promise<unknown> {
 
 async function packetOf(floor: number) {
   return reflectionPacketShape.parse(await json(['reflection', 'packet', String(floor), '--json']));
+}
+
+async function taskBySlug(slug: string) {
+  const found = (await readTasks(ws)).find((task) => task.record.slug === slug);
+  if (found === undefined) throw new Error(`no task ${slug}`);
+  return found;
 }
 
 async function packet() {
