@@ -490,8 +490,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'ecb56112b473481358898019cb9e03fe8f1a064c6941aa1cc0ca26a8e6537c37',
         era: 'design 0114 (dream)',
       },
-      // Current since design 0116: a reflection's deliveries may be tasks on
-      // any floor, opened where the repository's work lives.
+      // design 0116 — a reflection's deliveries may be tasks on any floor,
+      // opened where the repository's work lives.
+      {
+        sha256: '4b10a47dfea52a33444fa1723b56b34006f8df54445e5d56acfca95b01093306',
+        era: 'design 0116 (cross-floor deliveries)',
+      },
+      // Current since design 0115: a restart may stand on the human's word
+      // that its runs are idle (--assume-idle).
     ],
   },
 ];

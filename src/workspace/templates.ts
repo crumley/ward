@@ -266,7 +266,12 @@ instead of in the foreground.
   \`--all\` plans the sweep and restarts nothing; \`--go\` restarts every idle hosted run, one
   after another. Asked from inside the run being restarted, it is handed to a helper and happens
   once that turn ends — so end it; if the turn does not end within 30 s the restart is withheld,
-  and \`ward session show ID\` and \`ward doctor\` say so and why.
+  and \`ward session show ID\` and \`ward doctor\` say so and why. \`--assume-idle\` puts the
+  human's word in place of the idle check, on one session or a sweep, where Ward cannot make it
+  (a pi run) or reads a run busy: they have looked, and each run sits idle at an empty prompt with
+  nothing it is doing that must keep running. A run that is in fact mid-turn is cut off as its exit
+  goes; questions, drafts, visible background work and a restart from inside are refused or
+  waited for as before. An agent passes it only when its human asks, as with \`--go\`.
 - \`ward session observe ID\` watches instead: a read-only view of that one window alone
   (\`<host>-o<n>\`) — your keys go nowhere, and observe never starts or re-creates anything.
 - **Sizing.** A window has one size, set by the most recently active client

@@ -18,6 +18,7 @@ import {
   type Env,
   flag,
   type HarnessAdapter,
+  type InputLine,
   type LocateResult,
   type StartRequest,
 } from './adapter.ts';
@@ -270,6 +271,71 @@ function entries(dir: string): string[] {
   }
 }
 
+// -- the input line (design/0115-restart-assume-idle/) ---------------------------
+
+/**
+ * A full-width rule, as pi draws above and below its editor. The upper one
+ * carries a label while something runs (`── ⠧ Working ───…`, measured on pi
+ * 1.8.0 mid-turn), so a label is allowed: whether the run is busy is not this
+ * reader's question (issue #208's), only where the line is.
+ */
+const PI_RULE = /^─{2,}(?: \S(?:.*\S)? ─{2,})?$/u;
+/** A rule spans the window; a shorter run of dashes is something a transcript drew. */
+const PI_RULE_MIN = 20;
+/** The most rows the editor is read across — a typed line wraps onto a few. */
+const PI_INPUT_ROWS_MAX = 8;
+/** The most rows beneath the editor: the autocomplete menu (five entries and a count) and the footer. */
+const PI_BELOW_MAX = 12;
+/** The highlighted entry of pi's autocomplete menu, drawn right beneath the editor (`→ quit  Quit pi`). */
+const PI_MENU_HIGHLIGHT = /^→ \S/u;
+/** A selector's highlighted row (`→ Auto-compact  true`): never part of a typed line. */
+const PI_SELECTOR_ROW = /^→ /u;
+
+const isPiRule = (row: string): boolean => row.length >= PI_RULE_MIN && PI_RULE.test(row);
+
+/**
+ * What pi's editor holds, from a screenful of its run: the rows between the
+ * last two full-width rules on the screen, joined with one space, with the
+ * footer (its working directory, its context and model) and any autocomplete
+ * menu beneath. Measured on pi 1.8.0 (design/0115-restart-assume-idle/):
+ *
+ * - An empty editor is one blank row between the rules. pi draws no
+ *   placeholder, so an empty line reads as `''`.
+ * - A typed line starting `/` opens the autocomplete menu right beneath the
+ *   lower rule, its highlighted entry led by `→`; Enter there takes the
+ *   entry, so the line reads `completing`. A trailing space closes it, as it
+ *   does Claude Code's (`/quit ` reads back as `/quit`, menu closed).
+ * - A selector or dialog (`/settings`, a model picker) is drawn between the
+ *   same two rules with a search row, a blank row and highlighted options:
+ *   any blank row inside a box of more than one row, or a row led by `→`,
+ *   reads as no line at all.
+ *
+ * The rows the reading rests on run from the upper rule to the last row
+ * beneath the lower one, so the host's submit check covers the menu too.
+ * Null for every screen that is not that one; a later layout reads as null,
+ * which withholds the line and loses nothing.
+ */
+export function piInputLine(screen: string): InputLine | null {
+  const rows = screen.split('\n').map((row) => row.replace(/\s+$/u, ''));
+  const lower = rows.findLastIndex(isPiRule);
+  if (lower < 1) return null;
+  const upper = rows.slice(0, lower).findLastIndex(isPiRule);
+  if (upper === -1) return null;
+  const box = rows.slice(upper + 1, lower);
+  if (box.length === 0 || box.length > PI_INPUT_ROWS_MAX) return null;
+  if (box.length > 1 && box.some((row) => row === '')) return null;
+  if (box.some((row) => PI_SELECTOR_ROW.test(row))) return null;
+  const below = rows.slice(lower + 1).filter((row) => row !== '');
+  if (below.length > PI_BELOW_MAX) return null;
+  const text = box
+    .map((row) => row.trim())
+    .filter((row) => row !== '')
+    .join(' ');
+  const last = rows.slice(lower + 1).findLastIndex((row) => row !== '');
+  const read = { text, rows: { first: upper, last: lower + 1 + last } };
+  return PI_MENU_HIGHLIGHT.test(below[0] ?? '') ? { ...read, completing: true } : read;
+}
+
 /** The pi coding agent as a harness adapter — the seam's surface. */
 export const piAdapter: HarnessAdapter = {
   name: PI_HARNESS,
@@ -288,8 +354,17 @@ export const piAdapter: HarnessAdapter = {
   resumeArgv: (nativeId, args, name, atStart, history) =>
     piResumeArgv(nativeId, args, name, atStart, history),
   locate: locatePiRun,
-  // Measured on pi 1.4.0 (design/0091-session-restart/): `/quit` at an idle
-  // prompt exits 0. Without a screen reader (inputLine, busy) a pi run is
-  // never typed to, so a restart refuses it as unsupported all the same.
-  exitLine: '/quit',
+  // Measured on pi 1.4.0 (design/0091-session-restart/) and 1.8.0
+  // (design/0115-restart-assume-idle/): `/quit` at an idle prompt exits 0.
+  // The trailing space closes the autocomplete menu that `/quit` opens, so
+  // Enter sends exactly the line read back; pi trims it before matching.
+  exitLine: '/quit ',
+  // Where the line is, so the exit can be typed and read back. Whether the
+  // run is idle is not read (no `busy`): a pi run is restarted only on the
+  // operator's word (--assume-idle) until issue #208 reads it.
+  inputLine: piInputLine,
+  // A line submitted mid-turn is not queued in pi as it is in Claude Code: it
+  // steers the running turn, and `/quit` ends the run at once. Notices stay
+  // out of pi until that is decided (design/0115-restart-assume-idle/).
+  takesNotices: false,
 };

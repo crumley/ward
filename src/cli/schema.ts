@@ -1762,8 +1762,18 @@ const restartRowShape = z.strictObject({
   step: restartStepShape,
   /** Why the step is what it is. */
   detail: z.string(),
-  /** Which technique decided idle or busy: the run's own report, or its screen. */
+  /**
+   * Which technique decided idle or busy: the run's own report, or its screen.
+   * On a row whose idle was `assumed`, present only when that technique read
+   * the run busy — the reading the operator's word was taken over.
+   */
   signal: z.enum(['program-status', 'screen']).optional(),
+  /**
+   * On a `restart` row (design/0115-restart-assume-idle/): `measured` when Ward
+   * read the run idle, `assumed` when it restarts on the operator's word
+   * (`--assume-idle`) because it could not read idle, or read busy.
+   */
+  idle: z.enum(['measured', 'assumed']).optional(),
   /** Present on a row that was attempted. */
   outcome: z.enum(['restarted', 'scheduled', 'refused', 'timeout', 'failed']).optional(),
   /** On a refused row: the step the restart was stopped at, as it was found under the lock. */
@@ -1795,6 +1805,8 @@ export const sessionRestartAllShape = z.strictObject({
   enacted: z.boolean(),
   kind: z.enum(['tmux']),
   floor: z.number().int().nonnegative().optional(),
+  /** Whether the sweep was planned on the operator's word that the runs are idle (`--assume-idle`). */
+  assumeIdle: z.boolean(),
   sessions: z.array(restartRowShape),
   /** Open sessions whose latest run was not hosted — counted, never restarted. */
   notHosted: z.number().int().nonnegative(),
