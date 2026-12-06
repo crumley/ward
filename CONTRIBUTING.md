@@ -151,6 +151,17 @@ Some changes fail a test on purpose until the change says it meant them:
   `FLOOR_AGENTS_MD_HISTORY` in `src/workspace/floor-manifest.ts`) and re-pin the current hash in
   `test/workspace/lineage.test.ts` or `test/workspace/floor-manifest.test.ts`. A workspace still
   carrying the old bytes would otherwise read as customized and stop upgrading.
+- **Two pull requests that both changed a template** (the root `AGENTS.md`, or the floor manifest
+  and its `FLOOR_AGENTS_MD_HISTORY`) conflict on the lineage when the second is rebased.
+  `ward worktree rebase` aborts on that conflict, so rebase in the worktree itself
+  (`git fetch && git rebase origin/main`) and resolve it this way: keep both sides' template text;
+  keep main's history, and append main's current pin to it as the entry for the era main's change
+  ended; add your own "current since" comment after it; recompute the pin and change only the final
+  pin in the test. `lineageOf` is local to the test and not an export, so recompute with the two
+  imports, from the worktree's top:
+  `bun -e "import {AGENTS_MD} from './src/workspace/templates.ts'; import {sha256OfText} from './src/workspace/lineage.ts'; console.log(sha256OfText(AGENTS_MD))"`
+  (`FLOOR_AGENTS_MD` for the floor manifest). Then check the rest of what both sides may have
+  pinned: the format-guard entries, the convergence step counts and the schema.
 - **A record shape**: re-pin with `WARD_PIN_SHAPES=1 bun test test/store/format.test.ts`, after
   adding any new record type to `recordShapes()`. A raised format level is appended to
   `FORMAT_LEVELS` in `src/store/format.ts`.
@@ -160,6 +171,14 @@ Some changes fail a test on purpose until the change says it meant them:
 - **An argv builder or tmux format**: re-record the host transcripts with
   `WARD_RECORD_TMUX=1 bun test --preload ./test/live-tier.ts test/host/tmux-conformance-live.test.ts`
   (the pinned tmux first on PATH), and review the JSON diff. Append new format fields last.
+
+Those pins are deliberate, and nothing else is pinned. **Everywhere else a test takes an expected
+value from the code that produces it**, never from a literal: the format level from `FORMAT_LEVEL`
+(or the level a feature needs from its constant, such as `CADENCE_FORMAT_LEVEL`, or from
+`levelNeededBy`), the at-start command from `atStartCommandFor(handle)`, a timeout from its exported
+constant. A composed value is spelled out once, in the test of the function that composes it, and
+every other test asks that function. A literal there breaks whenever a sibling pull request moves
+the value, which is how two pull requests that each pass alone turn main red together.
 
 ## Conventions in the code
 

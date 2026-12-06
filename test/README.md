@@ -56,6 +56,29 @@ where they are:
   it when it is done, closes every pseudo-terminal it opened, and skips itself, saying so, when no
   tmux is installed. A plain `bun test` with no arguments runs both tiers in one process, live files
   among the rest: use the mise tasks, or name a file.
+- **Two files need a real harness or tool that CI does not install**:
+  [`agent/pi-real.test.ts`](agent/pi-real.test.ts) (pi) and
+  [`search/qmd-real.test.ts`](search/qmd-real.test.ts) (qmd). Each skips itself where its program is
+  missing, CI included, so a green CI says nothing about them: run them locally when you touch the
+  pi adapter or its extension, or `ward search`. qmd-real aims every call at a scratch index and
+  never at qmd's default one, and its cases carry a long timeout, because real qmd under a loaded
+  machine outruns Bun's default 5 s.
+
+## Probing a real harness
+
+Some fixtures and design measurements come from the real Claude Code or pi run by hand on a private
+tmux server (design entries [0091](../design/0091-session-restart/README.md) and
+[0102](../design/0102-restart-at-real-prompts/README.md) give the method).
+
+- **A fresh `CLAUDE_CONFIG_DIR` is not what a human's runs look like.** Claude Code under a fresh
+  configuration draws its fullscreen renderer, while a human's real runs may draw on the main
+  screen, and may be on an older build than `claude --version` names. A probe that stands for real
+  runs sets `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` and runs the build those runs are on. Proving a
+  reader only on a new build's fullscreen renderer is the gap that let design 0091 pass and the real
+  restart sweep fail (design 0102).
+- **Capture fixture screens from a neutral directory** (such as `/tmp/probe/work`), and search them
+  for your user name before committing. The banner prints the working directory, and this repository
+  is public.
 
 ## Writing a case that stays isolated
 

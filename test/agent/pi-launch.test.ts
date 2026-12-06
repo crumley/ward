@@ -183,7 +183,7 @@ test('a launch and a resume are each passed the extension and the at-start comma
     '--ward-at-start',
     atStartCommandFor(handle),
   ];
-  expect(atStart[3]).toBe(`ward whoami --at-start --launched-as ${handle} 2>/dev/null || true`);
+  expect(atStart[3]).toContain(`--launched-as ${handle} `);
   expect(launch?.argv.slice(4)).toEqual(atStart); // after the id and the name
   expect(resume?.argv.slice(4)).toEqual(atStart);
 });

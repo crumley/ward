@@ -14,7 +14,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AT_START_COMMAND, atStartCommandFor } from '../../src/agent/at-start.ts';
 import { sessionLocateShape, sessionMutationShape } from '../../src/cli/schema.ts';
-import { claudeSettings, KEEP_DESCRIPTIVE_TITLE, mungeCwd } from '../../src/harness/claude.ts';
+import {
+  AT_START_TIMEOUT_SECONDS,
+  claudeSettings,
+  KEEP_DESCRIPTIVE_TITLE,
+  mungeCwd,
+} from '../../src/harness/claude.ts';
 import { readDocument, writeDocument } from '../../src/store/document.ts';
 import { type SessionRecord, workspaceRecordType } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
@@ -172,7 +177,7 @@ test('whoami.atStart: false — the run is passed its name and the title setting
   expect(settings.hooks.SessionStart[0].hooks[0]).toEqual({
     type: 'command',
     command: atStartCommandFor(`claude:${runs()[1]?.argv[1]}`),
-    timeout: 5,
+    timeout: AT_START_TIMEOUT_SECONDS,
   });
   expect(atStartCommandFor('claude:abc-123')).toBe(
     'ward whoami --at-start --launched-as claude:abc-123 2>/dev/null || true',
