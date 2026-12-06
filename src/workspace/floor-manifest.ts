@@ -98,7 +98,13 @@ export const FLOOR_AGENTS_MD_HISTORY: readonly DefaultVersion[] = [
     sha256: '5e9c77f59713b53255455156183ef9319de91932a2c9bed9a970c7708c7c2e52',
     era: 'design 0092 (reflection repository lessons)',
   },
-  // Current since design 0114: a dream tidies the notes of every floor.
+  // design 0114 — a dream tidies the notes of every floor.
+  {
+    sha256: 'ac0080c420c128fbe3d0c71bfc6c4c5002790a8a8d6d3d9cf1c29d061b17c34c',
+    era: 'design 0114 (dream)',
+  },
+  // Current since design 0116: a repository lesson's task opens on the floor
+  // that works on that repository, this one or the one claiming it.
 ];
 
 /**

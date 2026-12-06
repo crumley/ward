@@ -4,7 +4,9 @@
 > floor's repositories, so the next reflection and the human can see whether they landed. The field
 > is guarded by format level 5.
 >
-> **Status:** built — awaiting review · **Started:** 2026-11-28
+> **Status:** built — awaiting review · **Started:** 2026-11-28 · **Partly superseded:** a delivery
+> may be a task on any floor, not only the reflected one, by
+> [0116](../0116-cross-floor-deliveries/README.md)
 
 [0092](../0092-reflection-repository-lessons/README.md) asked a reflection for the lessons that
 belong in a repository rather than in the floor's notes. Its `deliver` act said to carry each one as
