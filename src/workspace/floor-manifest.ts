@@ -103,8 +103,14 @@ export const FLOOR_AGENTS_MD_HISTORY: readonly DefaultVersion[] = [
     sha256: 'ac0080c420c128fbe3d0c71bfc6c4c5002790a8a8d6d3d9cf1c29d061b17c34c',
     era: 'design 0114 (dream)',
   },
-  // Current since design 0116: a repository lesson's task opens on the floor
-  // that works on that repository, this one or the one claiming it.
+  // design 0116 — a repository lesson's task opens on the floor that works on
+  // that repository, this one or the one claiming it.
+  {
+    sha256: '3cc4f0f4cbe475c41cc54b430a2e6be20cdc2d7d995f2926f0c30ca8860ca703',
+    era: 'design 0116 (cross-floor deliveries)',
+  },
+  // Current since the merge rule was relaxed: a reflection or dream lands when
+  // it is merged, by the human or on their explicit direction.
 ];
 
 /**

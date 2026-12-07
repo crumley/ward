@@ -150,7 +150,7 @@ export const TERMS: readonly Term[] = [
     means:
       'A floor note is one dated fact the next session on that floor reads. A reflection ' +
       "rewrites the notes from finished work, and a dream tidies every floor's notes, each " +
-      'for the human to merge.',
+      'landed by a merge the human makes or explicitly directs.',
     verbs: ['ward project note FLOOR TEXT', 'ward reflection packet FLOOR', 'ward dream packet'],
   },
   {
