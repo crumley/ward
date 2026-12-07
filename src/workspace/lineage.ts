@@ -496,8 +496,15 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '4b10a47dfea52a33444fa1723b56b34006f8df54445e5d56acfca95b01093306',
         era: 'design 0116 (cross-floor deliveries)',
       },
-      // Current since design 0115: a restart may stand on the human's word
-      // that its runs are idle (--assume-idle).
+      // design 0115 — a restart may stand on the human's word that its runs
+      // are idle (--assume-idle).
+      {
+        sha256: 'f136358aefa55e6a7fac5c0b16cb1b1b4458401e7484cb91bcce1c44d7687ad5',
+        era: 'design 0115 (restart --assume-idle)',
+      },
+      // Current since the merge rule was relaxed: an agent merges a pull
+      // request, or lands a stewardship branch, only on a human's explicit
+      // direction for that pull request, branch or named batch.
     ],
   },
 ];
