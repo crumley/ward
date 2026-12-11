@@ -28,7 +28,8 @@ never authorize acting on its successor._ Record the screen as the baseline unde
 
 ## IF-002 — A host that resumes programs itself must not resume Ward's runs
 
-**Status:** pending
+**Status:** declined — superseded by [0121](../0121-rex-host-replanned/intent-feedback.md)'s IF-001:
+a host may bring a run back, and Ward adopts it (ruled 2026-12-10)
 
 **Slice:**
 [`intent/02-subsystems/01-session-multiplexer.md`](../../intent/02-subsystems/01-session-multiplexer.md),

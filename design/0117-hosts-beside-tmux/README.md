@@ -4,7 +4,9 @@
 > measured where it could be — ending in a recommended shape and an order of work. Research only:
 > nothing here is built.
 >
-> **Status:** proposed · **Started:** 2026-12-04
+> **Status:** proposed · **Started:** 2026-12-04 · **Partly superseded:** its findings where Rex
+> 1.0.1 moved them, the binding, the exit rule, joining, the API surface, IF-002 and the order of
+> work, by [0121](../0121-rex-host-replanned/README.md)
 
 Ward hosts detached sessions in tmux alone ([0031](../0031-detached-session-hosting/README.md),
 [ADR 0006](../decisions/0006-tmux-detached-host.md)). The one thing tmux cannot do for it is say
