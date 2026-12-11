@@ -222,12 +222,12 @@ principle (§8) and feeds the compounding loop
   ([`04-model-selection.md`](04-model-selection.md)) — project, task, room/session — are **not yet
   built**, so a harness, model, or thinking-depth choice presently holds for a whole workspace and
   cannot yet be made for one task. The ladder's promise stands; this line keeps it honest until
-  resolution is widened. One setting already reaches the project rung: a **floor's reflection
-  cadence** is a workspace-local default that a floor's own record may override, and it is never set
-  on the global axis, because it is a fact about the floor that every machine sharing the workspace
-  must agree on
+  resolution is widened. Two settings reach the project rung: a **floor's reflection cadence** and
+  the **size a floor's notes may reach before a dream is due** are each a workspace-local default
+  that a floor's own record may override, and neither is ever set on the global axis, because each
+  is a fact about the floor that every machine sharing the workspace must agree on
   ([`../01-concepts/04-reflection-and-evolution.md`](../01-concepts/04-reflection-and-evolution.md),
-  _Reflection that is due_).
+  _Reflection that is due_ and _Dream_).
 - **A guided setup, runnable at any time.** Ward offers a **guided, interactive setup** that walks
   the human through inspecting and changing that configuration — the **global** axis always, the
   **workspace-local** axis additionally when invoked inside a workspace — and the workspace choices
