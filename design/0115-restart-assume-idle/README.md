@@ -5,7 +5,9 @@
 > reads a run busy, and nothing else gives way. pi gains an input-line reader so its exit can be
 > typed and read back.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-04
+> **Status:** built — awaiting review; partly superseded by
+> [`0119-assume-idle-measured-busy-refuses/`](../0119-assume-idle-measured-busy-refuses/README.md)
+> (what the word passes: a measured `busy` now refuses on it too) · **Started:** 2026-12-04
 
 A restart ([0091](../0091-session-restart/README.md),
 [0102](../0102-restart-at-real-prompts/README.md)) ends a live hosted run only once it reads the run

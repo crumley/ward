@@ -1764,14 +1764,15 @@ const restartRowShape = z.strictObject({
   detail: z.string(),
   /**
    * Which technique decided idle or busy: the run's own report, or its screen.
-   * On a row whose idle was `assumed`, present only when that technique read
-   * the run busy — the reading the operator's word was taken over.
+   * Absent on a row whose idle was `assumed`: no technique could read it
+   * (design/0119-assume-idle-measured-busy-refuses/).
    */
   signal: z.enum(['program-status', 'screen']).optional(),
   /**
    * On a `restart` row (design/0115-restart-assume-idle/): `measured` when Ward
    * read the run idle, `assumed` when it restarts on the operator's word
-   * (`--assume-idle`) because it could not read idle, or read busy.
+   * (`--assume-idle`) because it has no way to read idle. A run it reads busy
+   * is a `busy` row, on the word or not (design/0119-assume-idle-measured-busy-refuses/).
    */
   idle: z.enum(['measured', 'assumed']).optional(),
   /** Present on a row that was attempted. */

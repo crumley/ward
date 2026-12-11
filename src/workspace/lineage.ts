@@ -502,9 +502,15 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'f136358aefa55e6a7fac5c0b16cb1b1b4458401e7484cb91bcce1c44d7687ad5',
         era: 'design 0115 (restart --assume-idle)',
       },
-      // Current since the merge rule was relaxed: an agent merges a pull
-      // request, or lands a stewardship branch, only on a human's explicit
-      // direction for that pull request, branch or named batch.
+      // The merge rule relaxed: an agent merges a pull request, or lands a
+      // stewardship branch, only on a human's explicit direction for that
+      // pull request, branch or named batch.
+      {
+        sha256: '3df75d9480166594bff98c3e1410921e26b3f6c9efba2eefa30a8adbd1232168',
+        era: 'merge on explicit direction',
+      },
+      // Current since design 0119: --assume-idle passes only a run whose idle
+      // Ward cannot read; a run it reads busy is refused on the word too.
     ],
   },
 ];
