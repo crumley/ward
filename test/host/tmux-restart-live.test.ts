@@ -216,31 +216,26 @@ describe.skipIf(TMUX === null)('ward session restart, on a real tmux', () => {
     expect(starts(busy.id)).toHaveLength(1);
   });
 
-  test('--assume-idle: a run read busy is restarted on the word, typed to with no busy check, and says so (0115)', async () => {
+  test('--assume-idle: a run read busy is refused all the same, typed nothing, and says it was measured busy (0119)', async () => {
     const busy = await opened(['--floor', '1'], { busy: true });
 
     const result = ward(['session', 'restart', busy.id, '--assume-idle', '--json']);
-    expect(result.exitCode).toBe(0);
-    const row = sessionRestartOneShape.parse(JSON.parse(result.stdout));
-    expect(row).toMatchObject({
-      outcome: 'restarted',
-      step: 'restart',
-      idle: 'assumed',
-      signal: 'screen',
-      window: { window: busy.live?.window, inPlace: true },
-    });
-    await startsSoon(busy.id, 2);
-    expect(show(busy.id).events?.map((e) => e.event)).toEqual(['opened', 'resumed']);
-    await screenSoon(busy, (s) => s.includes('esc to interrupt'));
-    const text = ward(['session', 'restart', busy.id, '--assume-idle']);
-    expect(text.exitCode).toBe(0);
-    expect(text.stdout).toContain('idle assumed on your word');
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('not restarted (busy)');
+    expect(result.stderr).toContain('measured busy, which --assume-idle does not pass');
+    expect(typed()).toEqual([]);
+    expect(inputLine(busy)).toBe('');
+    expect(show(busy.id).events?.map((e) => e.event)).toEqual(['opened']);
+    expect(windowOption(busy, 'remain-on-exit')).toBe('failed');
+    expect(starts(busy.id)).toHaveLength(1);
   });
 
-  test('--all --assume-idle: planned and enacted on the word; a draft is still refused and the rest go on (0115)', async () => {
+  test('--all --assume-idle: a draft and a busy run are refused, and the sweep goes on past each (0115, 0119)', async () => {
     const coordinator = await opened([]);
     const drafted = await opened(['--floor', '1']);
     const busy = await opened(['--floor', '1'], { busy: true });
+    const after = await opened(['--floor', '1']);
     tmux('send-keys', '-t', pane(drafted), '-l', '--', 'half a thought');
     expect(await lineSoon(drafted, 'half a thought')).toBe('half a thought');
 
@@ -248,26 +243,33 @@ describe.skipIf(TMUX === null)('ward session restart, on a real tmux', () => {
       JSON.parse(ward(['session', 'restart', '--all', '--assume-idle', '--json']).stdout),
     );
     expect(plan.assumeIdle).toBe(true);
-    expect(plan.sessions.map((s) => [s.id, s.step, s.idle])).toEqual([
-      [coordinator.id, 'restart', 'measured'],
-      [drafted.id, 'restart', 'measured'],
-      [busy.id, 'restart', 'assumed'],
+    expect(plan.sessions.map((s) => [s.id, s.step, s.idle, s.signal])).toEqual([
+      [coordinator.id, 'restart', 'measured', 'screen'],
+      [drafted.id, 'restart', 'measured', 'screen'],
+      [busy.id, 'busy', undefined, 'screen'],
+      [after.id, 'restart', 'measured', 'screen'],
     ]);
+    expect(plan.sessions[2]?.detail).toContain('measured busy');
     const shown = ward(['session', 'restart', '--all', '--assume-idle']).stdout;
     expect(shown).toContain('restart --all --assume-idle --go');
-    expect(shown).toContain('restart*');
+    expect(shown).toContain('measured busy');
+    // Every row here was measured: nothing stands on the word, so no footnote.
+    expect(shown).not.toContain('restart*');
 
     const go = ward(['session', 'restart', '--all', '--go', '--assume-idle', '--json']);
     expect(go.exitCode).toBe(1);
     const enacted = sessionRestartAllShape.parse(JSON.parse(go.stdout));
-    expect(enacted.sessions.map((s) => [s.outcome, s.refusedAt])).toEqual([
+    expect(enacted.sessions.map((s) => [s.outcome ?? s.step, s.refusedAt])).toEqual([
       ['restarted', undefined],
       ['refused', 'draft'],
+      ['busy', undefined],
       ['restarted', undefined],
     ]);
     expect(await lineSoon(drafted, 'half a thought')).toBe('half a thought');
-    await startsSoon(busy.id, 2);
+    await startsSoon(after.id, 2);
     expect(starts(drafted.id)).toHaveLength(1);
+    expect(starts(busy.id)).toHaveLength(1);
+    expect(show(busy.id).events?.map((e) => e.event)).toEqual(['opened']);
   });
 
   test("a floor session standing in another floor's host is restarted into its own", async () => {

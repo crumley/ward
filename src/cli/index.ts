@@ -1320,7 +1320,7 @@ const session = command(
           }),
         ),
         assumeIdle: option('--assume-idle', {
-          description: message`Your word, in place of Ward's idle check: you have looked at each run this restarts and it sits idle at an empty, ordinary prompt, with no work you need kept running. Restart it even where Ward cannot tell idle from busy (a pi run) or reads it busy. The exit is typed at the prompt as keys: if a run is in fact mid-turn it ends at once and that turn is cut off, and anything the run is still doing when it exits is stopped. A question, a dialog, a draft on the line, background work Ward can see, and a run that does not end in time are still refused, and a restart from inside still waits for its own turn to end. An agent passes it only when its human asks.`,
+          description: message`Your word, in place of Ward's idle check: you have looked at each run this restarts and it sits idle at an empty, ordinary prompt, with no work you need kept running. Restart it even where Ward cannot tell idle from busy (a pi run). A run Ward reads busy is refused all the same: your word stands in for a reading Ward cannot make, never against one it made. The exit is typed at the prompt as keys: if a run is in fact mid-turn it ends at once and that turn is cut off, and anything the run is still doing when it exits is stopped. A question, a dialog, a draft on the line, background work Ward can see, and a run that does not end in time are still refused, and a restart from inside still waits for its own turn to end. An agent passes it only when its human asks.`,
         }),
         // The restart helper's own form (design/0091-session-restart/): never typed by hand.
         afterTurn: option('--after-turn', { hidden: true }),
@@ -4738,7 +4738,7 @@ async function cmdSessionRestartAll(
   if (!json) {
     const where =
       (plan.floor === undefined ? '' : `, floor ${plan.floor} only`) +
-      (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell or reads busy' : '');
+      (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell' : '');
     console.log(
       plan.sessions.length === 0
         ? `no open session on ${plan.machine} is hosted${where} — nothing to restart`
