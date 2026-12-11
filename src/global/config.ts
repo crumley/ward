@@ -15,7 +15,7 @@
 // point of use (§20): a preference file is not something a workspace command
 // may die on.
 import { z } from 'zod';
-import { type AgentSettings, agentSettingsSchema } from '../agent/settings.ts';
+import { type MachineAgentSettings, machineAgentSettingsSchema } from '../agent/settings.ts';
 import type { DocumentType } from '../store/document.ts';
 import { configDir } from './paths.ts';
 import { type GlobalRead, readGlobal } from './store.ts';
@@ -51,7 +51,7 @@ export const globalConfigSchema = z.object({
    * per key — the two axes the human-shell contract names, with this one as
    * the broad default ("every session I want … my default model to be Fable").
    */
-  agent: agentSettingsSchema.optional(),
+  agent: machineAgentSettingsSchema.optional(),
   /**
    * `machine` — what this computer is called in a session id
    * (design/0038-machine-bound-sessions/). The global layer is its only home:
@@ -116,7 +116,7 @@ export interface GlobalConfig {
    * mean a global default beating a workspace value, which is precedence
    * exactly backwards. An unset block reads as `{}`: nothing configured.
    */
-  readonly agent: AgentSettings;
+  readonly agent: MachineAgentSettings;
   /**
    * The machine name AS WRITTEN — the second subtree this file does not
    * resolve, for a variation on the same reason: its default is not a

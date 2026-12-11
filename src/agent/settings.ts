@@ -44,7 +44,16 @@ export type AgentHarness = z.infer<typeof agentHarnessSchema>;
  * cannot do. `foreground` is the default, because it needs nothing installed.
  */
 export const agentHostSchema = z.enum(['foreground', 'tmux']);
-export type AgentHost = z.infer<typeof agentHostSchema>;
+
+/**
+ * The hosts a MACHINE's configuration may name: the workspace's, and `rex`
+ * (design/0118-rex-host-first-slice/). Rex is a per-machine choice — one
+ * placement host per machine — and a run Rex hosts is never written into the
+ * record as such, so `rex` is read from `~/.config/ward/config.md` alone: the
+ * workspace record's `agent:` block keeps the values every Ward reads.
+ */
+export const machineAgentHostSchema = z.enum(['foreground', 'tmux', 'rex']);
+export type AgentHost = z.infer<typeof machineAgentHostSchema>;
 
 /**
  * One agent settings block. The SAME schema is embedded in the global config
@@ -100,6 +109,12 @@ export const agentSettingsSchema = z.object({
 });
 export type AgentSettings = z.infer<typeof agentSettingsSchema>;
 
+/** The agent block as a machine's configuration may write it: the same keys, one more host. */
+export const machineAgentSettingsSchema = agentSettingsSchema.extend({
+  host: machineAgentHostSchema.optional(),
+});
+export type MachineAgentSettings = z.infer<typeof machineAgentSettingsSchema>;
+
 /**
  * Ward's opinions about the agent, in one place — and note how few there are.
  * `harness` has one because Ward must pick an adapter to run at all; `args`
@@ -142,7 +157,7 @@ export interface ResolvedAgentConfig {
 /** The layers, narrowest first when they disagree. Either may be missing. */
 export interface AgentLayers {
   readonly workspace?: AgentSettings | undefined;
-  readonly global?: AgentSettings | undefined;
+  readonly global?: MachineAgentSettings | undefined;
 }
 
 /**

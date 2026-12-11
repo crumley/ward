@@ -303,7 +303,10 @@ async function attempt(
       return { outcome: 'failed', cause: 'the resume ran in the foreground, not in a host' };
     }
     const { hosted } = result;
-    const where = { group: hosted.group, join: hosted.join };
+    const where = {
+      group: hosted.group,
+      ...(hosted.join === undefined ? {} : { join: hosted.join }),
+    };
     const live = hosted.live;
     if (live === undefined) return { outcome: 'resumed', ...where };
     if (live.state === 'exited') {
