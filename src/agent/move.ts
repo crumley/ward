@@ -72,6 +72,13 @@ export async function moveSession(
   const open = await requireOpenSession(root, id);
   refuseSelfMove(open.record, target, options.caller);
   const kind = hostedBy(open.record);
+  if (kind !== undefined && kind !== 'tmux') {
+    // Not built for a host the record does not name (design/0118-rex-host-first-slice/).
+    throw new WardError(
+      `session ${id} runs in ${kind}, and moving a session hosted there is not built yet — ` +
+        `nothing was moved; close it (ward session close ${id}) and open one where it belongs`,
+    );
+  }
   const before = kind === undefined ? undefined : await liveStateOf(root, open, env, options.host);
   if (before?.state === 'unknown') {
     throw new WardError(

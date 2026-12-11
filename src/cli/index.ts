@@ -63,6 +63,7 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
+import { fullHost, type ProgramState } from '../host/host.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
   type AdoptionReport,
@@ -195,6 +196,7 @@ import {
   openPrUrls,
   projectState,
   SETTLED_AFTER_DAYS,
+  type SessionRun,
   type SessionStatus,
   type StatusReport,
   settledProject,
@@ -4669,6 +4671,15 @@ async function cmdSessionRestart(
 ): Promise<void> {
   const root = await requireMutableWorkspace();
   const options = { assumeIdle };
+  // Restart is built for tmux alone; a Rex-hosted run is refused by name
+  // rather than looked for where it is not (design/0118-rex-host-first-slice/).
+  const kind = hostedBy((await findSession(root, id)).record);
+  if (kind !== undefined && kind !== 'tmux') {
+    throw new WardError(
+      `not restarted: session ${id} runs in ${kind}, and restart is not built for runs ` +
+        `hosted there yet — see where it stands: ward session show ${id}`,
+    );
+  }
   let row: RestartRow;
   try {
     if (afterTurn) row = await restartAfterTurn(root, id, options);
@@ -5110,8 +5121,11 @@ async function cmdSessionTask(
   }
   const named = await nameSessionTask(root, id, address);
   const kind = hostedBy(named.record);
+  // Only a host that renames in place is refreshed; a Rex window keeps the
+  // label it was placed with (design/0118-rex-host-first-slice/).
+  const host = kind === undefined ? undefined : fullHost(hostOf(kind));
   const refreshed =
-    named.changed && kind !== undefined ? await refreshHosted(root, hostOf(kind), kind) : undefined;
+    named.changed && host !== undefined ? await refreshHosted(root, host, host.kind) : undefined;
   const workingOn = workingOnOf(named.record, await readTasks(root));
   if (json) {
     printJson(sessionMutationJson(named.record, { workingOn }));
@@ -5176,7 +5190,7 @@ async function cmdSessionMove(
     const live =
       moved.hosted?.live === undefined
         ? undefined
-        : { ...moved.hosted.live, join: moved.hosted.join };
+        : { ...moved.hosted.live, ...joinField(moved.hosted) };
     printJson({
       from: sessionMutationJson(moved.from, { teardown: moved.teardown }),
       to: sessionMutationJson(moved.to, { live, workingOn: workingOnOf(moved.to, tasks) }),
@@ -5187,7 +5201,7 @@ async function cmdSessionMove(
               group: moved.hosted.group,
               window: moved.hosted.window,
               floor: moved.hosted.floor,
-              join: moved.hosted.join,
+              ...joinField(moved.hosted),
             },
           }),
       ...(moved.next === undefined ? {} : { next: moved.next }),
@@ -5210,7 +5224,8 @@ async function cmdSessionMove(
           `${moved.hosted.window}`,
       ),
     );
-    console.log(`join it: ${moved.hosted.join}`);
+    if (moved.hosted.join !== undefined) console.log(`join it: ${moved.hosted.join}`);
+    else if (moved.hosted.watch !== undefined) console.log(`watch it ${moved.hosted.watch}`);
   }
   if (moved.next !== undefined) console.log(`next: ${moved.next}`);
 }
@@ -5342,7 +5357,7 @@ function renderHosted(
   json: boolean,
   overlay: SessionOverlay = {},
 ): void {
-  const live = hosted.live === undefined ? undefined : { ...hosted.live, join: hosted.join };
+  const live = hosted.live === undefined ? undefined : { ...hosted.live, ...joinField(hosted) };
   if (json) {
     printJson(sessionMutationJson(record, { ...overlay, live }));
     return;
@@ -5374,9 +5389,24 @@ function renderHosted(
         pc.yellow(`the run is ${describeLive(hosted.live)} — see: ward session show ${record.id}`),
       );
     }
-    console.log(`join it: ${hosted.join}`);
+    if (hosted.join !== undefined) console.log(`join it: ${hosted.join}`);
+    else if (hosted.watch !== undefined) console.log(`watch it ${hosted.watch}`);
   }
   console.log(pc.dim(`end it: ward session close ${record.id}`));
+}
+
+/** The join command as an optional field: absent where no command joins the host. */
+function joinField(placed: { readonly join?: string }): { join?: string } {
+  return placed.join === undefined ? {} : { join: placed.join };
+}
+
+/** The run's own word, after where it runs — said only by a host that keeps it. */
+function describeOwnWord(program: ProgramState | undefined): string {
+  if (program === undefined) return '';
+  if (program.outcome === 'unreported') {
+    return ` — it reports nothing${program.reason === undefined ? '' : ` (${program.reason})`}`;
+  }
+  return ` — it reports itself ${describeProgram(program)}`;
 }
 
 /** One line for a hosted session's live half. */
@@ -5386,7 +5416,7 @@ function describeLive(live: LiveState): string {
     live.strangers.length === 0 ? '' : ` — not its own: ${live.strangers.join(', ')}`;
   switch (live.state) {
     case 'live':
-      return `running in ${where}${strangers}`;
+      return `running in ${where}${strangers}${describeOwnWord(live.program)}`;
     case 'exited':
       return `${describeExit(live)}, window kept in ${where}${strangers}`;
     case 'gone':
@@ -5604,10 +5634,38 @@ function renderSessionRow(here: string, session: SessionStatus): string {
       ? ''
       : `${pc.cyan(`working ${session.workingOn.address} ${session.workingOn.slug}`)} · `;
   const attending = session.attending === true ? `${pc.green('attending')} · ` : '';
+  const run = session.run === undefined ? '' : ` ${describeRun(session.run)}`;
   return (
     `${pc.bold(session.id)} — ${attending}${working}${session.purpose} ` +
-    pc.dim(`(${sessionNote(here, session)})`)
+    pc.dim(`(${sessionNote(here, session)})`) +
+    run
   );
+}
+
+/**
+ * A status row's run (design/0118-rex-host-first-slice/): its own word while it
+ * runs, else where it stands — `[rex: working]`, `[rex: exited 3]`.
+ */
+function describeRun(run: SessionRun): string {
+  const said =
+    run.state === 'live'
+      ? run.program === undefined || run.program.outcome === 'unreported'
+        ? 'running, unreported'
+        : describeProgram(run.program)
+      : run.state === 'unknown'
+        ? 'could not determine'
+        : run.state === 'gone'
+          ? 'not running'
+          : 'ended';
+  const paint = run.state === 'live' ? pc.cyan : pc.yellow;
+  return paint(`[${run.kind}: ${said}]`);
+}
+
+/** What a run says of itself, in a word or two: `working`, `blocked on permission`. */
+function describeProgram(program: Extract<ProgramState, { outcome: 'reported' }>): string {
+  return program.blockedOn === undefined
+    ? program.state
+    : `${program.state} on ${program.blockedOn}`;
 }
 
 function sessionNote(here: string, session: SessionStatus): string {

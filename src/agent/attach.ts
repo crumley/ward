@@ -227,8 +227,16 @@ async function join(
 
 function hostedKindOf(record: SessionRecord, verb: 'attach' | 'observe'): HostedKind {
   const kind = hostedBy(record);
-  if (kind !== undefined) return kind;
   const id = record.id;
+  if (kind === 'tmux') return kind;
+  if (kind !== undefined) {
+    // A host no terminal can join (design/0118-rex-host-first-slice/): said,
+    // never attempted.
+    throw new WardError(
+      `session ${id} runs in ${kind}, which Ward cannot ${verb} from a terminal in this build — ` +
+        `watch it in the ${kind} app, where its window carries the session's name`,
+    );
+  }
   throw new WardError(
     `session ${id} last ran in the foreground — in a terminal Ward cannot see into, so it ` +
       `will not ${verb} or start a second run over it. If that run has ended, host it ` +

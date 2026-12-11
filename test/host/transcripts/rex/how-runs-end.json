@@ -1,0 +1,328 @@
+{
+  "scenario": "how-runs-end",
+  "recordedWith": "rex 1.0.1 (api 31)",
+  "steps": [
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"host_id\":\"ID1\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "new",
+        "ws-ends-f1-alpha",
+        "--window",
+        "f1 failed",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=failed-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-failed"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"initial_windows\":[{\"window_id\":\"window:WINDOW1\",\"block_ids\":[\"block:BLOCK1\"]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":3,\"error\":\"exit status 3\"},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":3,\"error\":\"exit status 3\"},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID1\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":3,\"error\":\"exit status 3\"},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"windows\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "new",
+        "--session",
+        "session:SESSION1",
+        "f1 clean",
+        "--focus=false",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=clean-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-clean"
+      ],
+      "exit": 0,
+      "stdout": "{\"window_id\":\"window:WINDOW2\",\"block_ids\":[\"block:BLOCK2\"]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK2",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID2\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID2\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK2",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":0},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK2",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":0},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK2",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID2\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK2",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":0},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW2"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"windows\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "new",
+        "--session",
+        "session:SESSION1",
+        "f1 killed",
+        "--focus=false",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=killed-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-killed"
+      ],
+      "exit": 0,
+      "stdout": "{\"window_id\":\"window:WINDOW3\",\"block_ids\":[\"block:BLOCK3\"]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK3",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID3\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID3\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK3",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":-1,\"error\":\"signal: killed\"},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK3",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":-1,\"error\":\"signal: killed\"},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK3",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID3\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK3",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":-1,\"error\":\"signal: killed\"},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW3"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

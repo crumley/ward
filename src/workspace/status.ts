@@ -9,12 +9,14 @@
 // you` items — nothing stored either way.
 
 import { resolve } from 'node:path';
+import { hostedBy, hostOf, liveStateOf } from '../agent/host.ts';
 import { isAttending } from '../agent/placement.ts';
 import { WardError } from '../errors.ts';
 import type { PrForgeState } from '../forge/gh.ts';
 import { type ForgeProbe, prBelongsToRemote, probeForge } from '../forge/gh.ts';
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
+import type { HostKind, ProgramState } from '../host/host.ts';
 import type {
   ProjectRecord,
   RepositoryRecord,
@@ -44,7 +46,12 @@ import { type FoundProject, readProjects } from './projects.ts';
 import { type ReflectionDue, reflectionDue, unreflectedCount } from './reflection.ts';
 import { listRepositories } from './repos.ts';
 import { ambiguous, type FoundTask, readTasks } from './scan.ts';
-import { readAllSessions, readSessions, workingTaskOf } from './sessions.ts';
+import {
+  type OpenSessionListing,
+  readAllSessions,
+  readSessions,
+  workingTaskOf,
+} from './sessions.ts';
 import { type WorktreeStatus, worktreeStatuses } from './worktrees.ts';
 
 /**
@@ -375,6 +382,20 @@ export interface SessionStatus {
    * on floor 0. Present only when true.
    */
   readonly attending?: true;
+  /**
+   * Where its run stands (design/0118-rex-host-first-slice/) — present only for
+   * a run whose host keeps the run's own report, so the glance asks no host
+   * that has nothing to add to what the record already says.
+   */
+  readonly run?: SessionRun;
+}
+
+/** A hosted run as a status row carries it: where it stands, and what it says of itself. */
+export interface SessionRun {
+  readonly kind: HostKind;
+  readonly state: 'live' | 'exited' | 'gone' | 'unknown';
+  readonly program?: ProgramState;
+  readonly reason?: string;
 }
 
 /**
@@ -472,9 +493,9 @@ export async function statusReport(
   let hiddenProjects = 0;
   for (const project of projects) {
     const own = tasks.filter((task) => task.dir.startsWith(`${project.dir}/`));
-    const sessions = openSessionStatuses(
+    const sessions = await openSessionStatuses(
       root,
-      await readSessions(root, project.dir),
+      listed(await readSessions(root, project.dir), project.dir),
       tasks,
       attendings,
     );
@@ -541,7 +562,12 @@ export async function statusReport(
     projects: projectStatuses,
     bareTasks: bareStatuses,
     machine: (await readMachine()).name,
-    sessions: openSessionStatuses(root, await readSessions(root, ''), [], attendings),
+    sessions: await openSessionStatuses(
+      root,
+      listed(await readSessions(root, ''), ''),
+      [],
+      attendings,
+    ),
     ...(probe.live ? { needsYou: deriveNeedsYou(all, repositories) } : {}),
     dispatches: (await listDispatches(root, {}, options, now)).dispatches,
     hidden: { tasks: hiddenTasks, projects: hiddenProjects, settledAfterDays: SETTLED_AFTER_DAYS },
@@ -554,26 +580,60 @@ export async function statusReport(
  * (design/0051-floor-scope-sessions/), and `task show`
  * (design/0043-task-next-surface/), so a session reads the same everywhere.
  */
-function openSessionStatuses(
+async function openSessionStatuses(
   root: string,
-  records: readonly SessionRecord[],
+  listings: readonly OpenSessionListing[],
   tasks: readonly FoundTask[] = [],
   attendings: ReadonlySet<string> = new Set(),
-): SessionStatus[] {
-  return records
-    .filter((record) => record.state === 'open')
-    .map((record) => {
-      const workingOn = workingOnOf(record, tasks);
-      return {
-        id: record.id,
-        purpose: record.purpose,
-        ...(record.machine === undefined ? {} : { machine: record.machine }),
-        openedAt: record.openedAt,
-        history: sessionHistory(root, record),
-        ...(workingOn === undefined ? {} : { workingOn }),
-        ...(attendings.has(record.id) ? { attending: true as const } : {}),
-      };
+): Promise<SessionStatus[]> {
+  const statuses: SessionStatus[] = [];
+  for (const listing of listings) {
+    const { record } = listing;
+    if (record.state !== 'open') continue;
+    const workingOn = workingOnOf(record, tasks);
+    const run = await runOf(root, listing);
+    statuses.push({
+      id: record.id,
+      purpose: record.purpose,
+      ...(record.machine === undefined ? {} : { machine: record.machine }),
+      openedAt: record.openedAt,
+      history: sessionHistory(root, record),
+      ...(workingOn === undefined ? {} : { workingOn }),
+      ...(attendings.has(record.id) ? { attending: true as const } : {}),
+      ...(run === undefined ? {} : { run }),
     });
+  }
+  return statuses;
+}
+
+/** Records read from one scope directory, as listings that can be found again. */
+function listed(records: readonly SessionRecord[], scopeDir: string): OpenSessionListing[] {
+  return records.map((record) => ({ record, scopeDir }));
+}
+
+/**
+ * A run's standing for its status row, asked only of a host that keeps the
+ * run's own report (design/0118-rex-host-first-slice/). A host that cannot
+ * answer is said as `unknown`, with why — never as an error that loses the glance.
+ */
+async function runOf(root: string, listing: OpenSessionListing): Promise<SessionRun | undefined> {
+  const kind = hostedBy(listing.record);
+  if (kind === undefined) return undefined;
+  const host = hostOf(kind);
+  if (host.programState === undefined) return undefined;
+  try {
+    const live = await liveStateOf(root, listing, process.env, host);
+    if (live === undefined) return undefined;
+    return {
+      kind,
+      state: live.state,
+      ...(live.program === undefined ? {} : { program: live.program }),
+      ...(live.reason === undefined ? {} : { reason: live.reason }),
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { kind, state: 'unknown', reason };
+  }
 }
 
 function sessionHistory(root: string, record: SessionRecord): SessionHistory {
@@ -714,9 +774,12 @@ export async function taskDetail(
     brief: { path: briefPath(task.dir), standing: (await readBrief(root, task.dir)).standing },
     ...(dispatch === undefined ? {} : { dispatch }),
     machine: (await readMachine()).name,
-    sessions: openSessionStatuses(
+    sessions: await openSessionStatuses(
       root,
-      [...(await readSessions(root, task.dir)), ...working],
+      [
+        ...listed(await readSessions(root, task.dir), task.dir),
+        ...listed(working, found?.dir ?? ''),
+      ],
       everyone,
     ),
     next: nextStep({

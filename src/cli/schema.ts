@@ -152,6 +152,37 @@ export const workingOnShape = z.strictObject({
   slug: z.string(),
 });
 
+export const hostKindShape = z.enum(['tmux', 'rex']);
+
+/**
+ * What a live run says of itself (design/0118-rex-host-first-slice/), from a
+ * host that keeps the run's own report (OSC 7501, Program Status). `state` is
+ * `unreported` when there is none to believe, and `reason` says why — a
+ * report the host kept but that its run did not make now is never shown as
+ * the run's state.
+ */
+export const programShape = z.strictObject({
+  state: z.enum(['idle', 'working', 'done', 'blocked', 'error', 'unreported']),
+  /** What a blocked run waits for, as it said: permission, question, auth. */
+  blockedOn: z.string().optional(),
+  /** When the host received the report. */
+  at: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type ProgramShape = z.infer<typeof programShape>;
+
+/**
+ * Where a session's run stands, on its status row (design/0118-rex-host-first-slice/) —
+ * present only for a run whose host keeps the run's own report, so the glance
+ * spends no host call on a host that has nothing to add to it.
+ */
+export const statusRunShape = z.strictObject({
+  kind: hostKindShape,
+  state: z.enum(['live', 'exited', 'gone', 'unknown']),
+  program: programShape.optional(),
+  reason: z.string().optional(),
+});
+
 export const statusSessionShape = z.strictObject({
   id: z.string(),
   purpose: z.string(),
@@ -168,6 +199,8 @@ export const statusSessionShape = z.strictObject({
    * coordinator. Derived from the records, per machine; never stored.
    */
   attending: z.literal(true).optional(),
+  /** Where its run stands, from a host that keeps the run's own report (0118). */
+  run: statusRunShape.optional(),
 });
 export type StatusSessionShape = z.infer<typeof statusSessionShape>;
 
@@ -1525,7 +1558,7 @@ export type WorkspaceRegistryShape = z.infer<typeof workspaceRegistryShape>;
  * when the host could not answer (never read as gone).
  */
 export const sessionLiveShape = z.strictObject({
-  kind: z.enum(['tmux']),
+  kind: hostKindShape,
   state: z.enum(['live', 'exited', 'gone', 'unknown']),
   /** The floor whose host the window belongs in, derived from the records. */
   floor: z.number().int().nonnegative(),
@@ -1539,6 +1572,8 @@ export const sessionLiveShape = z.strictObject({
   strangers: z.array(z.string()),
   /** The command that joins the host, when there is one to join. */
   join: z.string().optional(),
+  /** The run's own report, from a host that keeps one, while the run is live (0118). */
+  program: programShape.optional(),
 });
 export type SessionLiveShape = z.infer<typeof sessionLiveShape>;
 
@@ -1637,7 +1672,7 @@ export const sessionMutationShape = z.strictObject({
   /** What `session close` did to the live half (0031): present when the latest launch was hosted. */
   teardown: z
     .strictObject({
-      kind: z.enum(['tmux']),
+      kind: hostKindShape,
       outcome: z.enum(['closed', 'absent', 'refused', 'unknown']),
       window: z.string().optional(),
       detail: z.string(),
@@ -1663,7 +1698,8 @@ export const sessionMoveShape = z.strictObject({
       group: z.string(),
       window: z.string(),
       floor: z.number().int().nonnegative(),
-      join: z.string(),
+      /** The command that joins the host — absent on a host no command joins (0118). */
+      join: z.string().optional(),
     })
     .optional(),
   next: z.string().optional(),
