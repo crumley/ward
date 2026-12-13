@@ -178,6 +178,12 @@ async function nudgeOne(
       detail: `Ward does not type notices into its harness (${adapter.name})`,
     };
   }
+  if (kind !== 'tmux') {
+    return {
+      outcome: 'unreachable',
+      detail: `its run is in ${kind}, which Ward does not type into in this build`,
+    };
+  }
   const host = given ?? hostOf(kind, env);
   const check = host.check();
   if (!check.usable) return { outcome: 'unreachable', detail: `no ${kind} here (${check.reason})` };

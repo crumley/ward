@@ -13,9 +13,28 @@
 // that hosts sessions itself) is one more implementation of this interface
 // beside src/host/tmux.ts, selected by `agent.host`, and the Ward side does
 // not change.
+//
+// The seam has two tiers (design/0118-rex-host-first-slice/). Every host is a
+// {@link PlacementHost}: it can say whether it is usable, place a run, find it
+// again, close it, and — where it keeps one — read the run's own report of its
+// state. A {@link SessionHost} is a placement host that can ALSO do everything
+// tmux does for Ward: rename and order windows, give a human a view to join,
+// type into a run, keep a window for a relaunch, and report what doctor needs.
+// A host that lacks those is a PlacementHost only, so the type system refuses
+// every call it cannot answer; the Ward side asks `fullHost` before it uses
+// one, and says plainly what the host cannot do rather than calling a stub.
 import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import type { HostedKind } from '../store/types.ts';
 import type { FloorColor } from '../theme/palette.ts';
+
+/**
+ * Every host Ward can place a run in. `tmux` is the one a session record
+ * names on its launch events (`HostedKind`); `rex` is placed by this machine's
+ * configuration alone and is never written into a record
+ * (design/0118-rex-host-first-slice/), so the record shapes stay what every
+ * Ward already reads.
+ */
+export type HostKind = HostedKind | 'rex';
 
 /** The stamps that identify a floor's group: whose workspace, which floor. */
 export interface GroupStamp {
@@ -392,8 +411,16 @@ export type ProgramState =
   | {
       readonly outcome: 'reported';
       readonly state: 'idle' | 'working' | 'done' | 'blocked' | 'error';
+      /** What a `blocked` run waits for, as it said: permission, question, auth. */
+      readonly blockedOn?: string;
+      /** When the host received the report. */
+      readonly at?: string;
     }
-  | { readonly outcome: 'unreported' };
+  /**
+   * No report to believe: the host keeps none, the run sent none, or the one
+   * kept belongs to a process that is no longer the run (`reason` says which).
+   */
+  | { readonly outcome: 'unreported'; readonly reason?: string };
 
 /** A new run to start in a window whose last run has ended and was kept (see `hold`). */
 export interface RelaunchRequest {
@@ -415,9 +442,14 @@ export type LeadResult =
   | { readonly outcome: 'absent' }
   | { readonly outcome: 'unknown'; readonly reason: string };
 
-/** A detached host, in host terms. */
-export interface SessionHost {
-  readonly kind: HostedKind;
+/**
+ * What every detached host does for Ward: be checked and made ready, place a
+ * run in its floor's group, find that run again by the session's tags, and
+ * close it. The read of a run's own report is here too, optional, because it
+ * is the reason a second host exists (design/0117-hosts-beside-tmux/).
+ */
+export interface PlacementHost {
+  readonly kind: HostKind;
   /** Whether this host can be used here at all, and its version. */
   check(): HostCheck;
   /**
@@ -427,8 +459,7 @@ export interface SessionHost {
   prepare(): void;
   /**
    * Find or create the floor's group, then create the tagged window in it.
-   * The window closes by itself when its run exits cleanly, and is kept —
-   * ended, with how — when the run fails or is killed. Throws on failure.
+   * Throws on failure.
    */
   place(request: PlaceRequest): Placement;
   /** Every window carrying this session's tag, in any group. */
@@ -438,6 +469,44 @@ export interface SessionHost {
    * group: a group lives exactly as long as the host's own rule keeps it.
    */
   close(window: string, session: string): CloseResult;
+  /**
+   * What the run reports of itself, where the host keeps such a report
+   * (design/0091-session-restart/). Optional: a host that keeps none leaves
+   * it out, and Ward reads the screen instead.
+   */
+  programState?(window: string, session: string): ProgramState;
+  /**
+   * The command a human runs to join a group, as one shell-ready line —
+   * absent on a host a terminal cannot join (design/0118-rex-host-first-slice/).
+   */
+  joinCommand?(group: string): string;
+  /**
+   * Where a human finds a group when there is no command to join it: one
+   * sentence (design/0118-rex-host-first-slice/). Absent where `joinCommand` says it.
+   */
+  whereToWatch?(group: string): string;
+}
+
+/**
+ * A host that can do everything Ward asks of tmux: the placement core, and
+ * every capability below. Grouped by what asks for them, so a later host can
+ * take them on a group at a time (design/0118-rex-host-first-slice/):
+ *
+ * - joining — `view`, `enter`, `joinCommand` (attach, observe);
+ * - arranging — `rename`, `restamp`, `lead` (names, renumber, attending order);
+ * - typing — `typeLine`, `dismiss`, `screen` (hand-off lines, restart);
+ * - relaunching — `hold`, `release`, `relaunch`, `runDetached`, `callerWindow` (restart);
+ * - hygiene — `inventory`, `inheritedEnv` and the remedy commands (doctor).
+ */
+export interface SessionHost extends PlacementHost {
+  readonly kind: HostedKind;
+  /**
+   * As {@link PlacementHost.place}, under the exit rule a full host keeps
+   * (design/0070-clean-exit-closes-window/): the window closes by itself when
+   * its run exits cleanly, and is kept — ended, with how — when the run fails
+   * or is killed.
+   */
+  place(request: PlaceRequest): Placement;
   /**
    * Type one line into a session's run and submit it — only into a window
    * still tagged with `session`, whose run is alive, that nobody is scrolling,
@@ -502,12 +571,6 @@ export interface SessionHost {
    */
   screen(window: string, session: string): ScreenResult;
   /**
-   * What the run reports of itself, where the host keeps such a report
-   * (design/0091-session-restart/). Optional: a host that keeps none leaves
-   * it out, and Ward reads the screen instead.
-   */
-  programState?(window: string, session: string): ProgramState;
-  /**
    * Keep the window and its ended pane whatever way the coming exit goes —
    * a clean exit included — so a new run can be started in it (`relaunch`).
    * Undone by `release`. True when the host took it. Never throws.
@@ -557,4 +620,15 @@ export interface SessionHost {
   moveCommand(window: string, from: string, to: string): string;
   /** The command that stops new windows inheriting one variable from the host. */
   forgetEnvCommand(name: string): string;
+}
+
+/**
+ * The full host behind a placement host, or undefined when the host offers
+ * only placement — what a caller that needs more than placement asks first,
+ * so it can say what the host cannot do instead of calling something absent.
+ */
+export function fullHost(host: PlacementHost): SessionHost | undefined {
+  return typeof (host as Partial<SessionHost>).view === 'function'
+    ? (host as SessionHost)
+    : undefined;
 }

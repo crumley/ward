@@ -36,6 +36,34 @@ test('--detach with no usable tmux refuses before recording; a configured tmux d
   expect(record?.events?.[0]?.host).toBeUndefined(); // it ran in the foreground
 });
 
+test('a configured Rex that cannot be had refuses --detach before recording, and degrades a plain open', async () => {
+  // design/0118-rex-host-first-slice/: Rex is checked, never started.
+  writeGlobalConfig('host: rex');
+  const rex = { WARD_REX_BIN: '/nonexistent/rex' };
+  const refused = ward(['session', 'open', '--detach'], rex);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr).toContain('cannot detach');
+  expect(refused.stderr).toContain('/nonexistent/rex');
+  expect(await readAllSessions(ws)).toEqual([]);
+
+  const degraded = ward(['session', 'open', '--purpose', 'degrade', '--on-exit', 'keep'], rex);
+  expect(degraded.exitCode).toBe(0);
+  expect(degraded.stderr).toContain('host rex unavailable');
+});
+
+test('rex belongs to a machine’s configuration: a workspace record naming it is not read', async () => {
+  const record = join(ws, 'workspace.md');
+  const text = await Bun.file(record).text();
+  await Bun.write(record, text.replace(/^---\n/, '---\nagent:\n  host: rex\n'));
+  const findings = doctorShape.parse(JSON.parse(ward(['doctor', '--json']).stdout)).workspace;
+  expect(findings).toContainEqual(
+    expect.objectContaining({
+      check: 'workspace record',
+      message: expect.stringContaining('agent.host: Invalid option'),
+    }),
+  );
+});
+
 test('a tmux that errors is could-not-determine in doctor, never a clean bill', () => {
   const broken = join(scratch, `broken-tmux-${counter}.sh`);
   writeFileSync(

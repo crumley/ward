@@ -1,0 +1,98 @@
+{
+  "scenario": "a-report-not-believed",
+  "recordedWith": "rex 1.0.1 (api 31)",
+  "steps": [
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"host_id\":\"ID1\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "new",
+        "ws-word-f1-alpha",
+        "--window",
+        "f1 execs",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=execs-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-execs"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"initial_windows\":[{\"window_id\":\"window:WINDOW1\",\"block_ids\":[\"block:BLOCK1\"]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"sleep\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"sleep\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID1\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"sleep\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"sleep\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

@@ -63,6 +63,14 @@ where they are:
   pi adapter or its extension, or `ward search`. qmd-real aims every call at a scratch index and
   never at qmd's default one, and its cases carry a long timeout, because real qmd under a loaded
   machine outruns Bun's default 5 s.
+- **Two live files need a real Rex**, and skip themselves where `rex` is not installed (CI):
+  [`host/rex-conformance-live.test.ts`](host/rex-conformance-live.test.ts), which proves the
+  committed Rex transcripts that [`host/rex-scripted.test.ts`](host/rex-scripted.test.ts) plays back
+  in the fast tier, and [`cli/rex-session-live.test.ts`](cli/rex-session-live.test.ts), the hosted
+  session through the CLI (design [0118](../design/0118-rex-host-first-slice/README.md)). Each
+  starts a private server of its own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks
+  to the machine's: run them when you touch `src/host/rex.ts`, and re-record with
+  `WARD_RECORD_REX=1` when the conversation changes on purpose.
 
 ## Probing a real harness
 

@@ -27,7 +27,7 @@ import {
   runHarness,
 } from '../harness/adapter.ts';
 import { adapterForHandle, adapterNamed } from '../harness/index.ts';
-import type { SessionHost } from '../host/host.ts';
+import type { PlacementHost } from '../host/host.ts';
 import type { SessionRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
@@ -54,6 +54,7 @@ import {
   type PlacedRun,
   placeLaunch,
   type ResumeGate,
+  recordedHost,
 } from './host.ts';
 import { launchName, readNaming } from './naming.ts';
 import { attendingFloorOf, attendingOf, isCoordinator } from './placement.ts';
@@ -207,8 +208,9 @@ export async function launchSession(
   let placed: { listing: OpenSessionListing; run: PlacedRun } | undefined;
   let recorded: string | undefined;
   try {
+    const where = recordedHost(choice.kind);
     const record = await open({
-      host: choice.kind,
+      ...(where === undefined ? {} : { host: where }),
       withinLock: async (listing) => {
         recorded = listing.record.id;
         const run = await placeLaunch(root, choice, listing, {
@@ -357,8 +359,9 @@ export async function resumeSession(
     let placed: { listing: OpenSessionListing; run: PlacedRun } | undefined;
     let wrote = false;
     try {
+      const kind = recordedHost(choice.kind);
       const record = await recordResume(root, id, {
-        host: choice.kind,
+        ...(kind === undefined ? {} : { host: kind }),
         guard,
         withinLock: async (listing) => {
           wrote = true;
@@ -481,7 +484,7 @@ export interface EarlierRun extends LocateResult {
 export async function locateSession(
   root: string,
   id: string,
-  host?: SessionHost,
+  host?: PlacementHost,
 ): Promise<SessionLocation> {
   // Closed sessions locate too: reflection reads finished work, and refusing
   // a closed id would put the harness history of everything that ever

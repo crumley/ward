@@ -1,0 +1,92 @@
+{
+  "scenario": "no-server",
+  "recordedWith": "rex 1.0.1 (api 31)",
+  "steps": [
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"host_id\":\"ID1\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "new",
+        "ws-none-f1-alpha",
+        "--window",
+        "f1 there",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=there-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-there"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"initial_windows\":[{\"window_id\":\"window:WINDOW1\",\"block_ids\":[\"block:BLOCK1\"]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 4,
+      "stdout": "",
+      "stderr": "Error: no Rex server is running at <sockets>/none.sock, and autostart is disabled\n"
+    },
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 4,
+      "stdout": "",
+      "stderr": "Error: no Rex server is running at <sockets>/none.sock, and autostart is disabled\n"
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}
