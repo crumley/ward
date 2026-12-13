@@ -24,9 +24,11 @@
 // technique; a host that keeps a run's own program-status report
 // (`SessionHost.programState`) decides instead wherever it answers.
 //
-// `--assume-idle` (design/0115-restart-assume-idle/) puts the operator's word
-// in place of that signal: a run whose idle Ward cannot read, or reads busy,
-// is restarted all the same, and its row says the idle was assumed. Nothing
+// `--assume-idle` (design/0115-restart-assume-idle/, narrowed by
+// design/0119-assume-idle-measured-busy-refuses/) puts the operator's word in
+// place of that signal where there is none: a run whose idle Ward cannot read
+// is restarted all the same, and its row says the idle was assumed. A run
+// Ward reads busy, by either technique, is refused with or without it. Nothing
 // else gives way — no exit line or input-line reader, no history, another
 // machine, a question or dialog on the screen, a draft, background work, a
 // run that does not end in time, and the caller's own turn are refused or
@@ -69,10 +71,11 @@ const KIND: HostedKind = 'tmux';
 /**
  * Where a session stands for a restart:
  *
- * - `restart` — live and idle, measured or (`--assume-idle`) assumed: a
- *   restart ends it and starts it again.
+ * - `restart` — live and idle, measured or (`--assume-idle`, where Ward
+ *   cannot read idle) assumed: a restart ends it and starts it again.
  * - `self` — the caller's own window: handed to a helper, last in a sweep.
- * - `busy` — live, in the middle of a turn: refused, never waited for.
+ * - `busy` — live, in the middle of a turn: refused, never waited for, and
+ *   never passed by `--assume-idle` (design/0119-assume-idle-measured-busy-refuses/).
  * - `no-prompt` — live, and its screen shows no input line (a question, a dialog).
  * - `draft` — live and idle, but its input line holds someone's words; known
  *   only once the exit line has been typed and read back.
@@ -109,7 +112,7 @@ export type BusySignal = 'program-status' | 'screen';
 /**
  * Whose word a `restart` row's idle rests on (design/0115-restart-assume-idle/):
  * `measured` — Ward read it idle; `assumed` — the operator said so
- * (`--assume-idle`) where Ward could not read it, or read it busy.
+ * (`--assume-idle`) where Ward has no way to read it (design/0119-assume-idle-measured-busy-refuses/).
  */
 export type IdleBasis = 'measured' | 'assumed';
 
@@ -143,7 +146,8 @@ export interface RestartOptions {
   /**
    * The operator's word that the targeted runs are idle at an empty, ordinary
    * prompt (`--assume-idle`, design/0115-restart-assume-idle/): passes the
-   * idle check where Ward cannot make it or reads busy, and nothing else.
+   * idle check where Ward cannot make it, and nothing else — a run Ward reads
+   * busy is refused all the same (design/0119-assume-idle-measured-busy-refuses/).
    */
   readonly assumeIdle?: boolean;
 }
@@ -269,6 +273,17 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
     detail,
     ...(signal === undefined ? {} : { signal }),
   });
+  // A measured busy is refused on the operator's word too
+  // (design/0119-assume-idle-measured-busy-refuses/): the word stands in for a
+  // reading Ward cannot make, never against one it made.
+  const busyAt = (said: string, signal: BusySignal): Assessed =>
+    at(
+      'busy',
+      ctx.assumeIdle
+        ? `${said} — measured busy, which --assume-idle does not pass; try again when it is idle`
+        : said,
+      signal,
+    );
   if (live.state === 'unknown') {
     return at('unknown', `could not tell whether it is running (${live.reason ?? 'no reason'})`);
   }
@@ -328,18 +343,10 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
     }
     return at('self', 'the caller stands in its window: a helper restarts it when this turn ends');
   }
-  // What Ward read against the run being idle, kept to say what the
-  // operator's word was taken over.
-  let against: { readonly said: string; readonly signal: BusySignal } | undefined;
   if (reported?.outcome === 'reported') {
     const working = reported.state === 'working' || reported.state === 'blocked';
-    if (!working) {
-      return measured(
-        at('restart', `idle (it reports itself ${reported.state})`, 'program-status'),
-      );
-    }
-    if (!ctx.assumeIdle) return at('busy', `it reports itself ${reported.state}`, 'program-status');
-    against = { said: `it reports itself ${reported.state}`, signal: 'program-status' };
+    if (working) return busyAt(`it reports itself ${reported.state}`, 'program-status');
+    return measured(at('restart', `idle (it reports itself ${reported.state})`, 'program-status'));
   }
   const screen = ctx.host.screen(window, record.id);
   if (screen.outcome === 'unknown')
@@ -352,10 +359,7 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
       'screen',
     );
   }
-  if (against === undefined && busy?.(screen.screen) === true) {
-    if (!ctx.assumeIdle) return at('busy', 'in the middle of a turn', 'screen');
-    against = { said: 'its screen shows a turn in progress', signal: 'screen' };
-  }
+  if (busy?.(screen.screen) === true) return busyAt('in the middle of a turn', 'screen');
   const background = adapter.backgroundWork?.(screen.screen) ?? null;
   if (background !== null) {
     return at(
@@ -366,16 +370,11 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
     );
   }
   const where = `in ${live.group ?? '?'}, window ${window}`;
-  if (against !== undefined) {
-    return assumed(
-      at(
-        'restart',
-        `idle assumed on the operator's word, though ${against.said} — ${where}`,
-        against.signal,
-      ),
-    );
-  }
-  if (busy === undefined && !reads) {
+  // Here no program status was reported (a report returned above), so the
+  // screen is the only technique: with no reader for it, idle rests on the
+  // operator's word (step 4 let only that case through), and no technique
+  // read anything, so an assumed row carries no `signal`.
+  if (busy === undefined) {
     return assumed(
       at(
         'restart',
@@ -490,7 +489,7 @@ export async function restartSession(
         assessed = now;
         if (now.step !== 'restart' || now.own === undefined)
           throw new RestartRefused(now.step, now.detail);
-        return shutdown(ctx.host, now, exitWait, ctx.assumeIdle, (window) => {
+        return shutdown(ctx.host, now, exitWait, (window) => {
           held = window;
         });
       },
@@ -539,7 +538,6 @@ async function shutdown(
   host: SessionHost,
   assessed: Assessed,
   exitWait: number,
-  assumeIdle: boolean,
   onHeld: (window: string) => void,
 ): Promise<string | undefined> {
   const { record } = assessed;
@@ -548,9 +546,11 @@ async function shutdown(
   if (adapter?.exitLine === undefined || adapter.inputLine === undefined) {
     throw new RestartRefused('unsupported', 'this build cannot end this harness');
   }
-  // On the operator's word the busy check is not made again as the line is
-  // typed: it is the check the word stands in for. The read-back still is.
-  const busy = assumeIdle ? undefined : adapter.busy;
+  // The busy check is made again as the line is typed wherever the adapter
+  // has one. A row assumed on the operator's word is one whose adapter has
+  // none (design/0119-assume-idle-measured-busy-refuses/), so the word never
+  // needs to set it aside. The read-back is made either way.
+  const busy = adapter.busy;
   if (!host.hold(own.window)) {
     throw new RestartRefused('unknown', `could not hold window ${own.window} for the restart`);
   }
