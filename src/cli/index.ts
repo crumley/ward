@@ -63,7 +63,8 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
-import { fullHost, type ProgramState } from '../host/host.ts';
+import { fullHost, type ProgramState, relaunching } from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
   type AdoptionReport,
@@ -1752,7 +1753,12 @@ async function answer(invoked: Invocation): Promise<void> {
           });
           // The record first, then the live half: a host already standing is
           // dressed where it stands, never re-created.
-          const hosts = await dressFloor(root, result.floor, hostOf('tmux'), 'tmux');
+          const hosts = await dressFloor(
+            root,
+            result.floor,
+            hostOf(DEFAULT_DETACHED_KIND),
+            DEFAULT_DETACHED_KIND,
+          );
           if (result.json) {
             printJson(projectIdentityJson(report, hosts));
             break;
@@ -2639,7 +2645,7 @@ async function cmdWorkspaceUpgrade(task: string | undefined, json: boolean): Pro
   // A floor renumbered elsewhere leaves this machine's host stamped with the
   // number it left (design/0081-floor-renumber/): the name refresh restamps
   // it from the record, as an attach or a launch here would.
-  const refreshed = await refreshHosted(root, hostOf('tmux'), 'tmux');
+  const refreshed = await refreshHosted(root, hostOf(DEFAULT_DETACHED_KIND), DEFAULT_DETACHED_KIND);
   for (const line of [...(refreshed?.restamped ?? []), ...(refreshed?.renamed ?? [])]) {
     echo(pc.dim(line));
   }
@@ -4671,10 +4677,11 @@ async function cmdSessionRestart(
 ): Promise<void> {
   const root = await requireMutableWorkspace();
   const options = { assumeIdle };
-  // Restart is built for tmux alone; a Rex-hosted run is refused by name
-  // rather than looked for where it is not (design/0118-rex-host-first-slice/).
+  // A run whose recorded host cannot relaunch a window is refused by what that
+  // host lacks, rather than looked for where it is not
+  // (design/0118-rex-host-first-slice/, design/0122-rex-host-seam-narrowed/).
   const kind = hostedBy((await findSession(root, id)).record);
-  if (kind !== undefined && kind !== 'tmux') {
+  if (kind !== undefined && relaunching(hostOf(kind)) === undefined) {
     throw new WardError(
       `not restarted: session ${id} runs in ${kind}, and restart is not built for runs ` +
         `hosted there yet — see where it stands: ward session show ${id}`,

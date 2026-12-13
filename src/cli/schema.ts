@@ -17,7 +17,8 @@
 // the emission: optional fields are simply absent from `required`.
 import { z } from 'zod';
 import { WardError } from '../errors.ts';
-import { workStateSchema } from '../store/types.ts';
+import { HOST_KINDS } from '../host/host.ts';
+import { hostedKindSchema, workStateSchema } from '../store/types.ts';
 import { FLOOR_COLORS } from '../theme/palette.ts';
 
 /** A floor color, by its name in the palette (design/0060-floor-identity/). */
@@ -152,7 +153,7 @@ export const workingOnShape = z.strictObject({
   slug: z.string(),
 });
 
-export const hostKindShape = z.enum(['tmux', 'rex']);
+export const hostKindShape = z.enum(HOST_KINDS);
 
 /**
  * What a live run says of itself (design/0118-rex-host-first-slice/), from a
@@ -1632,7 +1633,7 @@ export const sessionMutationShape = z.strictObject({
         /** On `cleared` (0107): the handle held before the clear — the earlier run. */
         handle: z.string().optional(),
         /** The detached host a launch was placed in (0031); absent for a foreground run. */
-        host: z.enum(['tmux']).optional(),
+        host: hostedKindSchema.optional(),
       }),
     )
     .optional(),
@@ -1720,7 +1721,7 @@ export const sessionResumeAllShape = z.strictObject({
   machine: z.string(),
   /** False for the plan alone — nothing was started; true when `--go` enacted it. */
   enacted: z.boolean(),
-  kind: z.enum(['tmux']),
+  kind: hostedKindSchema,
   /** The `--floor` narrowing, when one was given. */
   floor: z.number().int().nonnegative().optional(),
   sessions: z.array(
@@ -1840,7 +1841,7 @@ export const sessionRestartOneShape = restartRowShape;
 export const sessionRestartAllShape = z.strictObject({
   machine: z.string(),
   enacted: z.boolean(),
-  kind: z.enum(['tmux']),
+  kind: hostedKindSchema,
   floor: z.number().int().nonnegative().optional(),
   /** Whether the sweep was planned on the operator's word that the runs are idle (`--assume-idle`). */
   assumeIdle: z.boolean(),

@@ -24,7 +24,7 @@
 // every call it cannot answer; the Ward side asks `fullHost` before it uses
 // one, and says plainly what the host cannot do rather than calling a stub.
 import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
-import type { HostedKind } from '../store/types.ts';
+import { type HostedKind, hostedKindSchema } from '../store/types.ts';
 import type { FloorColor } from '../theme/palette.ts';
 
 /**
@@ -34,7 +34,8 @@ import type { FloorColor } from '../theme/palette.ts';
  * (design/0118-rex-host-first-slice/), so the record shapes stay what every
  * Ward already reads.
  */
-export type HostKind = HostedKind | 'rex';
+export const HOST_KINDS = [...hostedKindSchema.options, 'rex'] as const;
+export type HostKind = (typeof HOST_KINDS)[number];
 
 /** The stamps that identify a floor's group: whose workspace, which floor. */
 export interface GroupStamp {
@@ -488,17 +489,27 @@ export interface PlacementHost {
 }
 
 /**
- * A host that can do everything Ward asks of tmux: the placement core, and
+ * A host that can do what Ward asks of a full host: the placement core, and
  * every capability below. Grouped by what asks for them, so a later host can
  * take them on a group at a time (design/0118-rex-host-first-slice/):
  *
- * - joining — `view`, `enter`, `joinCommand` (attach, observe);
+ * - joining — `view`, `enter` ({@link Joining}, optional), `joinCommand` (attach, observe);
  * - arranging — `rename`, `restamp`, `lead` (names, renumber, attending order);
  * - typing — `typeLine`, `dismiss`, `screen` (hand-off lines, restart);
- * - relaunching — `hold`, `release`, `relaunch`, `runDetached`, `callerWindow` (restart);
- * - hygiene — `inventory`, `inheritedEnv` and the remedy commands (doctor).
+ * - relaunching — `hold`, `release`, `relaunch` ({@link Relaunching}, optional),
+ *   `runDetached`, `callerWindow` (restart);
+ * - hygiene — `inventory`, `inheritedEnv`, `closeCommand`, `moveCommand`, and the
+ *   optional remedy commands `endGroupCommand`, `unlinkCommand`, `forgetEnvCommand` (doctor).
+ *
+ * The optional members are the tmux-shaped ones another host may never honour
+ * (design/0122-rex-host-seam-narrowed/): a run kept in its window to be started
+ * again, a per-client view joined from a terminal, a group ended whole, a window
+ * linked into a second group, a host-wide environment. A host that cannot do one
+ * leaves it out — no stub — and the caller that needs it asks
+ * {@link relaunching}, {@link joining} or {@link remedy} and says, by name, what
+ * the host cannot do.
  */
-export interface SessionHost extends PlacementHost {
+export interface SessionHost extends PlacementHost, Partial<Relaunching>, Partial<Joining> {
   readonly kind: HostedKind;
   /**
    * As {@link PlacementHost.place}, under the exit rule a full host keeps
@@ -543,21 +554,6 @@ export interface SessionHost extends PlacementHost {
    */
   restamp(group: string, floor: number): RestampResult;
   /**
-   * Make a view for one client: for `attach`, a view of the whole group with
-   * `window` current in it, so attaching never moves another client's current
-   * window; for `observe`, a view holding that one window alone. The view
-   * ends by itself when its client leaves. When what a view shows goes
-   * instead, a participant is moved to a group still standing, and an
-   * observer's terminal is handed back (`enter` returns). Throws on failure.
-   */
-  view(request: ViewRequest): View;
-  /**
-   * Join the caller's terminal to a view, and return when the client leaves
-   * (or at once, when the caller is already a client of this host and is
-   * switched to the view). The exit code of the client.
-   */
-  enter(view: View): Promise<number>;
-  /**
    * Move one window to the front of one group it stands in, by its id, the
    * other windows left in their order (design/0089-floor-attending/). The
    * window is moved, never re-created: its run goes on, and whoever is looking
@@ -570,6 +566,64 @@ export interface SessionHost extends PlacementHost {
    * tagged with `session` whose run is alive. Never throws.
    */
   screen(window: string, session: string): ScreenResult;
+  /**
+   * Run one command in the background, owned by the host rather than by the
+   * caller, so it outlives the caller and the window the caller stands in.
+   * The command is run silently: its output goes nowhere. Throws when the
+   * host would not take it.
+   */
+  runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>): void;
+  /**
+   * The window the CALLING process stands in, when it stands in a window of
+   * this host at all — read from the caller's environment, by the variables
+   * {@link callerVariables} names — else undefined. Never throws.
+   */
+  callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined;
+  /**
+   * The variables by which this host says where a caller stands
+   * ({@link callerWindow}). A process the host runs on Ward's behalf
+   * (`runDetached`) is handed none of them, so it never reads as standing in
+   * the window of whoever asked for it.
+   */
+  readonly callerVariables: readonly string[];
+  /** Every group and every tagged window, for hygiene's whole-record join. */
+  inventory(): Inventory;
+  /** What every new window inherits from the host — read, never changed. */
+  inheritedEnv(): InheritedEnv;
+  /** The command a human runs to join a group, as one shell-ready line. */
+  joinCommand(group: string): string;
+  /** The command that ends one window, for a finding's remedy. */
+  closeCommand(window: string): string;
+  /**
+   * The command that ends one group (only unlinking what other groups also
+   * show). Absent on a host with no such command.
+   */
+  endGroupCommand?(group: string): string;
+  /**
+   * The command that takes one window out of one group it is linked into,
+   * leaving it standing in the others — for a finding's remedy. Absent on a
+   * host whose windows stand in one group only.
+   */
+  unlinkCommand?(window: string, group: string): string;
+  /**
+   * The command that moves one window, by its id, out of the group it stands
+   * in and to the end of another, its run going on — for a finding's remedy
+   * (design/0090-floor-sessions-stay-home/).
+   */
+  moveCommand(window: string, from: string, to: string): string;
+  /**
+   * The command that stops new windows inheriting one variable from the
+   * host. Absent on a host whose inherited environment cannot be changed.
+   */
+  forgetEnvCommand?(name: string): string;
+}
+
+/**
+ * Keeping a window for a new run in it (design/0091-session-restart/): what
+ * restart asks to start a run again in place. Optional on a {@link SessionHost}
+ * (ask {@link relaunching}).
+ */
+export interface Relaunching {
   /**
    * Keep the window and its ended pane whatever way the coming exit goes —
    * a clean exit included — so a new run can be started in it (`relaunch`).
@@ -584,43 +638,50 @@ export interface SessionHost extends PlacementHost {
    * Throws on failure.
    */
   relaunch(request: RelaunchRequest): void;
-  /**
-   * Run one command in the background, owned by the host rather than by the
-   * caller, so it outlives the caller and the window the caller stands in.
-   * The command is run silently: its output goes nowhere. Throws when the
-   * host would not take it.
-   */
-  runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>): void;
-  /**
-   * The window the CALLING process stands in, when it stands in a pane of
-   * this host at all — read from the caller's `TMUX` and `TMUX_PANE` — else
-   * undefined. Never throws.
-   */
-  callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined;
-  /** Every group and every tagged window, for hygiene's whole-record join. */
-  inventory(): Inventory;
-  /** What every new window inherits from the host — read, never changed. */
-  inheritedEnv(): InheritedEnv;
-  /** The command a human runs to join a group, as one shell-ready line. */
-  joinCommand(group: string): string;
-  /** The command that ends one window, for a finding's remedy. */
-  closeCommand(window: string): string;
-  /** The command that ends one group (only unlinking what other groups also show). */
-  endGroupCommand(group: string): string;
-  /**
-   * The command that takes one window out of one group it is linked into,
-   * leaving it standing in the others — for a finding's remedy.
-   */
-  unlinkCommand(window: string, group: string): string;
-  /**
-   * The command that moves one window, by its id, out of the group it stands
-   * in and to the end of another, its run going on — for a finding's remedy
-   * (design/0090-floor-sessions-stay-home/).
-   */
-  moveCommand(window: string, from: string, to: string): string;
-  /** The command that stops new windows inheriting one variable from the host. */
-  forgetEnvCommand(name: string): string;
 }
+
+/**
+ * Joining a caller's terminal to a run through a per-client view
+ * (design/0031-detached-session-hosting/, attach and observe). Optional on a
+ * {@link SessionHost} (ask {@link joining}).
+ */
+export interface Joining {
+  /**
+   * Make a view for one client: for `attach`, a view of the whole group with
+   * `window` current in it, so attaching never moves another client's current
+   * window; for `observe`, a view holding that one window alone. The view
+   * ends by itself when its client leaves. When what a view shows goes
+   * instead, a participant is moved to a group still standing, and an
+   * observer's terminal is handed back (`enter` returns). Throws on failure.
+   */
+  view(request: ViewRequest): View;
+  /**
+   * Join the caller's terminal to a view, and return when the client leaves
+   * (or at once, when the caller is already a client of this host and is
+   * switched to the view). The exit code of the client.
+   */
+  enter(view: View): Promise<number>;
+}
+
+/**
+ * The members every {@link SessionHost} has — what {@link fullHost} asks for.
+ * The optional ones are asked for by their own accessors.
+ */
+const SESSION_HOST_MEMBERS = [
+  'typeLine',
+  'dismiss',
+  'rename',
+  'restamp',
+  'lead',
+  'screen',
+  'runDetached',
+  'callerWindow',
+  'inventory',
+  'inheritedEnv',
+  'joinCommand',
+  'closeCommand',
+  'moveCommand',
+] as const satisfies readonly (keyof SessionHost)[];
 
 /**
  * The full host behind a placement host, or undefined when the host offers
@@ -628,7 +689,69 @@ export interface SessionHost extends PlacementHost {
  * so it can say what the host cannot do instead of calling something absent.
  */
 export function fullHost(host: PlacementHost): SessionHost | undefined {
-  return typeof (host as Partial<SessionHost>).view === 'function'
+  const members = host as Partial<Record<(typeof SESSION_HOST_MEMBERS)[number], unknown>>;
+  return SESSION_HOST_MEMBERS.every((name) => typeof members[name] === 'function')
     ? (host as SessionHost)
     : undefined;
+}
+
+/** The host with its relaunching capability, or undefined when it has none. */
+export function relaunching(host: PlacementHost): (SessionHost & Relaunching) | undefined {
+  const full = fullHost(host);
+  return full !== undefined &&
+    typeof full.hold === 'function' &&
+    typeof full.release === 'function' &&
+    typeof full.relaunch === 'function'
+    ? (full as SessionHost & Relaunching)
+    : undefined;
+}
+
+/** The host with its joining capability, or undefined when it has none. */
+export function joining(host: PlacementHost): (SessionHost & Joining) | undefined {
+  const full = fullHost(host);
+  return full !== undefined && typeof full.view === 'function' && typeof full.enter === 'function'
+    ? (full as SessionHost & Joining)
+    : undefined;
+}
+
+/** The optional remedy commands a finding may quote. */
+export type RemedyCommand = 'endGroupCommand' | 'unlinkCommand' | 'forgetEnvCommand';
+
+/**
+ * A host with every capability, optional ones included — what tmux is, and
+ * what its own suites and the tests' stand-in for it are typed as.
+ */
+export type CompleteHost = SessionHost &
+  Relaunching &
+  Joining &
+  Required<Pick<SessionHost, RemedyCommand>>;
+
+/**
+ * A remedy command for a finding, or — on a host that has no such command —
+ * a clause saying so by name, so the finding is still reported and never
+ * quotes a command the host does not have.
+ */
+export function remedy(host: SessionHost, command: RemedyCommand, ...args: string[]): string {
+  const make = host[command] as ((...words: string[]) => string) | undefined;
+  return make === undefined
+    ? `(${host.kind} has no ${REMEDY_WORDS[command]} command: do it in ${host.kind} itself)`
+    : make.apply(host, args);
+}
+
+const REMEDY_WORDS: Record<RemedyCommand, string> = {
+  endGroupCommand: 'end-group',
+  unlinkCommand: 'unlink',
+  forgetEnvCommand: 'forget-variable',
+};
+
+/**
+ * Why a host cannot do what a verb asks, in one clause naming the host and
+ * the capability (`rex cannot hold and relaunch a window`) — for a refusal.
+ */
+export function lacks(host: PlacementHost, capability: 'relaunching' | 'joining'): string {
+  const what = {
+    relaunching: 'hold and relaunch a window',
+    joining: 'join a terminal to a window',
+  }[capability];
+  return `${host.kind} cannot ${what}`;
 }

@@ -28,7 +28,7 @@ import {
 } from '../../src/global/restart-notice.ts';
 import { claudeBusy, claudeInputLine, mungeCwd } from '../../src/harness/claude.ts';
 import { piAdapter, piInputLine, piSessionDir } from '../../src/harness/pi.ts';
-import type { FoundWindow } from '../../src/host/host.ts';
+import { type FoundWindow, lacks } from '../../src/host/host.ts';
 import type { SessionRecord } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
@@ -433,6 +433,40 @@ test('self: handed to a host-owned helper with the caller’s Ward environment, 
   ]);
   // Nothing is held, typed or written by the scheduling verb.
   expect([fake.holds, fake.typed]).toEqual([[], []]);
+  expect(head()).toBe(before);
+});
+
+test('self: the helper is handed none of the variables its host places a caller by, and only those', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+    caller: '@1',
+  });
+  const host = { ...fake, callerVariables: ['HOST_WHERE'] };
+
+  await scheduleSelfRestart(ws, session.id, {
+    host,
+    env: { ...process.env, HOST_WHERE: 'here', TMUX: '/tmp/x,1,0' },
+  });
+
+  const [job] = fake.detached;
+  expect([job?.env.HOST_WHERE, job?.env.TMUX]).toEqual([undefined, '/tmp/x,1,0']);
+});
+
+test('restart: a host that cannot hold and relaunch a window is refused by what it lacks, untouched', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const { hold: _hold, ...lacking } = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('idle') },
+  });
+  const before = head();
+  await expect(restartSession(ws, session.id, { host: lacking })).rejects.toThrow(
+    `cannot restart: ${lacks(lacking, 'relaunching')}`,
+  );
+  expect(lacking.typed).toEqual([]);
   expect(head()).toBe(before);
 });
 

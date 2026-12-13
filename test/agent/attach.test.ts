@@ -58,6 +58,20 @@ test.each<[string, (s: SessionRecord) => FakeHostOptions, boolean, string]>([
   expect(await events(session.id)).toEqual(['opened']);
 });
 
+test.each(['attach', 'observe'] as const)(
+  '%s refuses a run whose host cannot join a terminal, by what it lacks, asking it nothing',
+  async (verb) => {
+    const session = await hosted();
+    const { view: _view, ...lacking } = fakeHost({ windows: [own(session, ['f0'])] });
+    const join = verb === 'attach' ? attachSession : observeSession;
+    await expect(join(ws, session.id, { terminal: true, host: lacking })).rejects.toThrow(
+      `runs in tmux, which Ward cannot ${verb} from a terminal`,
+    );
+    expect([lacking.views, lacking.entered, lacking.placed]).toEqual([[], [], []]);
+    expect(await events(session.id)).toEqual(['opened']);
+  },
+);
+
 test('attach refuses a session last run in the foreground: Ward cannot see that run', async () => {
   const foreground = await openWorkspaceSession(ws, 'here', { handle: 'claude:h' });
   const host = fakeHost();

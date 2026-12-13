@@ -13,7 +13,7 @@
 //   of it, fails naming the step; the normalizer.
 import { describe, expect, test } from 'bun:test';
 import { claudeExitQuestion, claudeInputLine } from '../../src/harness/claude.ts';
-import type { SessionHost } from '../../src/host/host.ts';
+import type { CompleteHost, SessionHost } from '../../src/host/host.ts';
 import {
   attachViewArgv,
   captureArgv,
@@ -932,7 +932,7 @@ describe('the scripted tmux itself', () => {
  * A host over a fault case's script — refused when the script holds a call no
  * conformance scenario ever sent a real tmux: only the answers are made up.
  */
-function scripted(steps: readonly Step[]): { host: SessionHost; played: Playback } {
+function scripted(steps: readonly Step[]): { host: CompleteHost; played: Playback } {
   for (const step of steps) {
     if (step.kind === 'outside') continue;
     if (!SEEN.has(shape(step.argv))) {

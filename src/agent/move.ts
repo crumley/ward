@@ -18,7 +18,7 @@
 // A move asked from inside the very run it moves is refused: step 3 would end
 // the window the command is running in, before step 4 could start anything.
 import { WardError } from '../errors.ts';
-import type { SessionHost } from '../host/host.ts';
+import { fullHost, type SessionHost } from '../host/host.ts';
 import type { SessionRecord } from '../store/types.ts';
 import {
   type ContinuationScope,
@@ -26,7 +26,14 @@ import {
   describeScope,
   requireOpenSession,
 } from '../workspace/sessions.ts';
-import { hostedBy, type LiveState, liveStateOf, type Teardown, teardownSession } from './host.ts';
+import {
+  hostedBy,
+  hostOf,
+  type LiveState,
+  liveStateOf,
+  type Teardown,
+  teardownSession,
+} from './host.ts';
 import { type HostedRun, type LaunchedSession, resumeSession } from './run.ts';
 
 type Env = Record<string, string | undefined>;
@@ -72,8 +79,11 @@ export async function moveSession(
   const open = await requireOpenSession(root, id);
   refuseSelfMove(open.record, target, options.caller);
   const kind = hostedBy(open.record);
-  if (kind !== undefined && kind !== 'tmux') {
-    // Not built for a host the record does not name (design/0118-rex-host-first-slice/).
+  if (kind !== undefined && fullHost(hostOf(kind, env)) === undefined) {
+    // A move ends the run's window and resumes it in the new floor's host,
+    // where it is named and ordered among the floor's windows: the full
+    // host's arranging, which a placement-only host lacks
+    // (design/0118-rex-host-first-slice/, design/0122-rex-host-seam-narrowed/).
     throw new WardError(
       `session ${id} runs in ${kind}, and moving a session hosted there is not built yet — ` +
         `nothing was moved; close it (ward session close ${id}) and open one where it belongs`,

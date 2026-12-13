@@ -17,7 +17,13 @@
 // it can never be read as a clean bill.
 import pkg from '../../package.json' with { type: 'json' };
 import { runIdentityVars } from '../harness/index.ts';
-import type { InventoryGroup, InventoryWindow, SessionHost } from '../host/host.ts';
+import {
+  type InventoryGroup,
+  type InventoryWindow,
+  remedy,
+  type SessionHost,
+} from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import type { HostedKind, SessionRecord } from '../store/types.ts';
 import type { Finding } from '../workspace/doctor.ts';
 import { readProjects, renumberedFloors } from '../workspace/projects.ts';
@@ -48,7 +54,8 @@ export async function hostFindings(
   env: Env = process.env,
   given?: SessionHost,
 ): Promise<Finding[]> {
-  const kind: HostedKind = 'tmux';
+  // The host doctor takes inventory of: the one whole-workspace passes use.
+  const kind: HostedKind = DEFAULT_DETACHED_KIND;
   const host = given ?? hostOf(kind, env);
   const check = host.check();
   const wanted = configured.provenance !== 'absent' && configured.value === kind;
@@ -96,15 +103,15 @@ function environmentFindings(host: SessionHost): Finding[] {
   const identity = new Set(runIdentityVars());
   const carried = inherited.names.filter((name) => identity.has(name));
   if (carried.length === 0) return [];
-  const remedy = carried.map((name) => host.forgetEnvCommand(name)).join('; ');
+  const forget = carried.map((name) => remedy(host, 'forgetEnvCommand', name)).join('; ');
   return [
     {
       check: ENVIRONMENT,
       severity: 'warn',
       message:
-        `the tmux server's global environment carries ${carried.join(', ')} — it was started ` +
+        `the ${host.kind} server's global environment carries ${carried.join(', ')} — it was started ` +
         "from inside an agent's run, and every hosted run inherits that run's identity. " +
-        `Remove them (running windows keep theirs): ${remedy}`,
+        `Remove them (running windows keep theirs): ${forget}`,
     },
   ];
 }
@@ -244,7 +251,7 @@ function inventoryFindings(
           `session ${record.id}'s window ${window.window} is also linked into ` +
           `${beyond.join(', ')} (an older Ward linked the coordinator into every floor host) — ` +
           'the links go when its run ends; to take them out now: ' +
-          beyond.map((name) => host.unlinkCommand(window.window, name)).join('; '),
+          beyond.map((name) => remedy(host, 'unlinkCommand', window.window, name)).join('; '),
       });
     }
   }
@@ -325,7 +332,7 @@ function hostShapeFindings(
       message:
         `floor ${floor} has ${hosts.length} hosts (${sorted.map((g) => g.name).join(', ')}) — ` +
         `new windows go to the oldest, ${oldest?.name}. Move what matters there, then end ` +
-        `the others: ${rest.map((g) => host.endGroupCommand(g.name)).join('; ')}`,
+        `the others: ${rest.map((g) => remedy(host, 'endGroupCommand', g.name)).join('; ')}`,
     });
   }
   // A host left holding only links to windows that live in another host — an
@@ -345,7 +352,7 @@ function hostShapeFindings(
         message:
           `${group.name} holds nothing of floor ${floor}'s own — only links to windows that ` +
           'live in another host, so tmux keeps it. If you are done with it, ' +
-          `${host.endGroupCommand(group.name)} only unlinks them`,
+          `${remedy(host, 'endGroupCommand', group.name)} only unlinks them`,
       });
     }
   }
@@ -356,7 +363,7 @@ function hostShapeFindings(
       severity: 'info',
       message:
         `${group.name} is a leftover view with no client — ending it only unlinks what it ` +
-        `shows: ${host.endGroupCommand(group.name)}`,
+        `shows: ${remedy(host, 'endGroupCommand', group.name)}`,
     });
   }
   const foreign = groups.filter(

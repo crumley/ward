@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
 import { hostFindings } from '../../src/agent/host-findings.ts';
 import type { AgentHost, Resolved } from '../../src/agent/settings.ts';
-import type { FoundWindow, InventoryGroup } from '../../src/host/host.ts';
+import { type FoundWindow, type InventoryGroup, remedy } from '../../src/host/host.ts';
 import type { SessionRecord } from '../../src/store/types.ts';
 import type { Finding } from '../../src/workspace/doctor.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
@@ -328,6 +328,15 @@ test.each(rows)('$name', async (row) => {
   expect(findings.some((finding) => finding.severity === 'error')).toBe(false);
   expect(host.closed).toEqual([]); // hygiene reports; it never ends anything
   expect(host.placed).toEqual([]);
+});
+
+test('a host with no command to forget a variable still reports it, saying so by name', async () => {
+  const { forgetEnvCommand: _forget, ...lacking } = fakeHost({ inherited: ['CLAUDECODE'] });
+  const findings = await hostFindings(ws, id, unset, {}, lacking);
+  const environment = findings.find((finding) => finding.check === 'host environment');
+  expect(environment).toMatchObject({ severity: 'warn' });
+  expect(environment?.message).toContain('carries CLAUDECODE');
+  expect(environment?.message).toContain(remedy(lacking, 'forgetEnvCommand', 'CLAUDECODE'));
 });
 
 test.each<[string, Resolved<AgentHost>, Finding['severity']]>([
