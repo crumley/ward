@@ -1005,7 +1005,9 @@ async function dreamDueFindings(root: string, now: Date): Promise<Finding[]> {
   if (due === undefined) return [];
   const reasons = [
     ...due.over.map(
-      (floor) => `floor ${floor.floor}'s notes are ${floor.bytes} bytes, past the size`,
+      (floor) =>
+        `floor ${floor.floor}'s notes are ${floor.bytes} bytes, past its size of ${floor.limit}` +
+        ` (${floor.from === 'floor' ? "the floor's own" : floor.from === 'workspace' ? "the workspace's" : "Ward's default"})`,
     ),
     ...(due.days === undefined
       ? []

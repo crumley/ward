@@ -40,7 +40,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 
 test('the floor default is pinned; changing it must move its old hash into the history', () => {
   expect(sha256OfText(FLOOR_AGENTS_MD)).toBe(
-    '70b81b1257e39be285857a979ff134a10eb174930aba93f7cd3dc6dd8df572a3', // since the merge rule was relaxed
+    '1b941f754d9afcff4e4a05cd3441aa8831e057babceb742bb0ad0086b5fd2c99', // since design 0120 (a note's date)
   );
   const hashes = [...FLOOR_AGENTS_MD_HISTORY.map((v) => v.sha256), sha256OfText(FLOOR_AGENTS_MD)];
   expect(new Set(hashes).size).toBe(hashes.length);
@@ -239,6 +239,46 @@ for (const [name, floor, text, refusal] of refusals) {
     expect(git(ws, 'status', '--porcelain').stdout).toBe('');
   });
 }
+
+// A text that opens with its own date is refused (design/0120): Ward writes the
+// date, so a second would leave the note dated twice. The refusal gives the
+// command again without it; a date that is the note's own matter passes.
+const leadingDates: ReadonlyArray<readonly [string, string, string | undefined]> = [
+  [
+    'an em dash, as the notes spell it',
+    '2026-12-02 — the gate takes 160 s',
+    "'the gate takes 160 s'",
+  ],
+  ['a colon', '2026-12-02: gate quirk', "'gate quirk'"],
+  ['a hyphen', '2026-12-02 - gate quirk', "'gate quirk'"],
+  ['plain space', '2026-12-02 gate', 'gate'],
+  ['the bullet typed too', '- 2026-12-02 — gate', 'gate'],
+  ['nothing but the date', '2026-12-02', undefined],
+];
+
+for (const [name, text, words] of leadingDates) {
+  test(`project note refuses a leading date — ${name}`, async () => {
+    const ws = await workspaceWith(['alpha']);
+    const before = commitCount(ws);
+    const refused = appendFloorNote(ws, 1, text);
+    await expect(refused).rejects.toThrow('Ward dates every note itself');
+    await expect(refused).rejects.toThrow(
+      words === undefined ? 'one fact in one line' : `: ward project note 1 ${words}`,
+    );
+    expect(commitCount(ws)).toBe(before);
+  });
+}
+
+test("project note keeps a date that is the note's own matter", async () => {
+  const ws = await workspaceWith(['alpha']);
+  for (const text of [
+    "2026-12-02's dream took the notes to 78 KB",
+    'the first dream ran on 2026-12-02',
+    '20261202 is not an ISO date',
+  ]) {
+    expect((await appendFloorNote(ws, 1, text)).text).toBe(text);
+  }
+});
 
 test('ward project note --json: one document matching its shape', async () => {
   const ws = await workspaceWith(['alpha']);

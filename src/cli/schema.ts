@@ -1104,6 +1104,13 @@ export type ReflectionRecordShape = z.infer<typeof reflectionRecordShape>;
 
 // -- dream (design/0114-dream/) ------------------------------------------------
 
+/** One dream rule as it resolved, with the level of the record that answered. */
+const dreamSettingShape = z.strictObject({
+  value: cadenceRuleShape,
+  /** `floor`: set on the floor's record (0120); `workspace`: on the workspace record; `default`: Ward's. */
+  from: z.enum(['floor', 'workspace', 'default']),
+});
+
 /** The cadence the `dream due` finding reads, as the packet reports it. */
 const dreamRulesShape = z.strictObject({
   /** A floor's notes at or past this many bytes make a dream due; `off`, never. */
@@ -1157,7 +1164,9 @@ export const dreamPacketShape = z.strictObject({
       dated: z.number().int().nonnegative(),
       oldest: z.string().optional(),
       newest: z.string().optional(),
-      /** At or past the size the `dream due` finding warns at. */
+      /** The size this floor's notes are held to, and the level of the record that set it (0120). */
+      limit: dreamSettingShape,
+      /** At or past that size: what the `dream due` finding warns at. */
       over: z.boolean(),
       /** The floor's claimed repositories, each with its canonical checkout here when it has one. */
       repositories: z.array(z.strictObject({ name: z.string(), checkout: z.string().optional() })),
@@ -1210,16 +1219,16 @@ export const dreamRecordShape = z.strictObject({
 });
 export type DreamRecordShape = z.infer<typeof dreamRecordShape>;
 
-const dreamSettingShape = z.strictObject({
-  value: cadenceRuleShape,
-  /** `workspace`: set on the workspace record; `default`: Ward's. */
-  from: z.enum(['workspace', 'default']),
-});
-
-/** `dream cadence` (0114): the dream's part of the workspace's cadence, shown or changed. */
+/**
+ * `dream cadence` (0114, 0120): the dream's part of the workspace's cadence,
+ * or one floor's size, shown or changed.
+ */
 export const dreamCadenceShape = z.strictObject({
+  /** `workspace`: the workspace's part; `floor`: one floor's size (0120). */
+  scope: z.enum(['workspace', 'floor']),
+  floor: z.number().int().nonnegative().optional(),
   outcome: z.enum(['shown', 'changed', 'unchanged']),
-  /** What the workspace record holds; an absent key is Ward's default. */
+  /** What this level of the record holds (a floor's, `bytes` at most); an absent key is inherited. */
   recorded: z.strictObject({
     bytes: cadenceRuleShape.optional(),
     days: cadenceRuleShape.optional(),
