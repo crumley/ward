@@ -515,9 +515,17 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'e7ea94d7102f25922ace49f52d97151b24a0b9037764315b106eb51425fce5f8',
         era: 'design 0119 (a measured busy refuses under --assume-idle)',
       },
-      // Current since design 0120: a note's date is when its words were last
-      // written, Ward dates an appended note, and each floor may set its own
-      // dream size.
+      // design 0120 — a note's date is when its words were last written, Ward
+      // dates an appended note, and each floor may set its own dream size. A
+      // bare room still served an agent, and an unresumable session offered
+      // no replacement at a terminal.
+      {
+        sha256: 'f7032cc96a1ef464308d211c2b7458461fc7430b9016e177533417334d1443a5',
+        era: "design 0120 (note dates, a floor's dream size)",
+      },
+      // Current since design 0123: a declared agent is refused a bare room,
+      // and resume and attach at a terminal offer to replace a session with
+      // no history to resume (--on-unresumable).
     ],
   },
 ];

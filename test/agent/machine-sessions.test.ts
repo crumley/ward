@@ -165,6 +165,70 @@ test('an unresumable session’s refusal names the close, what it still is, and 
   expect(ward(['session', 'resume', 'f1-2@test']).stderr).not.toContain('still');
 });
 
+test('--on-unresumable replace closes the session and opens a fresh one at its scope', async () => {
+  // design/0123-bare-rooms-and-replacing-unresumable/ (ward #177): the answer
+  // given in advance needs no terminal. The coordinator and the floor's
+  // attending are each replaced at their own scope; the successor of a floor
+  // session working a task still open works that task.
+  ward(['session', 'open', '--purpose', 'coordinator']);
+  expect(ward(['project', 'open', 'alpha']).exitCode).toBe(0);
+  expect(ward(['task', 'open', 'thing', '--project', '1']).exitCode).toBe(0);
+  ward(['session', 'open', '--floor', '1', '--purpose', 'attending']);
+  ward(['session', 'open', '--task', 'f1t1', '--purpose', 'working']);
+  clearRuns();
+  const table: ReadonlyArray<[string, string, string, string | undefined]> = [
+    ['workspace-1@test', 'workspace-2@test', 'workspace scope', undefined],
+    ['f1-1@test', 'f1-3@test', 'floor 1', undefined],
+    ['f1-2@test', 'f1-4@test', 'floor 1', 'f1t1'],
+  ];
+  for (const [old, successor, scope, task] of table) {
+    const replaced = ward(['session', 'resume', old, '--on-unresumable', 'replace']);
+    expect(replaced.exitCode, old).toBe(0);
+    expect(replaced.stdout, old).toContain(`closed session ${old}`);
+    expect(replaced.stdout, old).toContain(`opened session ${successor} (${scope}`);
+    const before = showSession(old);
+    expect(before.state, old).toBe('closed');
+    expect(before.events.map((event) => event.event).slice(-2), old).toEqual([
+      'resume-failed',
+      'closed',
+    ]);
+    const after = showSession(successor);
+    expect(after.state, successor).toBe('open');
+    // The task the old session worked, named on its successor the same way.
+    const named = (record: typeof after) =>
+      record.events.find((event) => event.event === 'task-named')?.task;
+    expect(named(after), successor).toBe(named(before));
+    expect(named(after)?.startsWith(`${task}-`) ?? task === undefined, successor).toBe(true);
+  }
+  expect(runs()).toHaveLength(table.length); // each successor started once, nothing resumed
+});
+
+test('without an answer, a pipe or an agent keeps the refusal; a task session is never replaced', async () => {
+  ward(['task', 'open', 'thing']);
+  ward(['session', 'open', '--purpose', 'coordinator']);
+  ward(['session', 'open', 'f0t1', '--purpose', 'resident', '--handle', 'claude:gone-run']);
+  const id = (await readSessions(ws, '')).find((record) => record.parent === undefined)?.id ?? '';
+  for (const argv of [
+    ['session', 'resume', id],
+    ['session', 'resume', id, '--on-unresumable', 'keep'],
+    ['session', 'resume', id, '--on-unresumable', 'ask', '--json'],
+  ]) {
+    const refused = ward(argv);
+    expect(refused.exitCode, argv.join(' ')).toBe(1);
+    expect(refused.stderr, argv.join(' ')).toContain('no harness history on test');
+    expect(refused.stdout, argv.join(' ')).not.toContain('Close session');
+  }
+  const resident = ward(['session', 'resume', 'thing-1@test', '--on-unresumable', 'replace']);
+  expect(resident.exitCode).toBe(1);
+  expect(resident.stderr).toContain('no harness history on test');
+  expect(resident.stdout).not.toContain('opened session');
+  expect((await readSessions(ws, '')).every((record) => record.state === 'open')).toBe(true);
+
+  const bulk = ward(['session', 'resume', '--all', '--on-unresumable', 'replace']);
+  expect(bulk.exitCode).toBe(1);
+  expect(bulk.stderr).toContain('--on-unresumable answers for the one session a resume names');
+});
+
 test('a transcript that is here resumes, whatever machine the record names', () => {
   // Facts beat assumptions: a synced transcript is a history this machine
   // really holds, so the record's machine does not veto it.
@@ -336,6 +400,11 @@ function ward(
     stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
   };
+}
+
+/** A session's record, read as `ward session show --json` gives it. */
+function showSession(id: string): { state: string; events: { event: string; task?: string }[] } {
+  return JSON.parse(ward(['session', 'show', id, '--json']).stdout);
 }
 
 /** Every harness invocation this case made, in order. */

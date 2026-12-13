@@ -103,8 +103,8 @@ test('a declared agent is refused the inference, even standing inside the worktr
   expect(result.stderr).toContain('ward task pause ADDRESS');
 });
 
-test('a declared agent with an explicit code proceeds as ever', async () => {
-  const result = await callWardEnv(['task', 'pause', 't1'], wtDir, { WARD_AGENT: '1' });
+test('a declared agent with an explicit address proceeds as ever', async () => {
+  const result = await callWardEnv(['task', 'pause', 'f0t1'], wtDir, { WARD_AGENT: '1' });
   expect(result.exitCode).toBe(0);
   expect(result.stdout).toContain('paused f0t1 — feature');
 });

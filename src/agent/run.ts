@@ -535,13 +535,30 @@ async function refuseUnresumable(
   }
   await appendSessionEvent(root, record.id, 'resume-failed', `history not found at ${path}`);
   const role = await standingRole(root, record, here);
-  throw new WardError(
+  throw new UnresumableError(
+    record,
     `session ${record.id} has no harness history on ${here} (looked at ${path}) — ${note}. ` +
       'The attempt is recorded as resume-failed, and the session stays open: Ward never closes ' +
       `it for you${role === undefined ? '' : `, and while it is open it is still ${role.is}`}. ` +
       `If its run held nothing to keep, end it and start afresh: ward session close ${record.id}, ` +
       `then ${role === undefined ? freshOpen(record) : `${role.join} (or ${freshOpen(record)})`}`,
   );
+}
+
+/**
+ * The refusal for a session whose history is not on this machine, the machine
+ * it ran on (or none recorded). It carries the record so that a caller with a
+ * human at its terminal can offer to close it and open a fresh session in its
+ * place (design/0123-bare-rooms-and-replacing-unresumable/); the refusal for another
+ * machine's session is a plain WardError, since its history may well exist
+ * where it ran.
+ */
+export class UnresumableError extends WardError {
+  readonly record: SessionRecord;
+  constructor(record: SessionRecord, message: string) {
+    super(message);
+    this.record = record;
+  }
 }
 
 /**
