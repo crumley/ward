@@ -26,13 +26,16 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { WardError } from '../errors.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
-import { requireFormatFor } from '../store/format.ts';
+import { readFormat, requireFormatFor } from '../store/format.ts';
 import { withStoreLock } from '../store/lock.ts';
 import {
   type CadenceRule,
   type DreamCadenceRecord,
   type DreamRecord,
   dreamRecordType,
+  type FloorDreamCadenceRecord,
+  type ProjectRecord,
+  projectRecordType,
   type WorktreeRecord,
   workspaceRecordType,
 } from '../store/types.ts';
@@ -45,6 +48,7 @@ import {
   GROUND_FLOOR_DIR,
   readProjects,
   requireGroundFloor,
+  resolveProject,
 } from './projects.ts';
 import {
   afterRecording,
@@ -90,17 +94,34 @@ export type DreamKey = (typeof DREAM_KEYS)[number];
  */
 export const DREAM_CADENCE: DreamCadence = { bytes: 16 * 1024, days: 30 };
 
-/** One rule as it resolved: the workspace record's setting, or Ward's default. */
+/**
+ * The format level at which a floor may carry its own size
+ * (design/0120-note-dates-and-floor-dream-size/). Below it every floor is held
+ * to the workspace's size, as every Ward before it held them, so two machines
+ * sharing a workspace that has not been raised say the same thing.
+ */
+export const FLOOR_DREAM_FORMAT_LEVEL = 9;
+
+/** Which level of the record answered for a rule: a floor's, the workspace's, or Ward's default. */
+export type DreamSource = 'floor' | 'workspace' | 'default';
+
+/** One rule as it resolved, with the level of the record that answered. */
 export interface DreamSetting {
   readonly value: DreamRule;
-  readonly from: 'workspace' | 'default';
+  readonly from: DreamSource;
 }
 
 export type ResolvedDreamCadence = Readonly<Record<DreamKey, DreamSetting>>;
 
-/** The workspace record's dream part over Ward's defaults, per key. */
+/**
+ * The dream's cadence over Ward's defaults, per key: the workspace record's
+ * part, and — for one floor — that floor's size over it. The time rule is the
+ * workspace's alone: a dream reads every floor in one pass, so when one is due
+ * by time is a question about the workspace.
+ */
 export function resolveDreamCadence(
   recorded: DreamCadenceRecord | undefined,
+  floor?: FloorDreamCadenceRecord,
 ): ResolvedDreamCadence {
   const pick = (key: DreamKey): DreamSetting => {
     const own = recorded?.[key];
@@ -108,81 +129,167 @@ export function resolveDreamCadence(
       ? { value: DREAM_CADENCE[key], from: 'default' }
       : { value: own, from: 'workspace' };
   };
-  return { bytes: pick('bytes'), days: pick('days') };
+  const bytes: DreamSetting =
+    floor?.bytes === undefined ? pick('bytes') : { value: floor.bytes, from: 'floor' };
+  return { bytes, days: pick('days') };
+}
+
+/** What every floor's resolution shares: the workspace's level and its dream part. */
+export interface DreamContext {
+  readonly level: number;
+  readonly workspace: DreamCadenceRecord | undefined;
 }
 
 /**
- * The cadence in force at `root` — THE ONE PLACE a dream's settings are read
- * (design/0114-dream/, Settings): the dream's part of the workspace record's
- * cadence block, beside the reflection cadence's, over the defaults.
+ * The cadence's context at `root` — THE ONE PLACE a dream's settings are read
+ * (design/0114-dream/, Settings; design/0120-note-dates-and-floor-dream-size/):
+ * the dream's part of the workspace record's cadence block and the level that
+ * says whether a floor's own size is read at all.
  */
-export async function dreamCadence(root: string): Promise<DreamCadence> {
-  const recorded = (await readDocument(root, workspaceRecordType)).data.cadence?.dream;
-  const resolved = resolveDreamCadence(recorded);
-  return { bytes: resolved.bytes.value, days: resolved.days.value };
+export async function readDreamContext(root: string): Promise<DreamContext> {
+  const recorded = readFormat(root);
+  const level = recorded.state === 'level' ? recorded.level : Number.POSITIVE_INFINITY;
+  const workspace = (await readDocument(root, workspaceRecordType)).data.cadence?.dream;
+  return { level, workspace };
+}
+
+/**
+ * The size one floor's notes are held to: its own, when the workspace is at
+ * the level that reads one, else the workspace's, else Ward's default.
+ */
+export function floorDreamLimit(context: DreamContext, record: ProjectRecord): DreamSetting {
+  const own = context.level >= FLOOR_DREAM_FORMAT_LEVEL ? record.cadence?.dream : undefined;
+  return resolveDreamCadence(context.workspace, own).bytes;
 }
 
 export interface DreamCadenceReport {
+  /** `workspace` — the workspace's part; `floor` — one floor's size. */
+  readonly scope: 'workspace' | 'floor';
+  readonly floor?: number;
   /** `shown` — nothing was asked to change; `changed` — committed; `unchanged` — it already said this. */
   readonly outcome: 'shown' | 'changed' | 'unchanged';
-  /** What the workspace record holds, after the verb. */
+  /** What this level of the record holds, after the verb: a floor's holds `bytes` at most. */
   readonly recorded: DreamCadenceRecord;
+  /** The cadence as it resolves at this level: a floor's size over the workspace's, and the workspace's clock. */
   readonly effective: ResolvedDreamCadence;
-  /** Both rules resolve to off: the notes are never said to be due a dream. */
+  /** Both rules resolve to off: the notes (of this floor) are never said to be due a dream. */
   readonly off: boolean;
 }
 
 /**
- * `ward dream cadence [--bytes V] [--days V] [--off]`: show the dream cadence,
- * or change it on the workspace record and commit — the reflection cadence's
- * verb (design/0113-reflection-due/), for the dream's part of the same block.
+ * `ward dream cadence [--floor FLOOR] [--bytes V] [--days V] [--off]`: show the
+ * dream cadence, or change it on the workspace record — or, with a floor, that
+ * floor's size on its record — and commit: the reflection cadence's verb
+ * (design/0113-reflection-due/), for the dream's part of the same block.
  * Nothing asked is a read; a part whose keys all end up dropped is removed.
+ * A floor carries no clock: `days` with a floor is refused, naming the
+ * workspace's setting.
  */
 export async function setDreamCadence(
   root: string,
   request: Partial<Record<DreamKey, CadenceChange>>,
+  floor?: number,
 ): Promise<DreamCadenceReport> {
+  if (floor !== undefined && request.days !== undefined) {
+    throw new WardError(
+      "the time since the last dream is one clock for the whole workspace, never a floor's — " +
+        'set it without --floor: ward dream cadence --days N|off|default',
+    );
+  }
   const asked = DREAM_KEYS.filter((key) => request[key] !== undefined);
-  const describe = (outcome: DreamCadenceReport['outcome'], recorded: DreamCadenceRecord) => {
-    const effective = resolveDreamCadence(recorded);
+  const describe = (
+    outcome: DreamCadenceReport['outcome'],
+    context: DreamContext,
+    workspace: DreamCadenceRecord,
+    own?: FloorDreamCadenceRecord,
+  ): DreamCadenceReport => {
+    const effective = resolveDreamCadence(
+      workspace,
+      context.level >= FLOOR_DREAM_FORMAT_LEVEL ? own : undefined,
+    );
     return {
+      scope: floor === undefined ? 'workspace' : 'floor',
+      ...(floor === undefined ? {} : { floor }),
       outcome,
-      recorded,
+      recorded: own ?? workspace,
       effective,
       off: effective.bytes.value === 'off' && effective.days.value === 'off',
     };
   };
-  if (asked.length === 0) {
-    const recorded = (await readDocument(root, workspaceRecordType)).data.cadence?.dream ?? {};
-    return describe('shown', recorded);
-  }
-  return withStoreLock(root, 'dream cadence', async () => {
-    const document = await readDocument(root, workspaceRecordType);
-    const before = document.data.cadence?.dream ?? {};
+  const apply = <T extends DreamCadenceRecord>(before: T): T => {
     const after: { bytes?: CadenceRule; days?: CadenceRule } = {};
     for (const key of DREAM_KEYS) {
       const change = request[key];
       const value = change === undefined ? before[key] : change === 'default' ? undefined : change;
       if (value !== undefined) after[key] = value;
     }
-    if (DREAM_KEYS.every((key) => before[key] === after[key])) return describe('unchanged', after);
-    const { dream: _old, ...others } = document.data.cadence ?? {};
-    const cadence = { ...others, ...(Object.keys(after).length === 0 ? {} : { dream: after }) };
-    const { cadence: _dropped, ...rest } = document.data;
-    const data = { ...rest, ...(Object.keys(cadence).length === 0 ? {} : { cadence }) };
-    requireFormatFor(root, 'workspace', data);
-    await writeDocument(root, workspaceRecordType, { data, body: document.body });
-    const said = DREAM_KEYS.flatMap((key) =>
+    return after as T;
+  };
+  const said = (after: DreamCadenceRecord) => {
+    const parts = DREAM_KEYS.flatMap((key) =>
       after[key] === undefined
         ? []
         : [after[key] === 'off' ? `${key} off` : `${after[key]} ${key}`],
     );
-    commitRecords(
-      root,
-      `Set the workspace's dream cadence: ${said.length === 0 ? 'inherited' : said.join(', ')}`,
-      workspaceRecordType.relPath,
-    );
-    return describe('changed', after);
+    return parts.length === 0 ? 'inherited' : parts.join(', ');
+  };
+  if (floor === undefined) {
+    if (asked.length === 0) {
+      const context = await readDreamContext(root);
+      return describe('shown', context, context.workspace ?? {});
+    }
+    return withStoreLock(root, 'dream cadence', async () => {
+      const context = await readDreamContext(root);
+      const document = await readDocument(root, workspaceRecordType);
+      const before = document.data.cadence?.dream ?? {};
+      const after = apply(before);
+      if (DREAM_KEYS.every((key) => before[key] === after[key])) {
+        return describe('unchanged', context, after);
+      }
+      const { dream: _old, ...others } = document.data.cadence ?? {};
+      const cadence = { ...others, ...(Object.keys(after).length === 0 ? {} : { dream: after }) };
+      const { cadence: _dropped, ...rest } = document.data;
+      const data = { ...rest, ...(Object.keys(cadence).length === 0 ? {} : { cadence }) };
+      requireFormatFor(root, 'workspace', data);
+      await writeDocument(root, workspaceRecordType, { data, body: document.body });
+      commitRecords(
+        root,
+        `Set the workspace's dream cadence: ${said(after)}`,
+        workspaceRecordType.relPath,
+      );
+      return describe('changed', context, after);
+    });
+  }
+  if (asked.length === 0) {
+    const context = await readDreamContext(root);
+    const project = await resolveProject(root, floor);
+    return describe('shown', context, context.workspace ?? {}, project.record.cadence?.dream ?? {});
+  }
+  return withStoreLock(root, `dream cadence ${floor}`, async () => {
+    const context = await readDreamContext(root);
+    const project = await resolveProject(root, floor);
+    if (!carriesManifest(project.record)) {
+      throw new WardError(
+        `floor ${floor} is closed — it carries no notes and is never due a dream, so it has no ` +
+          'size to set; see: ward project list',
+      );
+    }
+    const type = projectRecordType(project.dir);
+    const document = await readDocument(root, type);
+    const before: FloorDreamCadenceRecord = document.data.cadence?.dream ?? {};
+    const after = apply(before);
+    const workspace = context.workspace ?? {};
+    if (before.bytes === after.bytes) return describe('unchanged', context, workspace, after);
+    const { dream: _old, ...others } = document.data.cadence ?? {};
+    const cadence = { ...others, ...(after.bytes === undefined ? {} : { dream: after }) };
+    const { cadence: _dropped, ...rest } = document.data;
+    const data = { ...rest, ...(Object.keys(cadence).length === 0 ? {} : { cadence }) };
+    // Below level 9 the floor's size is a shape the workspace does not
+    // describe: refused here with the upgrade as the remedy, nothing written.
+    requireFormatFor(root, 'project', data);
+    await writeDocument(root, type, { data, body: document.body });
+    commitRecords(root, `Set the dream size of floor ${floor}: ${said(after)}`, type.relPath);
+    return describe('changed', context, workspace, after);
   });
 }
 
@@ -283,7 +390,13 @@ export interface DreamNotes {
   readonly dated: number;
   readonly oldest?: string;
   readonly newest?: string;
-  /** Past the size the `dream due` finding warns at. */
+  /**
+   * The size this floor's notes are held to, and the level of the record that
+   * set it: the floor's own, the workspace's, or Ward's default
+   * (design/0120-note-dates-and-floor-dream-size/).
+   */
+  readonly limit: DreamSetting;
+  /** At or past that size: what the `dream due` finding warns at. */
   readonly over: boolean;
   /**
    * The repositories the floor claims, each with its canonical checkout on
@@ -317,6 +430,7 @@ export interface DreamPacket {
   readonly editable: readonly string[];
   readonly floors: readonly DreamNotes[];
   readonly total: { readonly files: number; readonly bytes: number; readonly notes: number };
+  /** The workspace's cadence: the size a floor with none of its own is held to, and the clock. */
   readonly cadence: DreamCadence;
 }
 
@@ -333,9 +447,13 @@ export async function dreamPacket(root: string, focusInput?: number): Promise<Dr
       ? worktreeDir(root, vehicle.worktree)
       : undefined;
   const tree = copy ?? root;
-  const cadence = await dreamCadence(root);
+  const context = await readDreamContext(root);
+  const resolved = resolveDreamCadence(context.workspace);
+  const cadence = { bytes: resolved.bytes.value, days: resolved.days.value };
   const floors = await coveredFloors(root, focus);
-  const measured = floors.map((project) => measureNotes(root, tree, project, cadence));
+  const measured = floors.map((project) =>
+    measureNotes(root, tree, project, floorDreamLimit(context, project.record)),
+  );
   const last = (await readDreams(tree)).at(-1);
   return {
     ...(focus === undefined ? {} : { focus }),
@@ -379,7 +497,7 @@ function measureNotes(
   root: string,
   tree: string,
   project: FoundProject,
-  cadence: DreamCadence,
+  limit: DreamSetting,
 ): DreamNotes {
   const path = floorManifestPaths(project.dir).notes;
   const facts = {
@@ -403,6 +521,7 @@ function measureNotes(
       lines: 0,
       notes: 0,
       dated: 0,
+      limit,
       over: false,
       repositories,
     };
@@ -424,7 +543,8 @@ function measureNotes(
     notes: bullets.length,
     dated: dates.length,
     ...(oldest === undefined || newest === undefined ? {} : { oldest, newest }),
-    over: cadence.bytes !== 'off' && bytes >= cadence.bytes,
+    limit,
+    over: limit.value !== 'off' && bytes >= limit.value,
     repositories,
   };
 }
@@ -676,8 +796,16 @@ function measureAt(
 // -- dream due --------------------------------------------------------------
 
 export interface DreamDue {
-  /** The floors whose notes are past the size, largest first. */
-  readonly over: readonly { readonly floor: number; readonly bytes: number }[];
+  /**
+   * The floors whose notes are at or past the size each is held to, largest
+   * first, with that size and where it was set.
+   */
+  readonly over: readonly {
+    readonly floor: number;
+    readonly bytes: number;
+    readonly limit: number;
+    readonly from: DreamSource;
+  }[];
   /** Days since the last dream of every floor (or since the workspace began), when past the cadence. */
   readonly days?: number;
   /** The last dream of every floor on the main line — absent before the first. */
@@ -687,33 +815,49 @@ export interface DreamDue {
 
 /**
  * Whether the notes are due a dream, read from the record at `root`: a floor's
- * notes past the size, or the cadence's days since the last dream that covered
- * every floor while some floor's notes have changed since. A focused dream
+ * notes past the size it is held to (its own, else the workspace's), or the
+ * cadence's days since the last dream that covered every floor while some
+ * floor's notes have changed since. A focused dream
  * tidies one floor and does not reset the clock; the size rule is measured on
  * the notes as they are, so it clears as soon as a dream that shrank them
  * lands. Silent while a dream is open (the branch is the reminder) and when
- * the cadence is off.
+ * the clock and every floor's size are off.
  */
 export async function dreamDue(
   root: string,
   now: Date = new Date(),
 ): Promise<DreamDue | undefined> {
-  const cadence = await dreamCadence(root);
-  if (cadence.bytes === 'off' && cadence.days === 'off') return undefined;
-  if ((await findOpenDream(root)) !== undefined) return undefined;
+  const context = await readDreamContext(root);
+  const cadence = resolveDreamCadence(context.workspace);
   const floors = await coveredFloors(root, undefined);
+  const limits = floors.map((project) => floorDreamLimit(context, project.record));
+  if (cadence.days.value === 'off' && limits.every((limit) => limit.value === 'off')) {
+    return undefined;
+  }
+  if ((await findOpenDream(root)) !== undefined) return undefined;
   const over = floors
-    .map((project) => measureNotes(root, root, project, cadence))
-    .filter((notes) => notes.over)
-    .map((notes) => ({ floor: notes.floor, bytes: notes.bytes }))
+    .map((project, index) => measureNotes(root, root, project, limits[index] ?? cadence.bytes))
+    .flatMap((notes) =>
+      notes.over && notes.limit.value !== 'off'
+        ? [
+            {
+              floor: notes.floor,
+              bytes: notes.bytes,
+              limit: notes.limit.value,
+              from: notes.limit.from,
+            },
+          ]
+        : [],
+    )
     .sort((a, b) => b.bytes - a.bytes);
+  const clock = cadence.days.value;
   const whole = (await readDreams(root)).filter((found) => found.record.focus === undefined).at(-1);
   const since =
     whole?.record.through ?? (await readDocument(root, workspaceRecordType)).data.createdAt;
   const days = Math.floor((now.getTime() - Date.parse(since)) / 86_400_000);
   const stale =
-    cadence.days !== 'off' &&
-    days >= cadence.days &&
+    clock !== 'off' &&
+    days >= clock &&
     notesChangedSince(
       root,
       since,

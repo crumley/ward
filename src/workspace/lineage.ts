@@ -509,8 +509,15 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '3df75d9480166594bff98c3e1410921e26b3f6c9efba2eefa30a8adbd1232168',
         era: 'merge on explicit direction',
       },
-      // Current since design 0119: --assume-idle passes only a run whose idle
-      // Ward cannot read; a run it reads busy is refused on the word too.
+      // design 0119 — --assume-idle passes only a run whose idle Ward cannot
+      // read; a run it reads busy is refused on the word too.
+      {
+        sha256: 'e7ea94d7102f25922ace49f52d97151b24a0b9037764315b106eb51425fce5f8',
+        era: 'design 0119 (a measured busy refuses under --assume-idle)',
+      },
+      // Current since design 0120: a note's date is when its words were last
+      // written, Ward dates an appended note, and each floor may set its own
+      // dream size.
     ],
   },
 ];

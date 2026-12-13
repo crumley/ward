@@ -349,7 +349,9 @@ test('dream due: notes past the size warn in doctor, and the workspace stays hea
   const [finding] = dueFindings(report);
   expect(finding?.severity).toBe('warn');
   expect(finding?.message).toMatch(
-    /^the notes are due a dream: floor 2's notes are \d+ bytes, past the size — read what there is with ward dream packet, then: ward dream open --floor 2$/,
+    new RegExp(
+      `^the notes are due a dream: floor 2's notes are \\d+ bytes, past its size of ${DREAM_CADENCE.bytes} \\(Ward's default\\) — read what there is with ward dream packet, then: ward dream open --floor 2$`,
+    ),
   );
   expect((await packet()).floors.find((found) => found.floor === 2)?.over).toBe(true);
   // Silent while a dream is open: the branch is the reminder.
@@ -391,6 +393,7 @@ test('dream cadence: set on the workspace record, read by the packet and the fin
   await floorsWithNotes();
   const shown = dreamCadenceShape.parse(await json(['dream', 'cadence', '--json']));
   expect(shown).toEqual({
+    scope: 'workspace',
     outcome: 'shown',
     recorded: {},
     effective: {

@@ -371,7 +371,8 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   harness.
 - **Leave what you learned where the next session reads it.** When you learned something the next
   session on that floor needs, leave it with \`ward project note FLOOR TEXT\` — the notes sit in the
-  record tree, so they are written through \`ward\` like everything else there. Write a task's brief
+  record tree, so they are written through \`ward\` like everything else there. Give the words alone:
+  Ward dates the note, and refuses a text that opens with a date of its own. Write a task's brief
   with \`ward task brief ADDRESS FILE\` (\`-\` reads stdin), never by hand — it is a record, typed and
   committed like the rest.
 - **Hand work to another floor with a hand-off.** \`ward task dispatch SLUG --to FLOOR --brief
@@ -389,37 +390,39 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   it picked up: a floor's attending takes a hand-off up by opening the task's own session
   (\`ward session open --task ADDRESS\`).
 - **Reflect on a floor's finished work.** \`ward reflection packet FLOOR\` lists the tasks closed
-  since the floor's last reflection, their sessions, and where each session's history stands on
-  this machine, with its size (\`--json\` for the document). \`ward reflection open FLOOR\` opens the
+  since the floor's last reflection, their sessions, and where each session's history stands on this
+  machine, with its size (\`--json\` for the document). \`ward reflection open FLOOR\` opens the
   reflection: a ground-floor task and a worktree of the workspace's own repository. Read what the
   packet names, a chunk at a time when it is large. Then, in that worktree and nowhere else, edit
   the floor's \`notes.md\` (and the ground floor's, for what holds across the workspace): rewrite,
-  merge and prune as well as add. A lesson true of a repository the floor works on — its guidance,
-  intent, skills or code — belongs in that repository too, where every agent working there meets
-  it: deliver it as a task and pull request on the floor that works on that repository (this one,
-  or the one claiming it), outside the reflection's worktree.
-  \`ward reflection record FLOOR FILE --delivers ADDRESS\` (once for each such task, on any
-  floor) takes your summary, writes the reflection record naming those tasks, and commits the
-  branch; after review, run it again with no FILE to commit your revisions. The summary is
-  committed to the record: say what you could not read, and quote no transcript in it. Landing is
-  the human's to decide — \`ward workspace merge BRANCH --preview\`, then the merge, which an
-  agent runs only on the human's explicit direction for that branch. Left unmerged, nothing has
-  changed, and the floor's next reflection covers the same work.
-- **Dream to tidy the notes across the workspace.** Where a reflection reads finished work, a
-  dream reads the notes themselves: every floor's in one pass, since a duplicate or a note filed on
-  the wrong floor shows only with both floors in view, or one floor's and the ground floor's with
+  merge and prune as well as add. A note's date says when its words were last written: a note you
+  write, rewrite, correct or merge takes today's date, and one you leave alone, or move unchanged,
+  keeps its own. A lesson true of a repository the floor works on — its guidance, intent, skills or
+  code — belongs in that repository too, where every agent working there meets it: deliver it as a
+  task and pull request on the floor that works on that repository (this one, or the one claiming
+  it), outside the reflection's worktree. \`ward reflection record FLOOR FILE --delivers ADDRESS\`
+  (once for each such task, on any floor) takes your summary, writes the reflection record naming
+  those tasks, and commits the branch; after review, run it again with no FILE to commit your
+  revisions. The summary is committed to the record: say what you could not read, and quote no
+  transcript in it. Landing is the human's to decide — \`ward workspace merge BRANCH --preview\`, then
+  the merge, which an agent runs only on the human's explicit direction for that branch. Left
+  unmerged, nothing has changed, and the floor's next reflection covers the same work.
+- **Dream to tidy the notes across the workspace.** Where a reflection reads finished work, a dream
+  reads the notes themselves: every floor's in one pass, since a duplicate or a note filed on the
+  wrong floor shows only with both floors in view, or one floor's and the ground floor's with
   \`--floor N\`. \`ward dream packet\` lists each floor's notes with their size, their count and the
   dates they span, and the repositories each floor claims; \`ward dream open\` opens the dream: a
   ground-floor task and a worktree of the workspace's own repository. In that worktree and nowhere
   else, edit the notes: retire a note that is no longer true, merge notes that say one thing, move a
-  note to the floor (or the ground floor) where it belongs, and shorten what can be said shorter.
-  To decide whether what a note describes still exists, read the code in the repository's canonical
-  checkout, and change nothing there. \`ward dream record FILE\` takes your summary, which gives the
-  reason for every note you retired, writes the dream record and commits the branch; after review,
-  run it again with no FILE to commit your revisions. A dream never moves a floor's reflection
-  cursor. It lands as a reflection does, by a merge the human makes or explicitly directs.
-  \`ward doctor\` says when the notes are due one, and \`ward dream cadence\` shows or sets when
-  that is.
+  note to the floor (or the ground floor) where it belongs, and shorten what can be said shorter,
+  dating the notes as a reflection does. To decide whether what a note describes still exists, read
+  the code in the repository's canonical checkout, and change nothing there. \`ward dream record
+  FILE\` takes your summary, which gives the reason for every note you retired, writes the dream
+  record and commits the branch; after review, run it again with no FILE to commit your revisions. A
+  dream never moves a floor's reflection cursor. It lands as a reflection does, by a merge the human
+  makes or explicitly directs. \`ward doctor\` says when the notes are due one, and \`ward dream
+  cadence\` shows or sets when that is: a size each floor's notes may reach, which \`--floor N\` sets
+  for one floor, and one clock for the workspace.
 - **Name the task explicitly.** Deriving the task from the working directory is a human
   affordance; a declared agent is refused it and passes the **full address** (\`f3t22\`) on every
   task-addressed verb, read from \`address\` in \`--json\` (\`ward task list --json\` says what
@@ -498,9 +501,11 @@ view, so what follows names each by this directory's name, \`<N>-<slug>\`.
 
 \`notes.md\` belongs to the floor, and Ward never rewrites it. It holds durable knowledge about
 working on this floor, one dated fact per bullet: a repository's gate quirks, conventions the floor
-has settled, what went wrong here and why. Knowledge about the whole workspace or this machine
-belongs to the ground floor's notes (\`projects/0-workspace/notes.md\`). What was done belongs to
-the task's sessions, commits, and pull requests, which already carry it.
+has settled, what went wrong here and why. A bullet's date says when its words were last written:
+Ward writes it when a note is appended, and a rewrite gives a changed note the day of the change and
+leaves an unchanged one its own. Knowledge about the whole workspace or this machine belongs to the
+ground floor's notes (\`projects/0-workspace/notes.md\`). What was done belongs to the task's
+sessions, commits, and pull requests, which already carry it.
 
 - **Read the notes before you start.** They are what the last session on this floor left you.
 - **Add to them before you finish**, when you learned something the next session needs:

@@ -9,6 +9,7 @@ import { WardError } from '../errors.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
 import { type ProjectRecord, projectRecordType } from '../store/types.ts';
+import { shellWord } from './commands.ts';
 import { identityAtOpen, requireAsked } from './floor-identity.ts';
 import {
   carriesManifest,
@@ -411,6 +412,35 @@ export async function taskContainer(root: string, floor: number): Promise<string
 
 // -- the floor's notes: the one write path (design/0055-floor-manifests/) ----
 
+/**
+ * A note's text that opens with a date of its own: an ISO day, optionally
+ * behind the bullet's `- `, followed by a separator (a dash, an en or em dash,
+ * a colon, a comma, or plain space) or by nothing at all. What follows the
+ * separator is the words the writer meant. A date further in, or one run
+ * into a word (`2026-12-02's`), is the note's own matter and is left alone.
+ */
+const LEADING_DATE = /^(?:-\s+)?\d{4}-\d{2}-\d{2}(?:\s*[—–:,-]\s*|\s+|$)/u;
+
+/**
+ * Refuse a note's text that carries its own leading date
+ * (design/0120-note-dates-and-floor-dream-size/). Ward writes the date of every
+ * appended note, so a second one would leave the note dated twice, in a form
+ * nobody chose to mean one thing. Refused, never stripped: a date the writer
+ * typed on purpose is not dropped without a word, and the refusal is how a
+ * writer learns the rule. It gives the command again without the date.
+ */
+export function refuseLeadingDate(floor: number, text: string): void {
+  const match = LEADING_DATE.exec(text);
+  if (match === null) return;
+  const words = text.slice(match[0].length).trim();
+  throw new WardError(
+    'Ward dates every note itself, with the day it is written — give only the words' +
+      (words === ''
+        ? ', one fact in one line'
+        : `: ward project note ${floor} ${shellWord(words)}`),
+  );
+}
+
 export interface FloorNoteReport {
   readonly floor: number;
   readonly slug: string;
@@ -429,7 +459,9 @@ export interface FloorNoteReport {
  * write is serialized and journaled like every other. Append-only by
  * construction: nothing already in the file is rewritten. One
  * fact per bullet is enforced as one line per note; a closed floor takes no
- * notes, since no session will ever load them.
+ * notes, since no session will ever load them. The date is Ward's to write
+ * (design/0120-note-dates-and-floor-dream-size/): a text that opens with one
+ * is refused, with the command again without it, rather than dated twice.
  */
 export async function appendFloorNote(
   root: string,
@@ -444,6 +476,7 @@ export async function appendFloorNote(
       'a note is one fact on one line — run ward project note once for each fact',
     );
   }
+  refuseLeadingDate(floor, text);
   return withStoreLock(root, `project note ${floor}`, async () => {
     const project = await resolveProject(root, floor);
     if (!carriesManifest(project.record)) {

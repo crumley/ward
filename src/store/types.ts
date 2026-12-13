@@ -36,22 +36,37 @@ export const reflectionCadenceSchema = z.object({
 export type ReflectionCadenceRecord = z.infer<typeof reflectionCadenceSchema>;
 
 /**
+ * The dream's part of a floor's cadence (design/0120-note-dates-and-floor-dream-size/):
+ * `bytes` alone, the size this floor's notes may reach before a dream is due,
+ * overriding the workspace's. The time rule is one clock for the workspace and
+ * has no floor spelling, so a floor's record cannot carry a key nothing reads.
+ * Guarded by format level 9: a Ward at level 8 would drop it when it rewrites
+ * the floor's record.
+ */
+export const floorDreamCadenceSchema = z.object({
+  bytes: cadenceRuleSchema.optional(),
+});
+export type FloorDreamCadenceRecord = z.infer<typeof floorDreamCadenceSchema>;
+
+/**
  * The cadence block (design/0113-reflection-due/), carried by the workspace
  * record (the workspace's defaults) and by a floor's record (that floor's
  * override, per key). One sub-block per routine, named for the routine's verb
  * family, so a later routine adds its own beside `reflection` without moving
  * it. Guarded by format level 7: an older Ward would drop the block when it
- * rewrites the record.
+ * rewrites the record. A floor's `dream` part is its size alone (level 9).
  */
 export const cadenceSchema = z.object({
   reflection: reflectionCadenceSchema.optional(),
+  dream: floorDreamCadenceSchema.optional(),
 });
 export type CadenceRecord = z.infer<typeof cadenceSchema>;
 
 /**
  * When the notes are due a dream (design/0114-dream/): `bytes`, the size a
- * floor's notes reach, and `days` since the last dream of every floor. Kept on
- * the workspace record alone: a dream is the workspace's, not a floor's.
+ * floor's notes reach, and `days` since the last dream of every floor. The
+ * workspace's part; a floor may override `bytes` alone
+ * (design/0120-note-dates-and-floor-dream-size/).
  */
 export const dreamCadenceSchema = z.object({
   bytes: cadenceRuleSchema.optional(),
@@ -61,8 +76,8 @@ export type DreamCadenceRecord = z.infer<typeof dreamCadenceSchema>;
 
 /**
  * The workspace record's cadence block: the routines' parts a floor may
- * override, and the dream's part (design/0114-dream/), which only the
- * workspace carries. Guarded by format level 8.
+ * override, and the dream's whole part (design/0114-dream/), its clock
+ * included, which only the workspace carries. Guarded by format level 8.
  */
 export const workspaceCadenceSchema = cadenceSchema.extend({
   dream: dreamCadenceSchema.optional(),
@@ -238,7 +253,7 @@ export const projectSchema = z
      * This floor's routine cadences (design/0113-reflection-due/): each key
      * set here overrides the workspace record's for this floor alone, and a
      * key left out inherits it. Written only by `ward reflection cadence
-     * --floor`.
+     * --floor` and, for the dream's size, `ward dream cadence --floor`.
      */
     cadence: cadenceSchema.optional(),
     /**

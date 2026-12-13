@@ -931,14 +931,20 @@ const dream = command(
       },
     ),
     // The dream's part of the workspace's cadence (design/0114-dream/), set
-    // as the reflection cadence is: with no rule named it shows.
+    // as the reflection cadence is: with no rule named it shows. With --floor,
+    // one floor's own size (design/0120-note-dates-and-floor-dream-size/).
     command(
       'cadence',
       object({
         action: constant('dream-cadence'),
+        floor: optional(
+          option('--floor', floorNumber('any'), {
+            description: message`Show or set this floor's own size, which overrides the workspace's for it; the clock stays the workspace's.`,
+          }),
+        ),
         bytes: optional(
           option('--bytes', string({ metavar: 'N|off|default' }), {
-            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so Ward's default applies.`,
+            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so the level below applies (the workspace's for a floor, else Ward's).`,
           }),
         ),
         days: optional(
@@ -947,12 +953,12 @@ const dream = command(
           }),
         ),
         off: option('--off', {
-          description: message`Turn the reminder off: both rules off.`,
+          description: message`Turn the reminder off: both rules off — with --floor, that floor's size rule.`,
         }),
         json: jsonFlag(),
       }),
       {
-        brief: message`Show or set when the notes are due a dream: a floor's notes past a size, or days since the last dream (defaults 16384 bytes, 30 days).`,
+        brief: message`Show or set when the notes are due a dream: a floor's notes past a size (each floor may set its own), or days since the last dream (defaults 16384 bytes, 30 days).`,
       },
     ),
   ),
@@ -1897,7 +1903,9 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'dream-cadence': {
           if (result.off && (result.bytes !== undefined || result.days !== undefined)) {
             throw new WardError(
-              '--off sets both rules off — name it alone, or set --bytes and --days',
+              result.floor === undefined
+                ? '--off sets both rules off — name it alone, or set --bytes and --days'
+                : "--off sets the floor's size rule off — name it alone, or set --bytes",
             );
           }
           const bytes = result.off
@@ -1905,31 +1913,45 @@ async function answer(invoked: Invocation): Promise<void> {
             : result.bytes === undefined
               ? undefined
               : parseCadenceChange('--bytes', result.bytes);
-          const days = result.off
-            ? 'off'
-            : result.days === undefined
-              ? undefined
-              : parseCadenceChange('--days', result.days);
+          const days =
+            result.off && result.floor === undefined
+              ? 'off'
+              : result.days === undefined
+                ? undefined
+                : parseCadenceChange('--days', result.days);
           const writes = bytes !== undefined || days !== undefined;
           const root = writes ? await requireMutableWorkspace() : await requireWorkspace();
-          const report = await setDreamCadence(root, {
-            ...(bytes === undefined ? {} : { bytes }),
-            ...(days === undefined ? {} : { days }),
-          });
+          const report = await setDreamCadence(
+            root,
+            {
+              ...(bytes === undefined ? {} : { bytes }),
+              ...(days === undefined ? {} : { days }),
+            },
+            result.floor,
+          );
           if (result.json) {
             printJson(dreamCadenceJson(report));
             break;
           }
           const said = report.outcome === 'shown' ? '' : ` — ${pc.green(report.outcome)}`;
-          console.log(`Dream cadence of ${pc.bold('the workspace')}${said}`);
+          const whose =
+            report.floor === undefined ? 'the workspace' : `floor ${String(report.floor)}`;
+          console.log(`Dream cadence of ${pc.bold(whose)}${said}`);
           for (const key of DREAM_KEYS) {
             const setting = report.effective[key];
             console.log(
-              `  ${key.padEnd(5)} ${String(setting.value).padEnd(5)} ${pc.dim(setting.from === 'workspace' ? 'set on the workspace record' : "Ward's default")}`,
+              `  ${key.padEnd(5)} ${String(setting.value).padEnd(5)} ${pc.dim(DREAM_SOURCE_WORDS[setting.from])}`,
             );
           }
-          if (report.off)
-            console.log(pc.dim('\nthe reminder is off: nothing says the notes are due'));
+          if (report.off) {
+            console.log(
+              pc.dim(
+                report.floor === undefined
+                  ? '\nthe reminder is off: nothing says the notes are due'
+                  : `\nthe reminder is off for floor ${report.floor}: nothing says its notes are due`,
+              ),
+            );
+          }
           break;
         }
         case 'dream-record': {
@@ -3953,6 +3975,13 @@ function renderReflectionActs(acts: readonly ReflectionAct[]): void {
   }
 }
 
+/** Where a dream rule's value came from, as `dream cadence` says it. */
+const DREAM_SOURCE_WORDS = {
+  floor: "set on the floor's record",
+  workspace: 'set on the workspace record',
+  default: "Ward's default",
+} as const;
+
 function renderDreamPacket(packet: DreamPacket): void {
   const since =
     packet.since === undefined
@@ -3962,7 +3991,10 @@ function renderDreamPacket(packet: DreamPacket): void {
   console.log(
     `${packet.focus === undefined ? 'Every floor' : `Floor ${pc.bold(String(packet.focus))} and the ground floor`}: ` +
       `${packet.total.notes} notes in ${packet.total.files} files, ${packet.total.bytes} bytes, ${since}` +
-      pc.dim(` — due at ${packet.cadence.bytes} bytes a floor, or ${packet.cadence.days} days`),
+      pc.dim(
+        ` — due at ${packet.cadence.bytes} bytes a floor unless the floor sets its own, or ` +
+          `${packet.cadence.days} days`,
+      ),
   );
   if (packet.vehicle !== undefined) {
     console.log(
@@ -3983,7 +4015,10 @@ function renderDreamPacket(packet: DreamPacket): void {
         (notes.missing === true
           ? pc.yellow(' [no notes file]')
           : `\n      ${notes.notes} notes, ${notes.lines} lines, ${notes.bytes} bytes` +
-            `${notes.over ? pc.yellow(' [past the size]') : ''} — ${range}`),
+            `${notes.over ? pc.yellow(' [past its size]') : ''} — ${range}` +
+            (notes.limit.from === 'floor'
+              ? pc.dim(`\n      held to ${notes.limit.value} bytes, set on the floor's record`)
+              : '')),
     );
     for (const repo of notes.repositories) {
       console.log(

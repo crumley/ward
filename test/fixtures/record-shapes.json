@@ -1,5 +1,5 @@
 {
-  "format": 8,
+  "format": 9,
   "shapes": {
     "baselines": {
       "type": "object",
@@ -257,6 +257,25 @@
                   ]
                 },
                 "days": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "string",
+                      "const": "off"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "dream": {
+              "type": "object",
+              "properties": {
+                "bytes": {
                   "anyOf": [
                     {
                       "type": "integer",

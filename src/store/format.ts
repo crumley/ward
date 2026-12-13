@@ -178,6 +178,21 @@ export const FORMAT_LEVELS: readonly FormatLevel[] = [
       (type === 'workspace' &&
         (data as { cadence?: { dream?: unknown } }).cadence?.dream !== undefined),
   },
+  {
+    level: 9,
+    entry: '0120-note-dates-and-floor-dream-size',
+    introduces:
+      "the dream's part of a floor's `cadence`: the size that floor's notes may reach before a " +
+      "dream is due, overriding the workspace's",
+    older:
+      'a ward that reads only format 8 refuses this workspace until it is updated; a ward from ' +
+      'before the guard (design 0066) is not stopped, and drops `cadence` from any floor record ' +
+      "it rewrites; a ward at format 8 drops a floor's dream size from any floor record it " +
+      'rewrites — update ward on every machine that shares this workspace',
+    needs: (type, data) =>
+      type === 'project' &&
+      (data as { cadence?: { dream?: unknown } }).cadence?.dream !== undefined,
+  },
 ];
 
 /** The highest level this Ward reads and writes. */
