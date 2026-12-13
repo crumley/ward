@@ -1,5 +1,5 @@
 {
-  "format": 9,
+  "format": 10,
   "shapes": {
     "baselines": {
       "type": "object",
@@ -597,8 +597,36 @@
               "host": {
                 "type": "string",
                 "enum": [
-                  "tmux"
+                  "tmux",
+                  "rex"
                 ]
+              },
+              "binding": {
+                "type": "object",
+                "properties": {
+                  "block": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "hostId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "instanceId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "block",
+                  "hostId",
+                  "instanceId"
+                ],
+                "additionalProperties": false
+              },
+              "by": {
+                "type": "string",
+                "const": "host"
               }
             },
             "required": [

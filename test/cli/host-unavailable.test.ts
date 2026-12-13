@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { REX_FORMAT_LEVEL } from '../../src/agent/host.ts';
 import { doctorShape } from '../../src/cli/schema.ts';
 import { createWorkspace } from '../../src/workspace/create.ts';
 import { readAllSessions } from '../../src/workspace/sessions.ts';
@@ -49,6 +50,30 @@ test('a configured Rex that cannot be had refuses --detach before recording, and
   const degraded = ward(['session', 'open', '--purpose', 'degrade', '--on-exit', 'keep'], rex);
   expect(degraded.exitCode).toBe(0);
   expect(degraded.stderr).toContain('host rex unavailable');
+});
+
+test('below the Rex format level, Rex is refused with the upgrade as the remedy, before Rex is asked', async () => {
+  // design/0124-rex-host-in-the-record/: the record names Rex at format 10.
+  writeGlobalConfig('host: rex');
+  const record = join(ws, 'workspace.md');
+  const text = await Bun.file(record).text();
+  await Bun.write(record, text.replace(/^format: \d+$/m, `format: ${REX_FORMAT_LEVEL - 1}`));
+  // A Rex that cannot be had at all: the level is what is said, not the missing program.
+  const rex = { WARD_REX_BIN: '/nonexistent/rex' };
+  const remedy = `raise it with: ward workspace upgrade`;
+  const refused = ward(['session', 'open', '--detach'], rex);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr).toContain(`needs workspace format ${REX_FORMAT_LEVEL}`);
+  expect(refused.stderr).toContain(remedy);
+  expect(refused.stderr).not.toContain('/nonexistent/rex');
+  expect(await readAllSessions(ws)).toEqual([]);
+
+  const degraded = ward(['session', 'open', '--purpose', 'degrade', '--on-exit', 'keep'], rex);
+  expect(degraded.exitCode).toBe(0);
+  expect(degraded.stderr).toContain('host rex unavailable');
+  expect(degraded.stderr).toContain(remedy);
+  const [opened] = (await readAllSessions(ws)).map((listing) => listing.record);
+  expect(opened?.events?.[0]?.host).toBeUndefined();
 });
 
 test('rex belongs to a machine’s configuration: a workspace record naming it is not read', async () => {

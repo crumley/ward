@@ -5126,7 +5126,13 @@ async function cmdSessionShow(id: string, json: boolean): Promise<void> {
     console.log(`\n${pc.bold('events')}`);
     for (const event of record.events) {
       const cause = event.cause === undefined ? '' : pc.dim(` — ${event.cause}`);
-      const host = event.host === undefined ? '' : pc.dim(` (in ${event.host})`);
+      const host =
+        event.host === undefined
+          ? ''
+          : pc.dim(
+              ` (in ${event.host}${event.binding === undefined ? '' : ` ${event.binding.block}`}` +
+                `${event.by === undefined ? '' : `, brought back by the ${event.by}`})`,
+            );
       const task = event.task === undefined ? '' : ` ${event.task}`;
       const by = event.session === undefined ? '' : ` as ${event.session}`;
       const from = event.handle === undefined ? '' : pc.dim(` (was ${event.handle})`);

@@ -24,18 +24,24 @@
 // every call it cannot answer; the Ward side asks `fullHost` before it uses
 // one, and says plainly what the host cannot do rather than calling a stub.
 import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
-import { type HostedKind, hostedKindSchema } from '../store/types.ts';
+import { hostedKindSchema, type RexBinding } from '../store/types.ts';
 import type { FloorColor } from '../theme/palette.ts';
 
 /**
- * Every host Ward can place a run in. `tmux` is the one a session record
- * names on its launch events (`HostedKind`); `rex` is placed by this machine's
- * configuration alone and is never written into a record
- * (design/0118-rex-host-first-slice/), so the record shapes stay what every
- * Ward already reads.
+ * Every host Ward can place a run in, each named on the launch events of the
+ * runs it holds (`HostedKind`; Rex since format level 10,
+ * design/0124-rex-host-in-the-record/).
  */
-export const HOST_KINDS = [...hostedKindSchema.options, 'rex'] as const;
+export const HOST_KINDS = hostedKindSchema.options;
 export type HostKind = (typeof HOST_KINDS)[number];
+
+/**
+ * The hosts that answer the full seam ({@link SessionHost}) in this build:
+ * tmux alone. Rex is a placement host (design/0118-rex-host-first-slice/), so
+ * the whole-workspace passes, which need the full host, name one of these.
+ */
+export const FULL_HOST_KINDS = ['tmux'] as const satisfies readonly HostKind[];
+export type FullHostKind = (typeof FULL_HOST_KINDS)[number];
 
 /** The stamps that identify a floor's group: whose workspace, which floor. */
 export interface GroupStamp {
@@ -121,6 +127,26 @@ export interface Placement {
   readonly window: string;
   /** True when this placement created the group. */
   readonly createdGroup: boolean;
+  /**
+   * What the record must keep to find the run again, from a host whose
+   * windows carry no tags (Rex, design/0124-rex-host-in-the-record/). The
+   * launch event is completed with it in the same store write. Absent from a
+   * host that tags its own windows.
+   */
+  readonly binding?: RexBinding;
+}
+
+/**
+ * What the record says of a session's hosted launches, handed to a host whose
+ * windows carry no tags of their own (design/0124-rex-host-in-the-record/): the
+ * record is the tag. Each launch that names a binding, with its epoch, and the
+ * group the record places the session on — this workspace and its placement
+ * floor — which such a host reports as the group's stamp, since the record it
+ * came from is this workspace's. A host that tags its windows ignores it.
+ */
+export interface RecordedRuns {
+  readonly group: GroupStamp;
+  readonly runs: readonly { readonly epoch: string; readonly binding: RexBinding }[];
 }
 
 /** One window found carrying a session tag. */
@@ -463,19 +489,23 @@ export interface PlacementHost {
    * Throws on failure.
    */
   place(request: PlaceRequest): Placement;
-  /** Every window carrying this session's tag, in any group. */
-  find(session: string): FindResult;
   /**
-   * End one window — only if it still carries `session`'s tag. Never ends a
-   * group: a group lives exactly as long as the host's own rule keeps it.
+   * Every window carrying this session's tag, in any group — or, on a host
+   * whose windows carry none, every window `recorded` binds.
    */
-  close(window: string, session: string): CloseResult;
+  find(session: string, recorded?: RecordedRuns): FindResult;
+  /**
+   * End one window — only if it still carries `session`'s tag (or `recorded`
+   * still binds it to the run Ward placed). Never ends a group: a group lives
+   * exactly as long as the host's own rule keeps it.
+   */
+  close(window: string, session: string, recorded?: RecordedRuns): CloseResult;
   /**
    * What the run reports of itself, where the host keeps such a report
    * (design/0091-session-restart/). Optional: a host that keeps none leaves
    * it out, and Ward reads the screen instead.
    */
-  programState?(window: string, session: string): ProgramState;
+  programState?(window: string, session: string, recorded?: RecordedRuns): ProgramState;
   /**
    * The command a human runs to join a group, as one shell-ready line —
    * absent on a host a terminal cannot join (design/0118-rex-host-first-slice/).
@@ -510,7 +540,7 @@ export interface PlacementHost {
  * the host cannot do.
  */
 export interface SessionHost extends PlacementHost, Partial<Relaunching>, Partial<Joining> {
-  readonly kind: HostedKind;
+  readonly kind: FullHostKind;
   /**
    * As {@link PlacementHost.place}, under the exit rule a full host keeps
    * (design/0070-clean-exit-closes-window/): the window closes by itself when

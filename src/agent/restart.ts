@@ -42,13 +42,14 @@ import { harnessCommand } from '../harness/adapter.ts';
 import { adapterForHandle, withoutRunIdentity } from '../harness/index.ts';
 import {
   type FoundWindow,
+  type FullHostKind,
   lacks,
   type Relaunching,
   relaunching,
   type SessionHost,
 } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
-import type { HostedKind, SessionRecord } from '../store/types.ts';
+import type { SessionRecord } from '../store/types.ts';
 import { sessionScopeOf } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
@@ -78,7 +79,7 @@ type Env = Record<string, string | undefined>;
  * ({@link DEFAULT_DETACHED_KIND}). A run recorded on another host is refused
  * by the CLI before it gets here, by what that host cannot do.
  */
-const KIND: HostedKind = DEFAULT_DETACHED_KIND;
+const KIND: FullHostKind = DEFAULT_DETACHED_KIND;
 
 /** What a restart asks of its host: the full seam, and keeping a window to relaunch in. */
 type RestartHost = SessionHost & Relaunching;
@@ -173,7 +174,7 @@ export interface PlanOptions extends RestartOptions {
 
 export interface RestartPlan {
   readonly machine: string;
-  readonly kind: HostedKind;
+  readonly kind: FullHostKind;
   readonly floor?: number;
   /** Whether the plan was made on the operator's word that the runs are idle. */
   readonly assumeIdle: boolean;

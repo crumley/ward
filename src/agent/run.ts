@@ -54,7 +54,6 @@ import {
   type PlacedRun,
   placeLaunch,
   type ResumeGate,
-  recordedHost,
 } from './host.ts';
 import { launchName, readNaming } from './naming.ts';
 import { attendingFloorOf, attendingOf, isCoordinator } from './placement.ts';
@@ -208,9 +207,8 @@ export async function launchSession(
   let placed: { listing: OpenSessionListing; run: PlacedRun } | undefined;
   let recorded: string | undefined;
   try {
-    const where = recordedHost(choice.kind);
     const record = await open({
-      ...(where === undefined ? {} : { host: where }),
+      host: choice.kind,
       withinLock: async (listing) => {
         recorded = listing.record.id;
         const run = await placeLaunch(root, choice, listing, {
@@ -218,10 +216,13 @@ export async function launchSession(
           configuredCommand: commandOf(agent.command),
           argv,
         });
-        placed = { listing, run };
+        placed = { listing: run.listing ?? listing, run };
       },
     });
-    return { record, hosted: await verified(root, choice, placed) };
+    return {
+      record: placed?.listing.record ?? record,
+      hosted: await verified(root, choice, placed),
+    };
   } catch (error) {
     if (recorded === undefined) throw error;
     throw new WardError(
@@ -359,9 +360,8 @@ export async function resumeSession(
     let placed: { listing: OpenSessionListing; run: PlacedRun } | undefined;
     let wrote = false;
     try {
-      const kind = recordedHost(choice.kind);
       const record = await recordResume(root, id, {
-        ...(kind === undefined ? {} : { host: kind }),
+        host: choice.kind,
         guard,
         withinLock: async (listing) => {
           wrote = true;
@@ -371,7 +371,7 @@ export async function resumeSession(
               configuredCommand: commandOf(agent.command),
               argv,
             });
-            placed = { listing, run };
+            placed = { listing: run.listing ?? listing, run };
           } finally {
             // Cleared even when the placement failed: left standing, the dead
             // window would wear this session's tag under an epoch the record
@@ -381,7 +381,10 @@ export async function resumeSession(
         },
       });
       await forgetRestartNotice(root, id);
-      return { record, hosted: await verified(root, choice, placed) };
+      return {
+        record: placed?.listing.record ?? record,
+        hosted: await verified(root, choice, placed),
+      };
     } catch (error) {
       if (!wrote) throw error;
       const cause = `${choice.kind}: ${messageOf(error)}`;

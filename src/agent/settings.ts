@@ -48,9 +48,11 @@ export const agentHostSchema = z.enum(['foreground', 'tmux']);
 /**
  * The hosts a MACHINE's configuration may name: the workspace's, and `rex`
  * (design/0118-rex-host-first-slice/). Rex is a per-machine choice — one
- * placement host per machine — and a run Rex hosts is never written into the
- * record as such, so `rex` is read from `~/.config/ward/config.md` alone: the
- * workspace record's `agent:` block keeps the values every Ward reads.
+ * placement host per machine — so `rex` is read from
+ * `~/.config/ward/config.md` alone, and the workspace record's `agent:` block
+ * keeps the values every Ward reads. A run Rex hosts IS named in the session's
+ * record, on its launch event (design/0124-rex-host-in-the-record/): which host
+ * a machine places into is configuration, and where a run went is record.
  */
 export const machineAgentHostSchema = z.enum(['foreground', 'tmux', 'rex']);
 export type AgentHost = z.infer<typeof machineAgentHostSchema>;

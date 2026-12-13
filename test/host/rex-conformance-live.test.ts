@@ -14,7 +14,7 @@
 // environment of four fixed variables, every call names it with `-S` and
 // `--autostart=false`, and it is stopped and its directory removed after.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rexHost } from '../../src/host/rex.ts';
 import { makeTempDir, removeDir } from '../helpers.ts';
@@ -69,8 +69,7 @@ describe.skipIf(REX === null)('the Rex transcripts agree with a real Rex server'
             mkdirSync(dir, { recursive: true });
             writeFileSync(join(dir, what), content);
           },
-          waitFor(what, _run, session, done) {
-            const block = blockOf(state, session);
+          waitFor(what, block, done) {
             const read = {
               program: () => real.run(['block', 'call', '-b', block, 'program_status']).stdout,
               process: () => real.run(['block', 'call', '-b', block, 'process']).stdout,
@@ -97,11 +96,3 @@ describe.skipIf(REX === null)('the Rex transcripts agree with a real Rex server'
     },
   );
 });
-
-/** The block a session's run was placed in, read from the binding the host wrote. */
-function blockOf(state: string, session: string): string {
-  const dir = join(state, 'rex', 'runs', encodeURIComponent(session));
-  const [file] = readdirSync(dir);
-  if (file === undefined) throw new Error(`no binding for ${session}`);
-  return (JSON.parse(readFileSync(join(dir, file), 'utf8')) as { block: string }).block;
-}
