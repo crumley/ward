@@ -18,6 +18,7 @@ import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
 import type { SessionHost } from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import type { HostedKind, SessionRecord } from '../store/types.ts';
 import { sessionScopeOf } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
@@ -86,7 +87,12 @@ export interface PlanOptions {
   readonly host?: SessionHost;
 }
 
-const KIND: HostedKind = 'tmux';
+/**
+ * The host the bulk resume looks in: the one whole-workspace passes use
+ * ({@link DEFAULT_DETACHED_KIND}). A session recorded on another host is
+ * counted as not hosted here, and resumed one at a time.
+ */
+const KIND: HostedKind = DEFAULT_DETACHED_KIND;
 
 /**
  * Read what a bulk resume would do, and do none of it. Refused when the

@@ -37,6 +37,7 @@ import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import { INK, PALETTE } from '../theme/palette.ts';
 import type {
   CloseResult,
+  CompleteHost,
   DismissRequest,
   DismissResult,
   FindResult,
@@ -57,7 +58,6 @@ import type {
   RenameRequest,
   RestampResult,
   ScreenResult,
-  SessionHost,
   TypeRequest,
   TypeResult,
   View,
@@ -241,6 +241,13 @@ export function detachedLine(
     `${command.map(quote).join(' ')} >/dev/null 2>&1; exit 0`;
   return line.replaceAll('#', '##');
 }
+
+/**
+ * Where a caller stands in tmux: `TMUX` names the server (socket, pid,
+ * session) and `TMUX_PANE` the pane. `callerWindow` reads them, and a detached
+ * helper is handed neither (design/0091-session-restart/).
+ */
+export const CALLER_VARIABLES = ['TMUX', 'TMUX_PANE'] as const;
 
 /** Which server and window a pane is in — asked of the caller's own `TMUX_PANE`. */
 export function paneWhereArgv(pane: string): string[] {
@@ -1194,7 +1201,7 @@ interface CallResult {
  * The tmux host, over the program and server the environment names — or over
  * the runner given, which then stands for both (a test's scripted tmux).
  */
-export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHost {
+export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): CompleteHost {
   const program =
     env.WARD_TMUX_BIN === undefined || env.WARD_TMUX_BIN === '' ? 'tmux' : env.WARD_TMUX_BIN;
   const socket =
@@ -1792,6 +1799,7 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): SessionHo
     runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>) {
       must(runDetachedArgv(detachedLine(command, cwd, env)), 'start a background job');
     },
+    callerVariables: CALLER_VARIABLES,
     callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined {
       const pane = caller.TMUX_PANE;
       if (caller.TMUX === undefined || caller.TMUX === '' || pane === undefined || pane === '')

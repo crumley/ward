@@ -10,7 +10,14 @@
 // act, and it never starts or re-creates anything — watching must
 // not disturb. Both verify the window is the record's own before showing it.
 import { WardError } from '../errors.ts';
-import type { FoundWindow, SessionHost, View, ViewRequest } from '../host/host.ts';
+import {
+  type FoundWindow,
+  type Joining,
+  joining,
+  type SessionHost,
+  type View,
+  type ViewRequest,
+} from '../host/host.ts';
 import type { HostedKind, SessionRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
@@ -19,7 +26,7 @@ import {
   readAllSessions,
   requireOpenSession,
 } from '../workspace/sessions.ts';
-import { classify, describeExit, hostedBy, hostOf, type LiveState } from './host.ts';
+import { classify, describeExit, hostedBy, hostForKind, type LiveState } from './host.ts';
 import { readNaming, refreshNames } from './naming.ts';
 import { placementFloor } from './placement.ts';
 import { resumeSession } from './run.ts';
@@ -77,9 +84,10 @@ export type Ended = 'closed' | 'gone' | 'restarted';
 export async function attachSession(root: string, id: string, options: JoinOptions) {
   const env = options.env ?? process.env;
   let open = await requireOpenSession(root, id);
-  const kind = hostedKindOf(open.record, 'attach');
+  const host = joinableHost(open.record, 'attach', env, options.host);
+  const kind = host.kind;
   requireTerminal(id, options.terminal, 'attach');
-  const host = usableHost(kind, env, options.host, 'attach');
+  usable(host, 'attach');
   const workspace = await workspaceId(root);
   // Names are brought up to date before anything is read by name: a host
   // from an older naming is renamed here, in place, and found again below.
@@ -134,9 +142,10 @@ export async function attachSession(root: string, id: string, options: JoinOptio
 export async function observeSession(root: string, id: string, options: JoinOptions) {
   const env = options.env ?? process.env;
   const open = await requireOpenSession(root, id);
-  const kind = hostedKindOf(open.record, 'observe');
+  const host = joinableHost(open.record, 'observe', env, options.host);
+  const kind = host.kind;
   requireTerminal(id, options.terminal, 'observe');
-  const host = usableHost(kind, env, options.host, 'observe');
+  usable(host, 'observe');
   const workspace = await workspaceId(root);
   const { live, own } = await readLive(root, open, host, workspace, kind);
   refuseUnknownOrStranger(id, live, own, host);
@@ -212,7 +221,7 @@ async function join(
   id: string,
   event: 'attached' | 'observed',
   view: View,
-  host: SessionHost,
+  host: SessionHost & Joining,
   options: JoinOptions,
   prepared: Omit<Prepared, 'record' | 'view'>,
 ): Promise<Joined> {
@@ -225,23 +234,35 @@ async function join(
   return { ...ready, exitCode };
 }
 
-function hostedKindOf(record: SessionRecord, verb: 'attach' | 'observe'): HostedKind {
+/**
+ * The host a session's record names, when it can join a terminal to a window.
+ * Refuses a run in the foreground, and a run whose host cannot join one —
+ * said by what that host cannot do, never attempted
+ * (design/0118-rex-host-first-slice/, design/0122-rex-host-seam-narrowed/).
+ */
+function joinableHost(
+  record: SessionRecord,
+  verb: 'attach' | 'observe',
+  env: Env,
+  given: SessionHost | undefined,
+): SessionHost & Joining {
   const kind = hostedBy(record);
   const id = record.id;
-  if (kind === 'tmux') return kind;
-  if (kind !== undefined) {
-    // A host no terminal can join (design/0118-rex-host-first-slice/): said,
-    // never attempted.
+  if (kind === undefined) {
+    throw new WardError(
+      `session ${id} last ran in the foreground — in a terminal Ward cannot see into, so it ` +
+        `will not ${verb} or start a second run over it. If that run has ended, host it ` +
+        `detached with: ward session resume ${id} --detach`,
+    );
+  }
+  const host = joining(hostForKind(kind, given, env));
+  if (host === undefined) {
     throw new WardError(
       `session ${id} runs in ${kind}, which Ward cannot ${verb} from a terminal in this build — ` +
         `watch it in the ${kind} app, where its window carries the session's name`,
     );
   }
-  throw new WardError(
-    `session ${id} last ran in the foreground — in a terminal Ward cannot see into, so it ` +
-      `will not ${verb} or start a second run over it. If that run has ended, host it ` +
-      `detached with: ward session resume ${id} --detach`,
-  );
+  return host;
 }
 
 function requireTerminal(id: string, terminal: boolean, verb: 'attach' | 'observe'): void {
@@ -253,20 +274,13 @@ function requireTerminal(id: string, terminal: boolean, verb: 'attach' | 'observ
   );
 }
 
-function usableHost(
-  kind: HostedKind,
-  env: Env,
-  given: SessionHost | undefined,
-  verb: 'attach' | 'observe',
-): SessionHost {
-  const host = given ?? hostOf(kind, env);
+function usable(host: SessionHost, verb: 'attach' | 'observe'): void {
   const check = host.check();
   if (!check.usable) {
     throw new WardError(
-      `cannot ${verb}: ${kind} is not usable here (${check.reason}) — see: ward doctor`,
+      `cannot ${verb}: ${host.kind} is not usable here (${check.reason}) — see: ward doctor`,
     );
   }
-  return host;
 }
 
 async function readLive(

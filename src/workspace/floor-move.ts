@@ -44,6 +44,7 @@ import { type Refreshed, refreshHosted } from '../agent/naming.ts';
 import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
 import type { SessionHost } from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
 import {
@@ -302,7 +303,7 @@ export async function moveFloor(
   options: FloorMoveOptions = {},
 ): Promise<FloorMoveReport> {
   const env = options.env ?? process.env;
-  const host = options.host ?? hostOf('tmux', env);
+  const host = options.host ?? hostOf(DEFAULT_DETACHED_KIND, env);
   const verb = target.floor === undefined ? 'rename' : 'renumber';
   const asked = typeof ref === 'number' ? String(ref) : ref.dir;
   const report = await withStoreLock(root, `project ${verb} ${asked}`, async () => {
@@ -374,7 +375,7 @@ export async function moveFloor(
   // here now, and on any other machine at its next attach, launch or
   // upgrade. A running harness keeps the name it was started with until it is
   // next resumed.
-  const refreshed = await refreshHosted(root, host, 'tmux');
+  const refreshed = await refreshHosted(root, host, host.kind);
   return refreshed === undefined
     ? report
     : {

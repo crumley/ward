@@ -24,8 +24,13 @@ import {
   type ProgramState,
   type SessionHost,
 } from '../host/host.ts';
-import { boundKind, hostFor } from '../host/index.ts';
-import type { HostedKind, SessionEvent, SessionRecord } from '../store/types.ts';
+import { boundKind, DEFAULT_DETACHED_KIND, hostFor } from '../host/index.ts';
+import {
+  type HostedKind,
+  hostedKindSchema,
+  type SessionEvent,
+  type SessionRecord,
+} from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import { closeSession, type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
 import { readNaming, refreshNames } from './naming.ts';
@@ -53,7 +58,11 @@ export function hostOf(kind: HostKind, env: Env = process.env): PlacementHost {
  * is that kind, else the kind's own. A caller holding the tmux host for a
  * whole pass (a floor move) must never look for a Rex-placed run in tmux.
  */
-function hostForKind(kind: HostKind, given: PlacementHost | undefined, env: Env): PlacementHost {
+export function hostForKind(
+  kind: HostKind,
+  given: PlacementHost | undefined,
+  env: Env = process.env,
+): PlacementHost {
   return given !== undefined && given.kind === kind ? given : hostOf(kind, env);
 }
 
@@ -63,7 +72,8 @@ function hostForKind(kind: HostKind, given: PlacementHost | undefined, env: Env)
  * Rex keeps its own binding instead (design/0118-rex-host-first-slice/).
  */
 export function recordedHost(kind: HostKind): HostedKind | undefined {
-  return kind === 'tmux' ? 'tmux' : undefined;
+  const recorded = hostedKindSchema.safeParse(kind);
+  return recorded.success ? recorded.data : undefined;
 }
 
 /** The two ways a caller states where a run goes, beside the configuration. */
@@ -95,7 +105,7 @@ export async function chooseHost(
   if (flag === 'foreground') return { kind: 'foreground' };
   const wanted = configured.provenance === 'absent' ? 'foreground' : configured.value;
   if (flag === undefined && wanted === 'foreground') return { kind: 'foreground' };
-  const kind: HostKind = wanted === 'foreground' ? 'tmux' : wanted;
+  const kind: HostKind = wanted === 'foreground' ? DEFAULT_DETACHED_KIND : wanted;
   const host = given ?? hostOf(kind, env);
   const problem = await unready(root, host);
   if (problem === undefined) return { kind, host, workspace: await workspaceId(root) };

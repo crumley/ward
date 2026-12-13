@@ -17,7 +17,7 @@
 // comparing them, the way `WARD_PIN_SHAPES=1` re-pins the record shapes.
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SessionHost } from '../../src/host/host.ts';
+import type { CompleteHost } from '../../src/host/host.ts';
 import { type TmuxClient, type TmuxReply, type TmuxRunner, tmuxHost } from '../../src/host/tmux.ts';
 
 /** One exchange with tmux. */
@@ -67,7 +67,7 @@ export interface Stage {
   /** The server's socket path — `<socket>` when played back. */
   readonly socketPath: string;
   /** The tmux host, over this stage's runner; `env` adds to its environment (a `$TMUX`). */
-  host(env?: Record<string, string>): SessionHost;
+  host(env?: Record<string, string>): CompleteHost;
   /** A call of the scenario's own, recorded: its stdout, or a throw on a non-zero exit. */
   tmux(...argv: string[]): string;
   /** The same, answered whatever the exit — for a call expected to fail. */

@@ -22,7 +22,7 @@
 //
 // The busy signal is the harness's screen (the adapter's `busy`), the interim
 // technique; a host that keeps a run's own program-status report
-// (`SessionHost.programState`) decides instead wherever it answers.
+// (`PlacementHost.programState`) decides instead wherever it answers.
 //
 // `--assume-idle` (design/0115-restart-assume-idle/, narrowed by
 // design/0119-assume-idle-measured-busy-refuses/) puts the operator's word in
@@ -40,7 +40,14 @@ import { readMachine } from '../global/machine.ts';
 import { clearRestartNotice, writeRestartNotice } from '../global/restart-notice.ts';
 import { harnessCommand } from '../harness/adapter.ts';
 import { adapterForHandle, withoutRunIdentity } from '../harness/index.ts';
-import type { FoundWindow, SessionHost } from '../host/host.ts';
+import {
+  type FoundWindow,
+  lacks,
+  type Relaunching,
+  relaunching,
+  type SessionHost,
+} from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import type { HostedKind, SessionRecord } from '../store/types.ts';
 import { sessionScopeOf } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
@@ -66,7 +73,15 @@ import { resumeRunOf } from './run.ts';
 
 type Env = Record<string, string | undefined>;
 
-const KIND: HostedKind = 'tmux';
+/**
+ * The host a restart looks in: the one whole-workspace passes use
+ * ({@link DEFAULT_DETACHED_KIND}). A run recorded on another host is refused
+ * by the CLI before it gets here, by what that host cannot do.
+ */
+const KIND: HostedKind = DEFAULT_DETACHED_KIND;
+
+/** What a restart asks of its host: the full seam, and keeping a window to relaunch in. */
+type RestartHost = SessionHost & Relaunching;
 
 /**
  * Where a session stands for a restart:
@@ -141,7 +156,7 @@ export interface RestartRow {
 export interface RestartOptions {
   /** A host to use instead of the real one (the tests' fake). */
   readonly host?: SessionHost;
-  /** The caller's environment: where it stands (`TMUX`, `TMUX_PANE`) and what a helper inherits. */
+  /** The caller's environment: where it stands (the host's `callerVariables`) and what a helper inherits. */
   readonly env?: Env;
   /**
    * The operator's word that the targeted runs are idle at an empty, ordinary
@@ -219,7 +234,7 @@ interface Assessed extends RestartRow {
 
 interface Context {
   readonly root: string;
-  readonly host: SessionHost;
+  readonly host: RestartHost;
   readonly workspace: string;
   readonly machine: string;
   readonly all: readonly OpenSessionListing[];
@@ -231,12 +246,19 @@ interface Context {
 
 async function contextOf(root: string, options: RestartOptions): Promise<Context> {
   const env = options.env ?? process.env;
-  const host = options.host ?? hostOf(KIND, env);
-  const check = host.check();
+  const given = options.host ?? hostOf(KIND, env);
+  const check = given.check();
   if (!check.usable) {
     throw new WardError(
       `cannot restart: ${KIND} is not usable here (${check.reason}) — a restart ends and ` +
         'starts runs in their hosts; see: ward doctor',
+    );
+  }
+  const host = relaunching(given);
+  if (host === undefined) {
+    throw new WardError(
+      `cannot restart: ${lacks(given, 'relaunching')}, which a restart needs to start the run ` +
+        'again in its window',
     );
   }
   return {
@@ -535,7 +557,7 @@ export async function restartSession(
  * window back to its exit rule and refuses.
  */
 async function shutdown(
-  host: SessionHost,
+  host: RestartHost,
   assessed: Assessed,
   exitWait: number,
   onHeld: (window: string) => void,
@@ -611,7 +633,7 @@ async function shutdown(
  * what it would have stopped. Returns when no such question is on the screen.
  */
 function refuseExitQuestion(
-  host: SessionHost,
+  host: RestartHost,
   window: string,
   session: string,
   adapter: NonNullable<ReturnType<typeof adapterForHandle>>,
@@ -700,7 +722,7 @@ export async function scheduleSelfRestart(
   if (assessed.step !== 'self') throw new RestartRefused(assessed.step, assessed.detail);
   const helperEnv: Record<string, string> = {};
   for (const [key, value] of Object.entries(withoutRunIdentity(env))) {
-    if (value !== undefined && key !== 'TMUX' && key !== 'TMUX_PANE') helperEnv[key] = value;
+    if (value !== undefined && !ctx.host.callerVariables.includes(key)) helperEnv[key] = value;
   }
   helperEnv[RESTART_OF_ENV] = id;
   clearRestartNotice(ctx.workspace, id);

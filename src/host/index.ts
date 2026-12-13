@@ -13,6 +13,20 @@ import { tmuxHost } from './tmux.ts';
 
 type Env = Record<string, string | undefined>;
 
+/**
+ * The detached host a launch gets when `--detach` is asked and no host is
+ * configured, and the one host the whole-workspace passes look in — the
+ * restart and resume sweeps, doctor's inventory, and the refresh of floor
+ * hosts' names after a rename, renumber or move. It is tmux because tmux is
+ * the one host that answers the full seam ({@link SessionHost}) in this build;
+ * each of those passes names one host in its report, so it widens to every
+ * host an open record names when a second host answers the capabilities it
+ * uses (design/0121-rex-host-replanned/, steps 6 to 8). Every verb about one
+ * session asks the host that session's record names instead, and refuses by
+ * capability, never by the host's name (design/0122-rex-host-seam-narrowed/).
+ */
+export const DEFAULT_DETACHED_KIND: HostedKind = 'tmux';
+
 /** The host a kind names, over this environment. */
 export function hostFor(kind: HostedKind, env?: Env): SessionHost;
 export function hostFor(kind: HostKind, env?: Env): PlacementHost;
