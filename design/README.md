@@ -41,7 +41,8 @@ triangle, all governed by `intent`.
 - **Context** — one to three short paragraphs between the status line and the first section: the
   problem as the system experiences it, what this entry proposes, and why now — linking the prior
   entries that make the work possible or necessary. This is the entry justifying itself to a future
-  reader on its own terms.
+  reader on its own terms. An entry not yet on main is named by number, not linked: lychee checks
+  relative paths offline, so the link fails until that entry merges.
 - **Serves intent** — **Required.** One bullet per intent slice this entry realizes: the link and
   one sentence on how. Link to intent's words rather than quoting them — a quote silently goes stale
   the moment intent is edited, often by this very entry's intent feedback. If an entry cannot say
