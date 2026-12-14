@@ -388,6 +388,13 @@ export interface TypeRequest {
    */
   readonly inputLine: (screen: string) => InputLine | null;
   /**
+   * What the record binds, for a host whose windows carry no tags (Rex,
+   * design/0128-rex-host-restart/): the line goes only into a block the record
+   * binds to `session`, under the server instance that placed it. A host that
+   * tags its windows ignores it.
+   */
+  readonly recorded?: RecordedRuns;
+  /**
    * Whether the run is ready to be typed to at all, judged on the first
    * screen read (design/0091-session-restart/): false withholds the line,
    * untyped, as `busy`. Absent means any screen showing an input line will do.
@@ -433,6 +440,8 @@ export interface DismissRequest {
   readonly key: 'Escape';
   /** Recognizes the question on a screenful: the rows it stands on, or null. */
   readonly question: (screen: string) => ExitQuestion | null;
+  /** What the record binds, as {@link TypeRequest.recorded}. */
+  readonly recorded?: RecordedRuns;
 }
 
 export type DismissResult =
@@ -486,6 +495,20 @@ export interface RelaunchRequest {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly command: readonly string[];
+  /** What the record binds, as {@link TypeRequest.recorded}. */
+  readonly recorded?: RecordedRuns;
+}
+
+/**
+ * What a relaunch hands back from a host whose windows carry no tags
+ * (design/0128-rex-host-restart/): the new run stands in a new block of the
+ * same window, and the record must keep its binding to find it again. A host
+ * that starts the run in the same pane hands back nothing.
+ */
+export interface Relaunched {
+  /** The new run's id in the host — the block, on Rex. */
+  readonly window: string;
+  readonly binding: RexBinding;
 }
 
 export type LeadResult =
@@ -810,6 +833,60 @@ export function relaunching(host: PlacementHost): (SessionHost & Relaunching) | 
     typeof full.release === 'function' &&
     typeof full.relaunch === 'function'
     ? (full as SessionHost & Relaunching)
+    : undefined;
+}
+
+/**
+ * What `ward session restart` asks of a host (design/0091-session-restart/,
+ * widened beyond the full host by design/0128-rex-host-restart/): read the
+ * run's screen, type its exit line and read it back, dismiss the question an
+ * exit raises, keep its window through the exit, start the run again there,
+ * and say whether the caller stands in it. tmux answers it as a full host
+ * with {@link Relaunching}; Rex answers it as a placement host, relaunching
+ * in a new block of the same window and handing back that block's binding.
+ * Starting a helper the host owns (`runDetached`, for a restart from inside)
+ * is asked for apart: a host without it refuses that case by name.
+ */
+export interface Restarting {
+  screen(window: string, session: string, recorded?: RecordedRuns): ScreenResult;
+  typeLine(request: TypeRequest): TypeResult;
+  dismiss(request: DismissRequest): DismissResult;
+  hold(window: string): boolean;
+  release(window: string): boolean;
+  /**
+   * As {@link Relaunching.relaunch}; a host whose windows carry no tags hands
+   * back where the new run stands, for the record.
+   */
+  // biome-ignore lint/suspicious/noConfusingVoidType: tmux's relaunch returns nothing, Rex's a binding.
+  relaunch(request: RelaunchRequest): Relaunched | void;
+  callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined;
+  /** A helper the host owns, for a restart from inside — absent where the host has none. */
+  runDetached?(
+    command: readonly string[],
+    cwd: string,
+    env: Readonly<Record<string, string>>,
+  ): void;
+  readonly callerVariables?: readonly string[];
+}
+
+const RESTARTING_MEMBERS = [
+  'screen',
+  'typeLine',
+  'dismiss',
+  'hold',
+  'release',
+  'relaunch',
+  'callerWindow',
+] as const satisfies readonly (keyof Restarting)[];
+
+/**
+ * The host with what a restart needs, or undefined when it lacks any of it —
+ * asked of the host the record names, full or placement alike.
+ */
+export function restarting(host: PlacementHost): (PlacementHost & Restarting) | undefined {
+  const members = host as Partial<Record<(typeof RESTARTING_MEMBERS)[number], unknown>>;
+  return RESTARTING_MEMBERS.every((name) => typeof members[name] === 'function')
+    ? (host as PlacementHost & Restarting)
     : undefined;
 }
 

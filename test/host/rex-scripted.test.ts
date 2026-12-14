@@ -50,8 +50,9 @@ describe('every scenario, played back from its transcript', () => {
       const stage: RexStage = {
         live: false,
         scratch: SCRATCH,
-        host: () => rexHost({}, { runner, stateDir: state }),
-        hostWithoutServer: () => rexHost({}, { runner, stateDir: state }),
+        // A scripted Rex answers at once: the host's waits while it types need not wait.
+        host: () => rexHost({}, { runner, stateDir: state, pause: () => {} }),
+        hostWithoutServer: () => rexHost({}, { runner, stateDir: state, pause: () => {} }),
         cue: () => {},
         byHand: (argv) => runner.run(argv).stdout,
         waitFor: () => {},

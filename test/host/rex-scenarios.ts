@@ -6,7 +6,9 @@
 // calls. Waiting for a run to reach a state is `stage.waitFor`, whose reads
 // are not recorded — played back, the answers that follow already show it.
 import { expect } from 'bun:test';
+import { claudeInputLine } from '../../src/harness/claude.ts';
 import type { Placement, PlacementHost, PlaceRequest, RecordedRuns } from '../../src/host/host.ts';
+import type { RexHost } from '../../src/host/rex.ts';
 
 export interface RexStage {
   /** Whether a real Rex server is behind this run. */
@@ -14,7 +16,7 @@ export interface RexStage {
   /** The scenario's scratch directory — `<scratch>` when played back. */
   readonly scratch: string;
   /** The Rex host on the stage's server, keeping its floor groups in the stage's state. */
-  host(): PlacementHost;
+  host(): RexHost;
   /** The same host, pointed at a server that is not running. */
   hostWithoutServer(): PlacementHost;
   /** Tell one stand-in run to do something on its next beat (see STAND_IN). */
@@ -36,6 +38,8 @@ export interface RexStage {
 export interface Peek {
   readonly program: () => string;
   readonly process: () => string;
+  /** The block's screen and scrollback, as `rex capture` prints it. */
+  readonly screen: () => string;
 }
 
 export interface RexScenario {
@@ -65,6 +69,36 @@ while :; do
 done
 `;
 
+/**
+ * The stand-in a restart types into (design/0128-rex-host-restart/): it
+ * draws Claude Code's input line between two rules, reports idle with OSC
+ * 7501, goes working — reported, and `· esc to interrupt` in its status —
+ * while its cue directory holds `working`, back to idle on `idle`, and exits 0
+ * when it reads the line `/exit `. Every line it reads otherwise is drawn away.
+ */
+export const PROMPT_STAND_IN = `#!/bin/sh
+dir=$1
+rule='────────────────────────────────────────'
+draw() {
+  st='  stub status'
+  [ "$2" = working ] && st='  stub status · esc to interrupt'
+  printf '\\033]7501;state=%s:app=stand-in\\033\\\\' "$2"
+  printf '\\033[2J\\033[H%s\\n❯ \\n%s\\n%s\\n\\033[2;3H' "$rule" "$rule" "$st"
+}
+draw x idle
+( while :; do
+    for s in working idle; do
+      if [ -e "$dir/$s" ]; then rm -f "$dir/$s"; draw x "$s"; fi
+    done
+    sleep 0.05
+  done ) &
+loop=$!
+while IFS= read -r line; do
+  case "$line" in /exit|"/exit "*) kill $loop; exit 0 ;; esac
+  draw x idle
+done
+`;
+
 /** A placement of one stand-in run, on floor 1 of a scenario's own workspace. */
 export function request(stage: RexStage, workspace: string, run: string): PlaceRequest {
   const session = `${run}-1@test`;
@@ -90,6 +124,17 @@ export function recorded(placing: PlaceRequest, placed: Placement): RecordedRuns
   return { group: placing.group, runs: [{ epoch: placing.tags.epoch, binding: placed.binding }] };
 }
 
+/** The prompt stand-in's placement: as {@link request}, typed into by a restart. */
+function promptRequest(stage: RexStage, workspace: string, run: string): PlaceRequest {
+  return {
+    ...request(stage, workspace, run),
+    command: ['/bin/sh', `${stage.scratch}/prompt.sh`, `${stage.scratch}/cue-${run}`],
+  };
+}
+
+const lineOf = (read: Peek): string | undefined =>
+  claudeInputLine(read.screen().replace(/\n$/, ''))?.text;
+
 const rootState = (read: Peek): string | undefined =>
   (JSON.parse(read.program()) as { records: { id?: string; state: string }[] }).records.find(
     (record) => record.id === undefined,
@@ -97,6 +142,9 @@ const rootState = (read: Peek): string | undefined =>
 
 const foregroundName = (read: Peek): string | undefined =>
   (JSON.parse(read.process()) as { foreground?: { name: string } | null }).foreground?.name;
+
+/** The epoch of a run started again after the one placed at the request's epoch. */
+const LATER = '2026-12-10T12:05:00.000Z';
 
 const ended = (read: Peek): boolean =>
   (JSON.parse(read.process()) as { last_exit: unknown }).last_exit !== null;
@@ -307,6 +355,97 @@ export const SCENARIOS: readonly RexScenario[] = [
       expect(host.close(two.window, second.tags.session, recorded(second, two))).toEqual({
         outcome: 'closed',
       });
+    },
+  },
+  {
+    // A restart's typing and relaunch (design/0128-rex-host-restart/): a line
+    // that already held a draft is put back, a run that reports itself
+    // working is typed nothing, the exit line is typed, read back and
+    // submitted into an idle run whose block is held through its clean exit,
+    // and the run is started again in a new block of the same window, the
+    // ended block closed.
+    name: 'typing-and-relaunch',
+    run(stage) {
+      const host = stage.host();
+      const placing = promptRequest(stage, 'ws-restart', 'typed');
+      const session = placing.tags.session;
+      const placed = host.place(placing);
+      const runs = recorded(placing, placed);
+      const block = placed.window;
+      stage.waitFor('the prompt', block, (r) => rootState(r) === 'idle' && lineOf(r) === '');
+      const exit = { window: block, session, text: '/exit ', inputLine: claudeInputLine };
+
+      stage.byHand(['send', '-b', block, '--', 'half']);
+      stage.waitFor('the draft', block, (r) => lineOf(r) === 'half');
+      expect(host.typeLine({ ...exit, recorded: runs })).toMatchObject({
+        outcome: 'withheld',
+        why: 'draft',
+      });
+      // Only a block the record binds is typed into.
+      expect(host.typeLine(exit)).toMatchObject({ outcome: 'withheld' });
+      stage.byHand(['send-key', '-b', block, 'backspace', 'backspace', 'backspace', 'backspace']);
+      stage.waitFor('the line cleared', block, (r) => lineOf(r) === '');
+
+      stage.cue('typed', 'working');
+      stage.waitFor('working', block, (r) => rootState(r) === 'working');
+      expect(host.typeLine({ ...exit, recorded: runs })).toEqual({
+        outcome: 'withheld',
+        reason: 'it reports itself working',
+        why: 'busy',
+      });
+      stage.cue('typed', 'idle');
+      stage.waitFor('idle', block, (r) => rootState(r) === 'idle');
+
+      expect(host.hold(block)).toBe(true);
+      expect(host.typeLine({ ...exit, recorded: runs })).toEqual({ outcome: 'typed' });
+      stage.waitFor('the run ends', block, ended);
+      // Held, the clean exit's window is kept for the run to come.
+      expect(host.find(session, runs)).toMatchObject({
+        windows: [{ window: block, dead: true, exitStatus: 0 }],
+      });
+      const window = (id: string) =>
+        (
+          JSON.parse(stage.byHand(['block', 'inspect', id, '--json'])) as {
+            block: { window_id: string };
+          }
+        ).block.window_id;
+      const before = window(block);
+
+      const again = host.relaunch({
+        window: block,
+        session,
+        tags: { session, epoch: LATER },
+        label: placing.label,
+        cwd: placing.cwd,
+        env: placing.env,
+        command: placing.command,
+        recorded: runs,
+      });
+      expect(again.window).not.toBe(block);
+      // The same server, in the same life: only the block is new.
+      expect(again.binding).toEqual({
+        block: again.window,
+        hostId: placed.binding?.hostId ?? '',
+        instanceId: placed.binding?.instanceId ?? '',
+      });
+      expect(window(again.window)).toBe(before);
+      const both: RecordedRuns = {
+        ...runs,
+        runs: [...runs.runs, { epoch: LATER, binding: again.binding }],
+      };
+      stage.waitFor('the new run', again.window, (r) => rootState(r) === 'idle');
+      expect(host.find(session, both)).toEqual({
+        outcome: 'answered',
+        windows: [
+          {
+            window: again.window,
+            groups: [{ name: placed.group, stamp: placing.group }],
+            tags: { session, epoch: LATER },
+            dead: false,
+          },
+        ],
+      });
+      expect(host.close(again.window, session, both)).toEqual({ outcome: 'closed' });
     },
   },
   {

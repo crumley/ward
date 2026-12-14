@@ -70,7 +70,7 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
-import { fullHost, type ProgramState, relaunching } from '../host/host.ts';
+import { fullHost, type ProgramState, restarting } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
@@ -4780,7 +4780,7 @@ async function cmdSessionRestart(
   // host lacks, rather than looked for where it is not
   // (design/0118-rex-host-first-slice/, design/0122-rex-host-seam-narrowed/).
   const kind = hostedBy((await findSession(root, id)).record);
-  if (kind !== undefined && relaunching(hostOf(kind)) === undefined) {
+  if (kind !== undefined && restarting(hostOf(kind)) === undefined) {
     throw new WardError(
       `not restarted: session ${id} runs in ${kind}, and restart is not built for runs ` +
         `hosted there yet — see where it stands: ward session show ${id}`,
@@ -4872,11 +4872,21 @@ async function cmdSessionRestartAll(
       });
   if (json) printJson(sessionRestartAllJson(plan, rows, go));
   else {
-    if (plan.notHosted > 0) {
+    const foreground = plan.notHosted - plan.otherHosts.length;
+    if (foreground > 0) {
       console.log(
         pc.dim(
-          `${plan.notHosted} open session${plan.notHosted === 1 ? ' was' : 's were'} not hosted — ` +
+          `${foreground} open session${foreground === 1 ? ' was' : 's were'} not hosted — ` +
             'restart cannot reach a run in a terminal it does not own',
+        ),
+      );
+    }
+    // The sweep covers its own host only (design/0128-rex-host-restart/).
+    for (const other of plan.otherHosts) {
+      console.log(
+        pc.dim(
+          `${other.id} runs in ${other.kind}, which the sweep does not cover — restart it by ` +
+            `itself: ward session restart ${other.id}`,
         ),
       );
     }

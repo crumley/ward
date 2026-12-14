@@ -1,0 +1,960 @@
+{
+  "scenario": "typing-and-relaunch",
+  "recordedWith": "rex 1.0.1 (api 31)",
+  "steps": [
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"host_id\":\"ID1\",\"instance_id\":\"ID2\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "new",
+        "ws-restart-f1-alpha",
+        "--window",
+        "f1 typed",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=typed-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/prompt.sh",
+        "<scratch>/cue-typed"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"initial_windows\":[{\"window_id\":\"window:WINDOW1\",\"block_ids\":[\"block:BLOCK1\"]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "send",
+        "-b",
+        "block:BLOCK1",
+        "--",
+        "half"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half\n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID1\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "send",
+        "-b",
+        "block:BLOCK1",
+        "--",
+        "/exit "
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half/exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "send-key",
+        "-b",
+        "block:BLOCK1",
+        "backspace",
+        "backspace",
+        "backspace",
+        "backspace",
+        "backspace",
+        "backspace"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ half      \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "send-key",
+        "-b",
+        "block:BLOCK1",
+        "backspace",
+        "backspace",
+        "backspace",
+        "backspace"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  stub status · esc to interrupt\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"working\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID1\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID1\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "send",
+        "-b",
+        "block:BLOCK1",
+        "--",
+        "/exit "
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ /exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "program_status"
+      ],
+      "exit": 0,
+      "stdout": "{\"records\":[{\"state\":\"idle\",\"updated_at\":\"<time>\",\"owner\":{\"pid\":\"PID1\",\"name\":\"bash\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "────────────────────────────────────────\n❯ /exit \n────────────────────────────────────────\n  stub status\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "send-key",
+        "-b",
+        "block:BLOCK1",
+        "enter"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":0},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":0},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "ls",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION5\",\"label\":\"ws-survey-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-restart-f1-alpha\"}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":{\"exit_code\":0},\"child\":null,\"foreground\":null}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "split",
+        "-b",
+        "block:BLOCK1",
+        "--focus=false",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=typed-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/prompt.sh",
+        "<scratch>/cue-typed"
+      ],
+      "exit": 0,
+      "stdout": "{\"anchor_id\":\"block:BLOCK1\",\"block_ids\":[\"block:BLOCK2\"],\"split_ids\":[\"split:ID3\"],\"revision\":2}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "close",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 3,
+      "stdout": "",
+      "stderr": "Error: block target \"block:BLOCK1\" not found\n"
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK2",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID2\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID2\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "ls",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION5\",\"label\":\"ws-survey-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-restart-f1-alpha\"}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}
