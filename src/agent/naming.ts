@@ -10,6 +10,7 @@
 // coordinator opened beside the first — each is brought up to date the next
 // time anything is placed in, or attached through, the workspace's hosts.
 import type {
+  FullHostKind,
   GroupIdentity,
   GroupNaming,
   Inventory,
@@ -18,12 +19,7 @@ import type {
   StandingView,
 } from '../host/host.ts';
 import { readDocument } from '../store/document.ts';
-import {
-  type HostedKind,
-  projectRecordType,
-  sessionScopeOf,
-  workspaceRecordType,
-} from '../store/types.ts';
+import { projectRecordType, sessionScopeOf, workspaceRecordType } from '../store/types.ts';
 import { taskRoom } from '../workspace/address.ts';
 import { identityOf } from '../workspace/floor-identity.ts';
 import { workspaceId } from '../workspace/identity.ts';
@@ -287,7 +283,7 @@ export async function refreshNames(
   root: string,
   host: SessionHost,
   workspace: string,
-  kind: HostedKind,
+  kind: FullHostKind,
   given?: Naming,
 ): Promise<Refreshed> {
   try {
@@ -494,7 +490,7 @@ export function standingViews(
 export async function refreshHosted(
   root: string,
   host: SessionHost,
-  kind: HostedKind,
+  kind: FullHostKind,
 ): Promise<Refreshed | undefined> {
   if (!host.check().usable) return undefined;
   let workspace: string;
@@ -525,7 +521,7 @@ export async function dressFloor(
   root: string,
   floor: number,
   host: SessionHost,
-  kind: HostedKind,
+  kind: FullHostKind,
 ): Promise<Dressed> {
   if (!host.check().usable) return { outcome: 'absent' };
   let workspace: string;

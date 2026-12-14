@@ -1,13 +1,16 @@
 // The slice whole, through the CLI, against a REAL Rex server
-// (design/0118-rex-host-first-slice/): with `agent.host: rex` in this
+// (design/0118-rex-host-first-slice/, with the record naming Rex since
+// design/0124-rex-host-in-the-record/): with `agent.host: rex` in this
 // machine's configuration, `ward session open --detach` places the run in a
-// Rex window and records no host on its event; `session show` and `status`
-// carry the run's own word as it changes; attach is refused, saying where to
-// watch it; and `session close` ends the window. The run is a stand-in that
+// Rex window and records `host: rex` and the run's binding on its event, in
+// the same store write; `session show` and `status` carry the run's own word
+// as it changes, and still find the run from the record once this machine's
+// Ward state is cleared; attach is refused, saying where to watch it; and
+// `session close` ends the window. The run is a stand-in that
 // reports through OSC 7501, so no harness or credential is involved. Skipped
 // where `rex` is not installed (CI); the private server is this file's own.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sessionMutationShape, statusShape } from '../../src/cli/schema.ts';
 import { applyGitTestEnv, callWardEnv, makeTempDir, NO_GH, removeDir } from '../helpers.ts';
@@ -25,12 +28,32 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(opened.stderr).toBe('');
     expect(opened.exitCode).toBe(0);
     const doc = sessionMutationShape.parse(JSON.parse(opened.stdout));
-    expect(doc.events?.[0]).toEqual({ event: 'opened', at: doc.openedAt });
     expect(doc.live).toMatchObject({ kind: 'rex', state: 'live', host: `ws-f0-workspace` });
     expect(doc.live?.join).toBeUndefined();
     const id = doc.id;
+    // The record names Rex, and keeps where the run stands: the block the run
+    // is known by, and the server it was placed on, in this server's life.
+    const who = JSON.parse(server?.runner().run(['whoami', '--json']).stdout ?? '{}') as {
+      host_id: string;
+      instance_id: string;
+    };
+    expect(doc.events?.[0]).toEqual({
+      event: 'opened',
+      at: doc.openedAt,
+      host: 'rex',
+      binding: { block: doc.live?.window ?? '', hostId: who.host_id, instanceId: who.instance_id },
+    });
+    expect(record(id)).toContain('host: rex');
+    expect(git(['status', '--porcelain'])).toBe('');
+    expect(git(['log', '-2', '--format=%s'])).toContain(`Record where session ${id} runs in rex`);
 
     expect((await programOf(id, 'idle')).live?.program).toMatchObject({ state: 'idle' });
+
+    // Nothing of the run is machine-local any more: with this machine's Ward
+    // state gone, the record alone finds it.
+    removeDir(join(scratch, 'state'));
+    expect((await programOf(id, 'idle')).live).toMatchObject({ kind: 'rex', state: 'live' });
+    expect(await statusRun()).toMatchObject({ kind: 'rex', state: 'live' });
     expect(await statusRun()).toMatchObject({
       kind: 'rex',
       state: 'live',
@@ -108,6 +131,20 @@ function ward(argv: string[]) {
     WARD_REX_BIN: REX ?? 'rex',
     WARD_REX_SERVER: server?.address ?? '',
   });
+}
+
+function git(argv: string[]): string {
+  return Bun.spawnSync(['git', ...argv], { cwd: ws, env: process.env })
+    .stdout.toString()
+    .trim();
+}
+
+/** The session's record, read as a file. */
+function record(id: string): string {
+  const path = Bun.spawnSync(['git', 'ls-files', `sessions/${id}.md`], { cwd: ws })
+    .stdout.toString()
+    .trim();
+  return readFileSync(join(ws, path), 'utf8');
 }
 
 function cue(what: string): void {

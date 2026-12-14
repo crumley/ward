@@ -4,7 +4,8 @@
 > and closed — with `agent.host: rex` in a machine's configuration and no change to any record
 > shape. Everything else a host does for Ward stays tmux's, and the seam now says so.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-10
+> **Status:** built — awaiting review · **Started:** 2026-12-10 · **Partly superseded:** where the
+> binding lives, and finding a run by its pid, by [0124](../0124-rex-host-in-the-record/README.md)
 
 [0117](../0117-hosts-beside-tmux/README.md) found that tmux cannot say whether the program in a
 window is busy, and that Rex can: it answers the Program Status Protocol's support query (OSC 7501),

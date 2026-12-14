@@ -1162,6 +1162,8 @@ export function sessionMutationJson(
             at: event.at,
             ...(event.cause === undefined ? {} : { cause: event.cause }),
             ...(event.host === undefined ? {} : { host: event.host }),
+            ...(event.binding === undefined ? {} : { binding: event.binding }),
+            ...(event.by === undefined ? {} : { by: event.by }),
             ...(event.task === undefined ? {} : { task: event.task }),
             ...(event.session === undefined ? {} : { session: event.session }),
             ...(event.handle === undefined ? {} : { handle: event.handle }),

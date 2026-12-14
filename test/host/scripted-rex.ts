@@ -21,9 +21,9 @@
 // which Rex it was recorded on (`recordedWith`), which is never compared.
 //
 // `WARD_RECORD_REX=1` on the live tier writes the transcripts instead.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RexReply, RexRunner, RunBinding } from '../../src/host/rex.ts';
+import type { RexReply, RexRunner } from '../../src/host/rex.ts';
 
 /** One exchange with Rex: a call the host made, and its answer. */
 export interface Step {
@@ -91,8 +91,17 @@ export function project(argv: readonly string[], stdout: string): string {
   }
   const [verb, sub] = argv;
   let kept: unknown = raw;
-  if (verb === 'whoami') kept = pick(raw, ['host_id', 'rex_version', 'api_revision']);
-  else if (verb === 'new') {
+  if (verb === 'whoami') {
+    kept = pick(raw, ['host_id', 'instance_id', 'rex_version', 'api_revision']);
+  } else if (verb === 'ls') {
+    kept = {
+      sessions: ((raw.sessions as Json[] | undefined) ?? []).map((session) =>
+        pick(session, ['session_id', 'label']),
+      ),
+    };
+  } else if (verb === 'block' && sub === 'inspect') {
+    kept = { session_id: raw.session_id, block: pick(raw.block, ['window_id']) };
+  } else if (verb === 'new') {
     kept = {
       session_id: raw.session_id,
       initial_windows: ((raw.initial_windows as Json[] | undefined) ?? []).map((w) =>
@@ -234,14 +243,4 @@ export function playbackRunner(
       };
     },
   };
-}
-
-/**
- * Leave a run's binding in a state directory, as the Rex host's `place`
- * writes it — for a case that starts from a run already placed.
- */
-export function writeRunBinding(state: string, binding: RunBinding): void {
-  const dir = join(state, 'rex', 'runs', encodeURIComponent(binding.session));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${encodeURIComponent(binding.epoch)}.json`), JSON.stringify(binding));
 }

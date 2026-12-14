@@ -17,9 +17,9 @@ import { resolve } from 'node:path';
 import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
-import type { SessionHost } from '../host/host.ts';
+import type { FullHostKind, SessionHost } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
-import type { HostedKind, SessionRecord } from '../store/types.ts';
+import type { SessionRecord } from '../store/types.ts';
 import { sessionScopeOf } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import { type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
@@ -65,7 +65,7 @@ export interface PlannedSession {
 export interface ResumePlan {
   /** This machine's name: a plan is an answer about one machine. */
   readonly machine: string;
-  readonly kind: HostedKind;
+  readonly kind: FullHostKind;
   /** The `--floor` narrowing, when one was asked for. */
   readonly floor?: number;
   /** In the order enacting takes them: the coordinator, then floor by floor. */
@@ -92,7 +92,7 @@ export interface PlanOptions {
  * ({@link DEFAULT_DETACHED_KIND}). A session recorded on another host is
  * counted as not hosted here, and resumed one at a time.
  */
-const KIND: HostedKind = DEFAULT_DETACHED_KIND;
+const KIND: FullHostKind = DEFAULT_DETACHED_KIND;
 
 /**
  * Read what a bulk resume would do, and do none of it. Refused when the

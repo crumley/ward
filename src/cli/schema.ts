@@ -17,8 +17,8 @@
 // the emission: optional fields are simply absent from `required`.
 import { z } from 'zod';
 import { WardError } from '../errors.ts';
-import { HOST_KINDS } from '../host/host.ts';
-import { hostedKindSchema, workStateSchema } from '../store/types.ts';
+import { FULL_HOST_KINDS, HOST_KINDS } from '../host/host.ts';
+import { hostedKindSchema, rexBindingSchema, workStateSchema } from '../store/types.ts';
 import { FLOOR_COLORS } from '../theme/palette.ts';
 
 /** A floor color, by its name in the palette (design/0060-floor-identity/). */
@@ -1643,6 +1643,10 @@ export const sessionMutationShape = z.strictObject({
         handle: z.string().optional(),
         /** The detached host a launch was placed in (0031); absent for a foreground run. */
         host: hostedKindSchema.optional(),
+        /** Where a Rex-hosted launch stands (0124): its block, the server's host and instance ids. */
+        binding: rexBindingSchema.strict().optional(),
+        /** On a `resumed` event the host brought back itself (0121, adoption): `host`. */
+        by: z.literal('host').optional(),
       }),
     )
     .optional(),
@@ -1730,7 +1734,7 @@ export const sessionResumeAllShape = z.strictObject({
   machine: z.string(),
   /** False for the plan alone — nothing was started; true when `--go` enacted it. */
   enacted: z.boolean(),
-  kind: hostedKindSchema,
+  kind: z.enum(FULL_HOST_KINDS),
   /** The `--floor` narrowing, when one was given. */
   floor: z.number().int().nonnegative().optional(),
   sessions: z.array(
@@ -1850,7 +1854,7 @@ export const sessionRestartOneShape = restartRowShape;
 export const sessionRestartAllShape = z.strictObject({
   machine: z.string(),
   enacted: z.boolean(),
-  kind: hostedKindSchema,
+  kind: z.enum(FULL_HOST_KINDS),
   floor: z.number().int().nonnegative().optional(),
   /** Whether the sweep was planned on the operator's word that the runs are idle (`--assume-idle`). */
   assumeIdle: z.boolean(),

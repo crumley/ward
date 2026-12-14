@@ -1,10 +1,14 @@
-// The Ward side of a Rex-hosted run (design/0118-rex-host-first-slice/),
-// against stand-in hosts: a launch Rex hosts records no `host` on its event
-// and is known by the binding this machine keeps; every read of it goes to the
-// Rex host, never to a tmux host a caller happened to hold; the run's own word
-// is asked only while it runs; and a placement-only host is never asked to
-// rename, and offers where to watch rather than a command to join.
+// The Ward side of a Rex-hosted run (design/0118-rex-host-first-slice/, with
+// the record naming Rex since design/0124-rex-host-in-the-record/), against
+// stand-in hosts: a launch Rex hosts names `rex` on its event and is completed
+// with the run's binding in the same store write; the record is what every
+// read hands the Rex host, so nothing machine-local is needed to find the run;
+// every read of it goes to the Rex host, never to a tmux host a caller happened
+// to hold; below format level 10 nothing is placed in Rex, with the upgrade as
+// the remedy; the run's own word is asked only while it runs; and a
+// placement-only host is never asked to rename, and offers where to watch.
 import { afterAll, beforeEach, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   chooseHost,
@@ -12,7 +16,8 @@ import {
   latestLaunch,
   liveStateOf,
   placeLaunch,
-  recordedHost,
+  REX_FORMAT_LEVEL,
+  recordedRuns,
   teardownSession,
 } from '../../src/agent/host.ts';
 import {
@@ -29,39 +34,74 @@ import {
   type PlacementHost,
   type PlaceRequest,
   type ProgramState,
+  type RecordedRuns,
 } from '../../src/host/host.ts';
-import type { SessionRecord } from '../../src/store/types.ts';
+import { FORMAT_LEVELS, levelNeededBy } from '../../src/store/format.ts';
+import type { RexBinding, SessionRecord } from '../../src/store/types.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
 import {
+  keepBinding,
   type OpenSessionListing,
   openWorkspaceSession,
   readAllSessions,
 } from '../../src/workspace/sessions.ts';
 import { applyGitTestEnv, makeTempDir, removeDir } from '../helpers.ts';
-import { writeRunBinding } from '../host/scripted-rex.ts';
 import { preparedWorkspace } from '../prepared.ts';
 import { fakeHost } from './fake-host.ts';
 
 const EPOCH = '2026-12-10T12:00:00.000Z';
+const LATER = '2026-12-10T13:00:00.000Z';
+const BINDING: RexBinding = { block: 'block:B1', hostId: 'host-1', instanceId: 'instance-1' };
 
-test.each<[string, SessionRecord, boolean, HostKind | undefined]>([
-  ['a tmux launch says so on its event', record({ host: 'tmux' }), false, 'tmux'],
-  ['a launch with no host and no binding ran in the foreground', record({}), false, undefined],
-  ['a launch this machine bound in Rex is Rex-hosted', record({}), true, 'rex'],
+test.each<[string, SessionRecord, HostKind | undefined]>([
+  ['a tmux launch says so on its event', record({ host: 'tmux' }), 'tmux'],
+  ['a Rex launch says so on its event', record({ host: 'rex', binding: BINDING }), 'rex'],
+  ['a launch with no host ran in the foreground', record({}), undefined],
   [
-    "a binding for an earlier launch says nothing of the latest one's",
-    record({}, [{ event: 'resumed', at: '2026-12-10T13:00:00.000Z' }]),
-    true,
+    "an earlier Rex launch says nothing of the latest one's",
+    record({ host: 'rex', binding: BINDING }, [{ event: 'resumed', at: LATER }]),
     undefined,
   ],
-])('where a launch was hosted: %s', (_, session, bound, expected) => {
-  if (bound) bind(session.id, EPOCH);
-  expect(hostedBy(session, env())).toBe(expected);
+])('where a launch was hosted: %s', (_, session, expected) => {
+  expect(hostedBy(session)).toBe(expected);
 });
 
-test('only tmux is written on a launch event: Rex never reaches the record', () => {
-  expect(recordedHost('tmux')).toBe('tmux');
-  expect(recordedHost('rex')).toBeUndefined();
+test('a binding the first slice kept in this machine’s state is not read: the record is the one home', () => {
+  // Design 0118 named a Rex run only in WARD_STATE_DIR/rex/runs/<session>/<epoch>.json.
+  const session = record({});
+  const dir = join(state, 'rex', 'runs', encodeURIComponent(session.id));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${encodeURIComponent(EPOCH)}.json`), '{"type":"ward-rex-run"}');
+  expect(hostedBy(session)).toBeUndefined();
+});
+
+test('the record hands the host every Rex launch it bound, by its epoch', () => {
+  const second = { ...BINDING, block: 'block:B2', instanceId: 'instance-2' };
+  const session = record({ host: 'rex', binding: BINDING }, [
+    { event: 'resumed', at: LATER, host: 'rex', binding: second },
+  ]);
+  expect(recordedRuns(session, 'ws-x', 3)).toEqual({
+    group: { workspace: 'ws-x', floor: 3 },
+    runs: [
+      { epoch: EPOCH, binding: BINDING },
+      { epoch: LATER, binding: second },
+    ],
+  });
+  expect(recordedRuns(record({ host: 'tmux' }), 'ws-x', 0).runs).toEqual([]);
+});
+
+test.each<[string, NonNullable<SessionRecord['events']>]>([
+  ['a launch that names Rex', [{ event: 'opened', at: EPOCH, host: 'rex' }]],
+  ['a launch that keeps a binding', [{ event: 'opened', at: EPOCH, binding: BINDING }]],
+  ['a run the host brought back', [{ event: 'resumed', at: LATER, by: 'host' }]],
+])('%s needs the Rex format level', (_, events) => {
+  expect(levelNeededBy('session', { events })).toBe(REX_FORMAT_LEVEL);
+  expect(FORMAT_LEVELS.find((entry) => entry.level === REX_FORMAT_LEVEL)?.entry).toBe(
+    '0124-rex-host-in-the-record',
+  );
+  expect(levelNeededBy('session', { events: [{ event: 'opened', at: EPOCH, host: 'tmux' }] })).toBe(
+    0,
+  );
 });
 
 test('rex is a machine’s choice: its configuration takes it, the workspace record never does', () => {
@@ -75,6 +115,26 @@ test('a configured rex host is chosen, and offers placement only', async () => {
   const choice = await chooseHost(ws, undefined, configured, env(), rex().host);
   expect(choice.kind).toBe('rex');
   if (choice.kind !== 'foreground') expect(fullHost(choice.host)).toBeUndefined();
+});
+
+test.each<[string, 'detach' | undefined]>([
+  ['configured: the run starts in the foreground, saying why and the remedy', undefined],
+  ['asked for with --detach: refused, with the remedy', 'detach'],
+])('below the Rex format level nothing is placed in Rex — %s', async (_, flag) => {
+  lowerFormat(REX_FORMAT_LEVEL - 1);
+  const configured: Resolved<AgentHost> = { provenance: 'global', value: 'rex' };
+  const stub = rex();
+  const remedy =
+    `needs workspace format ${REX_FORMAT_LEVEL}, and this workspace is at format ` +
+    `${REX_FORMAT_LEVEL - 1} — raise it with: ward workspace upgrade`;
+  if (flag === 'detach') {
+    await expect(chooseHost(ws, flag, configured, env(), stub.host)).rejects.toThrow(remedy);
+  } else {
+    const choice = await chooseHost(ws, flag, configured, env(), stub.host);
+    expect(choice.kind).toBe('foreground');
+    if (choice.kind === 'foreground') expect(choice.notice).toContain(remedy);
+  }
+  expect(stub.placed).toEqual([]);
 });
 
 test('a Rex-hosted run is read from Rex, never from a tmux host the caller holds', async () => {
@@ -91,20 +151,19 @@ test.each<[string, boolean, ProgramState | undefined]>([
   ['an ended run is not asked', true, undefined],
 ])('%s', async (_, dead, expected) => {
   const listing = await rexLaunch();
-  const stub = rex({
-    listing,
-    workspace: await workspaceId(ws),
-    dead,
-    program: { outcome: 'reported', state: 'working' },
-  });
+  const stub = rex({ dead, program: { outcome: 'reported', state: 'working' } });
   const live = await liveStateOf(ws, listing, env(), stub.host);
   expect(live?.state).toBe(dead ? 'exited' : 'live');
   expect(live?.program).toEqual(expected);
   expect(stub.asked).toBe(dead ? 0 : 1);
+  // What the host was handed is the record's own binding, nothing machine-local.
+  expect(stub.handed[0]).toEqual(recordedRuns(listing.record, await workspaceId(ws), 0));
 });
 
-test('placing in a placement-only host asks no rename, and says where to watch', async () => {
-  const listing = await rexLaunch();
+test('placing in Rex completes the launch event with its binding, committed', async () => {
+  await openWorkspaceSession(ws, 'rex run', { handle: 'claude:r', host: 'rex' });
+  const [listing] = await readAllSessions(ws);
+  if (listing === undefined) throw new Error('no session');
   const stub = rex();
   const placed = await placeLaunch(
     ws,
@@ -116,14 +175,25 @@ test('placing in a placement-only host asks no rename, and says where to watch',
   expect(placed.join).toBeUndefined();
   expect(placed.watch).toBe("in the Rex app, session 'grp'");
   expect(stub.placed[0]?.env).toEqual({ WARD_AGENT: listing.record.id });
+  expect(latestLaunch(placed.listing?.record ?? listing.record)).toMatchObject({
+    event: 'opened',
+    host: 'rex',
+    binding: BINDING,
+  });
+  const [reread] = await readAllSessions(ws);
+  expect(latestLaunch(reread?.record ?? listing.record)?.binding).toEqual(BINDING);
+  expect(git(['log', '-1', '--format=%s'])).toContain(
+    `Record where session ${listing.record.id} runs in rex`,
+  );
+  expect(git(['status', '--porcelain'])).toBe('');
 });
 
-test('closing a Rex-hosted session ends its window through Rex', async () => {
+test('closing a Rex-hosted session ends its window through Rex, by the record', async () => {
   const listing = await rexLaunch();
-  const stub = rex({ listing, workspace: await workspaceId(ws) });
+  const stub = rex();
   const teardown = await teardownSession(ws, listing, env(), stub.host);
-  expect(teardown).toMatchObject({ kind: 'rex', outcome: 'closed', window: 'window:W1' });
-  expect(stub.closed).toEqual(['window:W1']);
+  expect(teardown).toMatchObject({ kind: 'rex', outcome: 'closed', window: BINDING.block });
+  expect(stub.closed).toEqual([BINDING.block]);
 });
 
 // -- below the cases --------------------------------------------------------------
@@ -149,24 +219,19 @@ function env(): Record<string, string> {
   return { WARD_STATE_DIR: state };
 }
 
-function bind(session: string, epoch: string, workspace = 'ws-x'): void {
-  writeRunBinding(state, {
-    type: 'ward-rex-run',
-    workspace,
-    floor: 0,
-    session,
-    epoch,
-    server: 'host-1',
-    rexSession: 'session:S1',
-    group: 'grp',
-    window: 'window:W1',
-    block: 'block:B1',
-    pid: 42,
-  });
+function git(argv: string[]): string {
+  return Bun.spawnSync(['git', ...argv], { cwd: ws, env: process.env })
+    .stdout.toString()
+    .trim();
+}
+
+function lowerFormat(level: number): void {
+  const file = join(ws, 'workspace.md');
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/^format: \d+$/m, `format: ${level}`));
 }
 
 function record(
-  opened: { host?: 'tmux' },
+  opened: { host?: HostKind; binding?: RexBinding },
   later: NonNullable<SessionRecord['events']> = [],
 ): SessionRecord {
   return {
@@ -181,33 +246,27 @@ function record(
   };
 }
 
-/** An open workspace session, launched with no host on its event and bound in Rex here. */
+/** An open workspace session whose launch event names Rex and keeps its binding. */
 async function rexLaunch(): Promise<OpenSessionListing> {
-  await openWorkspaceSession(ws, 'rex run', { handle: 'claude:r' });
+  await openWorkspaceSession(ws, 'rex run', { handle: 'claude:r', host: 'rex' });
   const [listing] = await readAllSessions(ws);
   if (listing === undefined) throw new Error('no session');
-  const at = latestLaunch(listing.record)?.at ?? '';
-  bind(listing.record.id, at, await workspaceId(ws));
-  return listing;
+  return keepBinding(ws, listing, BINDING);
 }
 
-/** A Rex-like placement host: one window for the bound run, its word, and what it was asked. */
-function rex(
-  options: {
-    listing?: OpenSessionListing;
-    workspace?: string;
-    dead?: boolean;
-    program?: ProgramState;
-  } = {},
-) {
-  const epoch =
-    options.listing === undefined ? '' : (latestLaunch(options.listing.record)?.at ?? '');
+/**
+ * A Rex-like placement host: it finds the runs the record hands it, and
+ * nothing else; its word, and what it was asked and handed.
+ */
+function rex(options: { dead?: boolean; program?: ProgramState } = {}) {
   const placed: PlaceRequest[] = [];
   const closed: string[] = [];
+  const handed: RecordedRuns[] = [];
   let asked = 0;
   const stub = {
     placed,
     closed,
+    handed,
     get asked() {
       return asked;
     },
@@ -217,23 +276,26 @@ function rex(
       prepare: () => {},
       place(request: PlaceRequest) {
         placed.push(request);
-        return { group: 'grp', window: 'window:W1', createdGroup: true };
+        return { group: 'grp', window: BINDING.block, createdGroup: true, binding: BINDING };
       },
-      find(session: string): FindResult {
+      find(session: string, recorded?: RecordedRuns): FindResult {
+        if (recorded === undefined) return { outcome: 'answered', windows: [] };
+        handed.push(recorded);
         return {
           outcome: 'answered',
-          windows: [
-            {
-              window: 'window:W1',
-              groups: [{ name: 'grp', stamp: { workspace: options.workspace ?? '', floor: 0 } }],
-              tags: { session, epoch },
-              dead: options.dead === true,
-              ...(options.dead === true ? { exitStatus: 3 } : {}),
-            },
-          ],
+          windows: recorded.runs.map((run) => ({
+            window: run.binding.block,
+            groups: [{ name: 'grp', stamp: recorded.group }],
+            tags: { session, epoch: run.epoch },
+            dead: options.dead === true,
+            ...(options.dead === true ? { exitStatus: 3 } : {}),
+          })),
         };
       },
-      close(window: string) {
+      close(window: string, _session: string, recorded?: RecordedRuns) {
+        if (!recorded?.runs.some((run) => run.binding.block === window)) {
+          return { outcome: 'refused' as const, reason: 'not bound' };
+        }
         closed.push(window);
         return { outcome: 'closed' as const };
       },

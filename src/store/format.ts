@@ -193,6 +193,25 @@ export const FORMAT_LEVELS: readonly FormatLevel[] = [
       type === 'project' &&
       (data as { cadence?: { dream?: unknown } }).cadence?.dream !== undefined,
   },
+  {
+    level: 10,
+    entry: '0124-rex-host-in-the-record',
+    introduces:
+      'a run hosted in Rex, named on its launch event (`host: rex`) with where it stands — ' +
+      "the block, the server's host id and instance id (`binding`) — and a `resumed` event " +
+      'the host itself brought back (`by: host`)',
+    older:
+      'a ward that reads only format 9 refuses this workspace until it is updated; a ward from ' +
+      'before the guard (design 0066) is not stopped, and fails on a Rex-hosted session record ' +
+      'wherever it lists sessions — update ward on every machine that shares this workspace',
+    needs: (type, data) =>
+      type === 'session' &&
+      (
+        (data as { events?: { host?: unknown; binding?: unknown; by?: unknown }[] }).events ?? []
+      ).some(
+        (event) => event.host === 'rex' || event.binding !== undefined || event.by !== undefined,
+      ),
+  },
 ];
 
 /** The highest level this Ward reads and writes. */

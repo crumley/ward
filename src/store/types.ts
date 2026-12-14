@@ -504,10 +504,32 @@ export type SessionScope = z.infer<typeof sessionScopeSchema>;
 /**
  * The detached hosts a launch can be placed in (design/0031-detached-session-hosting/):
  * the `agent.host` values other than the foreground baseline. A new host is a
- * new value here and an implementation under src/host/.
+ * new value here and an implementation under src/host/. `rex`
+ * (design/0124-rex-host-in-the-record/) arrived at format level 10: an older
+ * Ward's enum is `tmux` alone, so a launch event naming Rex is one it cannot
+ * parse.
  */
-export const hostedKindSchema = z.enum(['tmux']);
+export const hostedKindSchema = z.enum(['tmux', 'rex']);
 export type HostedKind = z.infer<typeof hostedKindSchema>;
+
+/**
+ * What the record keeps of a run Rex holds (design/0124-rex-host-in-the-record/),
+ * on the launch event that placed it: Rex windows carry no tags, so the record
+ * itself is the tag. `block` is the terminal block the run was started in, a
+ * UUIDv7 Rex never reissues and keeps across its own restart; `hostId` is the
+ * server's `host_id`, which also survives a restart and tells two servers on
+ * one machine apart; `instanceId` is the server's `instance_id` when the run
+ * was placed, which changes at every server start, so a block found under
+ * another instance holds something the host brought back, not the run Ward
+ * placed. Launch provenance, like `host`: whether the run is live is read from
+ * Rex at read time, never stored.
+ */
+export const rexBindingSchema = z.object({
+  block: z.string().min(1),
+  hostId: z.string().min(1),
+  instanceId: z.string().min(1),
+});
+export type RexBinding = z.infer<typeof rexBindingSchema>;
 
 /**
  * One lifecycle event on a session (intent/01-concepts/02-sessions-and-lifecycle.md,
@@ -582,6 +604,22 @@ export const sessionEventSchema = z.object({
    * launch is the one whose `at` is the hosted window's epoch.
    */
   host: hostedKindSchema.optional(),
+  /**
+   * Where a Rex-hosted launch stands (design/0124-rex-host-in-the-record/):
+   * written on the `opened` or `resumed` event that names `host: rex`, by the
+   * same store write, once the run is placed. Absent on a tmux launch, whose
+   * window carries its own tags, and on a Rex launch whose placement failed.
+   */
+  binding: rexBindingSchema.optional(),
+  /**
+   * Who brought the run back, on a `resumed` event: `host` when the host
+   * restored the recorded run itself after its own restart, and Ward adopted
+   * it rather than starting a second one (design/0121-rex-host-replanned/,
+   * Adoption). Such an event carries the same block and the server's new
+   * instance. Absent on every resume Ward started. Nothing writes it yet:
+   * the shape is in place so the record does not widen again for adoption.
+   */
+  by: z.literal('host').optional(),
 });
 export type SessionEvent = z.infer<typeof sessionEventSchema>;
 

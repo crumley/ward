@@ -18,13 +18,14 @@
 import pkg from '../../package.json' with { type: 'json' };
 import { runIdentityVars } from '../harness/index.ts';
 import {
+  type FullHostKind,
   type InventoryGroup,
   type InventoryWindow,
   remedy,
   type SessionHost,
 } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
-import type { HostedKind, SessionRecord } from '../store/types.ts';
+import type { SessionRecord } from '../store/types.ts';
 import type { Finding } from '../workspace/doctor.ts';
 import { readProjects, renumberedFloors } from '../workspace/projects.ts';
 import { type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
@@ -55,7 +56,7 @@ export async function hostFindings(
   given?: SessionHost,
 ): Promise<Finding[]> {
   // The host doctor takes inventory of: the one whole-workspace passes use.
-  const kind: HostedKind = DEFAULT_DETACHED_KIND;
+  const kind: FullHostKind = DEFAULT_DETACHED_KIND;
   const host = given ?? hostOf(kind, env);
   const check = host.check();
   const wanted = configured.provenance !== 'absent' && configured.value === kind;
@@ -125,7 +126,7 @@ function inventoryFindings(
   host: SessionHost,
   workspace: string,
   sessions: readonly OpenSessionListing[],
-  kind: HostedKind,
+  kind: FullHostKind,
   renumbered: ReadonlyMap<number, number>,
 ): Finding[] {
   const inventory = host.inventory();
@@ -413,7 +414,7 @@ function hostShapeFindings(
  * and `wsa N` opens one — the remedy is right only because no session there
  * could be the attending. Per machine, as an attending is.
  */
-function attendingFindings(sessions: readonly OpenSessionListing[], kind: HostedKind): Finding[] {
+function attendingFindings(sessions: readonly OpenSessionListing[], kind: FullHostKind): Finding[] {
   const lacking = new Map<number, string[]>();
   for (const listing of sessions) {
     const { record } = listing;
@@ -441,7 +442,7 @@ function attendingFindings(sessions: readonly OpenSessionListing[], kind: Hosted
 function unexplained(
   record: SessionRecord | undefined,
   window: InventoryWindow,
-  kind: HostedKind,
+  kind: FullHostKind,
 ): string | undefined {
   if (record === undefined) return 'no record of that session here';
   if (record.state !== 'open') return 'its session is closed';

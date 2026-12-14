@@ -11,8 +11,10 @@
 // - the pure readings the host decides on: whose report is believed, and how
 //   an ended run is told.
 import { afterEach, describe, expect, test } from 'bun:test';
+import type { RecordedRuns } from '../../src/host/host.ts';
 import {
   believedState,
+  blockInspectArgv,
   closeWindowArgv,
   exitOf,
   MINIMUM_API_REVISION,
@@ -20,11 +22,10 @@ import {
   processArgv,
   type RexReply,
   type RexRunner,
-  type RunBinding,
-  rexBound,
   rexHost,
   whoamiArgv,
 } from '../../src/host/rex.ts';
+import type { RexBinding } from '../../src/store/types.ts';
 import { makeTempDir, removeDir } from '../helpers.ts';
 import { type RexStage, SCENARIOS } from './rex-scenarios.ts';
 import {
@@ -33,7 +34,6 @@ import {
   readTranscript,
   SCRATCH,
   transcriptNames,
-  writeRunBinding,
 } from './scripted-rex.ts';
 
 describe('every scenario, played back from its transcript', () => {
@@ -74,9 +74,25 @@ describe('every scenario, played back from its transcript', () => {
 const SESSION = 'f1-1@test';
 const EPOCH = '2026-12-10T12:00:00.000Z';
 const HOST_ID = 'host-here';
+const INSTANCE = 'instance-now';
 const BLOCK = 'block:B1';
 const WINDOW = 'window:W1';
-const WHO = { host_id: HOST_ID, rex_version: '1.0.1', api_revision: MINIMUM_API_REVISION };
+const WHO = {
+  host_id: HOST_ID,
+  instance_id: INSTANCE,
+  rex_version: '1.0.1',
+  api_revision: MINIMUM_API_REVISION,
+};
+
+/** What the record would hand the host for one launch, with its binding as given. */
+function recordOf(over: Partial<RexBinding> = {}): RecordedRuns {
+  return {
+    group: { workspace: 'ws-1', floor: 1 },
+    runs: [
+      { epoch: EPOCH, binding: { block: BLOCK, hostId: HOST_ID, instanceId: INSTANCE, ...over } },
+    ],
+  };
+}
 
 describe('faults', () => {
   test.each<[string, number, boolean]>([
@@ -98,90 +114,88 @@ describe('faults', () => {
     rexHost({}, { runner: scripted([]) }).prepare();
   });
 
+  test('a session the record binds no Rex run for asks Rex nothing', () => {
+    const host = rexHost({}, { runner: scripted([]) });
+    expect(host.find(SESSION)).toEqual({ outcome: 'answered', windows: [] });
+    expect(host.find(SESSION, { ...recordOf(), runs: [] })).toEqual({
+      outcome: 'answered',
+      windows: [],
+    });
+    expect(host.close(BLOCK, SESSION).outcome).toBe('refused');
+    expect(host.programState?.(BLOCK, SESSION)?.outcome).toBe('unreported');
+  });
+
   test('a call that times out is could-not-determine, never absence', () => {
-    const state = withBinding({ pid: 42 });
-    const host = rexHost({}, { runner: scripted([[whoamiArgv(), timedOut()]]), stateDir: state });
-    expect(host.find(SESSION)).toEqual({
+    const host = rexHost({}, { runner: scripted([[whoamiArgv(), timedOut()]]) });
+    expect(host.find(SESSION, recordOf())).toEqual({
       outcome: 'unknown',
       reason: 'rex did not answer in 5000ms',
     });
   });
 
   test('a run placed on another server is not looked for here', () => {
-    const state = withBinding({ pid: 42, server: 'host-elsewhere' });
-    const host = rexHost({}, { runner: scripted([[whoamiArgv(), ok(WHO)]]), stateDir: state });
-    const found = host.find(SESSION);
+    const host = rexHost({}, { runner: scripted([[whoamiArgv(), ok(WHO)]]) });
+    const found = host.find(SESSION, recordOf({ hostId: 'host-elsewhere' }));
     expect(found.outcome).toBe('unknown');
     if (found.outcome === 'unknown') expect(found.reason).toContain('another Rex server');
   });
 
-  test('a login shell Rex restored into the run’s block is not the run: no window, and never ended', () => {
-    const shell = ok({
-      last_exit: null,
-      child: { pid: 77, name: 'zsh' },
-      foreground: { pid: 77, name: 'zsh' },
-    });
-    const state = withBinding({ pid: 42 });
-    const host = rexHost(
-      {},
-      {
-        runner: scripted([
-          [whoamiArgv(), ok(WHO)],
-          [processArgv(BLOCK), shell],
-          [processArgv(BLOCK), shell],
-        ]),
-        stateDir: state,
-      },
-    );
-    expect(host.find(SESSION)).toEqual({ outcome: 'answered', windows: [] });
-    const closed = host.close(WINDOW, SESSION);
+  test('after a restart of the server, the block holds what Rex brought back: not the run, never ended', () => {
+    const host = rexHost({}, { runner: scripted([[whoamiArgv(), ok(WHO)]]) });
+    const before = recordOf({ instanceId: 'instance-before' });
+    // No block is asked about: the instance alone says the block is not the run.
+    expect(host.find(SESSION, before)).toEqual({ outcome: 'answered', windows: [] });
+    const closed = host.close(BLOCK, SESSION, before);
     expect(closed.outcome).toBe('refused');
-    if (closed.outcome === 'refused')
-      expect(closed.reason).toContain('now holds another process (zsh, pid 77)');
+    if (closed.outcome === 'refused') {
+      expect(closed.reason).toContain('has been through a restart of the Rex server');
+    }
+    expect(host.programState?.(BLOCK, SESSION, before)).toEqual({
+      outcome: 'unreported',
+      reason: 'the window no longer holds the run',
+    });
   });
 
-  test('a block Rex no longer holds is closed already, and its binding is forgotten', () => {
-    const state = withBinding({ pid: 42 });
+  test('a block Rex no longer holds is closed already', () => {
     const gone = {
       exitCode: 3,
       stdout: '',
       stderr: `Error: block target "${BLOCK}" not found`,
       timedOut: false,
     };
-    const host = rexHost({}, { runner: scripted([[processArgv(BLOCK), gone]]), stateDir: state });
-    expect(host.close(WINDOW, SESSION)).toEqual({ outcome: 'absent' });
-    expect(rexBound(SESSION, EPOCH, { WARD_STATE_DIR: state })).toBe(false);
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [blockInspectArgv(BLOCK), gone],
+        ]),
+      },
+    );
+    expect(host.close(BLOCK, SESSION, recordOf())).toEqual({ outcome: 'absent' });
   });
 
-  test('a close Rex could not carry out leaves the binding, and says why', () => {
-    const state = withBinding({ pid: 42 });
-    const live = ok({
-      last_exit: null,
-      child: { pid: 42, name: 'claude' },
-      foreground: { pid: 42, name: 'claude' },
-    });
+  test('a close Rex could not carry out says why', () => {
     const failed = { exitCode: 1, stdout: '', stderr: 'Error: permission denied', timedOut: false };
     const host = rexHost(
       {},
       {
         runner: scripted([
-          [processArgv(BLOCK), live],
+          [whoamiArgv(), ok(WHO)],
+          [blockInspectArgv(BLOCK), ok({ session_id: 'session:S1', block: { window_id: WINDOW } })],
           [closeWindowArgv('session:S1', WINDOW), failed],
         ]),
-        stateDir: state,
       },
     );
-    expect(host.close(WINDOW, SESSION)).toEqual({
+    expect(host.close(BLOCK, SESSION, recordOf())).toEqual({
       outcome: 'unknown',
       reason: 'permission denied',
     });
-    expect(rexBound(SESSION, EPOCH, { WARD_STATE_DIR: state })).toBe(true);
   });
 });
 
 // -- the pure readings ------------------------------------------------------------
 
-const RUN = { pid: 42 } as const;
 const proc = (child: number, foreground: [number, string] = [child, 'claude'], exited?: number) =>
   parseProcess(
     JSON.stringify({
@@ -240,17 +254,8 @@ test.each<[string, ReturnType<typeof parseProcess>, string, object]>([
         'the report kept (idle) was made by claude (pid 42), and sleep (pid 43) runs there now',
     },
   ],
-  [
-    'the block holds another process',
-    proc(77),
-    records(root('idle', [77, 'claude'])),
-    {
-      outcome: 'unreported',
-      reason: 'the window no longer holds the run',
-    },
-  ],
 ])('whose report is believed: %s', (_, process, status, expected) => {
-  expect(believedState(RUN, process, status)).toMatchObject(expected);
+  expect(believedState(process, status)).toMatchObject(expected);
 });
 
 test.each<[string, { code: number; error?: string }, object]>([
@@ -291,26 +296,6 @@ function temp(): string {
   const dir = makeTempDir();
   temps.push(dir);
   return dir;
-}
-
-/** A state directory holding one run's binding, as `place` would have written it. */
-function withBinding(over: Partial<RunBinding>): string {
-  const state = temp();
-  writeRunBinding(state, {
-    type: 'ward-rex-run',
-    workspace: 'ws-1',
-    floor: 1,
-    session: SESSION,
-    epoch: EPOCH,
-    server: HOST_ID,
-    rexSession: 'session:S1',
-    group: 'ws-f1-alpha',
-    window: WINDOW,
-    block: BLOCK,
-    ...over,
-  });
-  expect(rexBound(SESSION, EPOCH, { WARD_STATE_DIR: state })).toBe(true);
-  return state;
 }
 
 function ok(body: object): RexReply {

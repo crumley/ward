@@ -8,7 +8,7 @@
         "--json"
       ],
       "exit": 0,
-      "stdout": "{\"host_id\":\"ID1\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stdout": "{\"host_id\":\"ID1\",\"instance_id\":\"ID2\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
       "stderr": ""
     },
     {
@@ -36,18 +36,6 @@
     },
     {
       "argv": [
-        "block",
-        "call",
-        "-b",
-        "block:BLOCK1",
-        "process"
-      ],
-      "exit": 0,
-      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
-      "stderr": ""
-    },
-    {
-      "argv": [
         "whoami",
         "--json"
       ],
@@ -67,13 +55,12 @@
     {
       "argv": [
         "block",
-        "call",
-        "-b",
+        "inspect",
         "block:BLOCK1",
-        "process"
+        "--json"
       ],
       "exit": 0,
-      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
       "stderr": ""
     },
     {

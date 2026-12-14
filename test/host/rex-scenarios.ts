@@ -6,14 +6,14 @@
 // calls. Waiting for a run to reach a state is `stage.waitFor`, whose reads
 // are not recorded — played back, the answers that follow already show it.
 import { expect } from 'bun:test';
-import type { PlacementHost, PlaceRequest } from '../../src/host/host.ts';
+import type { Placement, PlacementHost, PlaceRequest, RecordedRuns } from '../../src/host/host.ts';
 
 export interface RexStage {
   /** Whether a real Rex server is behind this run. */
   readonly live: boolean;
   /** The scenario's scratch directory — `<scratch>` when played back. */
   readonly scratch: string;
-  /** The Rex host on the stage's server, keeping its bindings in the stage's state. */
+  /** The Rex host on the stage's server, keeping its floor groups in the stage's state. */
   host(): PlacementHost;
   /** The same host, pointed at a server that is not running. */
   hostWithoutServer(): PlacementHost;
@@ -23,7 +23,7 @@ export interface RexStage {
    * Wait, on a real server only, until `done` holds for the run's block —
    * read with unrecorded calls. Played back, it returns at once.
    */
-  waitFor(what: string, run: string, session: string, done: (read: Peek) => boolean): void;
+  waitFor(what: string, block: string, done: (read: Peek) => boolean): void;
 }
 
 /** Unrecorded reads of one run's block, for a wait. */
@@ -73,6 +73,16 @@ export function request(stage: RexStage, workspace: string, run: string): PlaceR
   };
 }
 
+/**
+ * What the session's record would say of one placement
+ * (design/0124-rex-host-in-the-record/): the binding the host handed back, on
+ * the launch that placed it — what every read of the run is given.
+ */
+export function recorded(placing: PlaceRequest, placed: Placement): RecordedRuns {
+  if (placed.binding === undefined) throw new Error('the Rex host handed back no binding');
+  return { group: placing.group, runs: [{ epoch: placing.tags.epoch, binding: placed.binding }] };
+}
+
 const rootState = (read: Peek): string | undefined =>
   (JSON.parse(read.program()) as { records: { id?: string; state: string }[] }).records.find(
     (record) => record.id === undefined,
@@ -99,17 +109,20 @@ export const SCENARIOS: readonly RexScenario[] = [
       const first = request(stage, 'ws-place', 'one');
       const placed = host.place(first);
       expect(placed).toMatchObject({ group: 'ws-place-f1-alpha', createdGroup: true });
-      stage.waitFor(
-        'the run reports idle',
-        'one',
-        first.tags.session,
-        (r) => rootState(r) === 'idle',
-      );
-      expect(host.programState?.(placed.window, first.tags.session)).toMatchObject({
+      // The run is named by its block, and the binding is what the record keeps.
+      expect(placed.binding).toEqual({
+        block: placed.window,
+        hostId: expect.any(String),
+        instanceId: expect.any(String),
+      });
+      expect(placed.binding?.hostId).not.toBe(placed.binding?.instanceId);
+      const one = recorded(first, placed);
+      stage.waitFor('the run reports idle', placed.window, (r) => rootState(r) === 'idle');
+      expect(host.programState?.(placed.window, first.tags.session, one)).toMatchObject({
         outcome: 'reported',
         state: 'idle',
       });
-      const found = host.find(first.tags.session);
+      const found = host.find(first.tags.session, one);
       expect(found).toEqual({
         outcome: 'answered',
         windows: [
@@ -123,13 +136,13 @@ export const SCENARIOS: readonly RexScenario[] = [
       });
 
       stage.cue('one', 'working');
-      stage.waitFor('working', 'one', first.tags.session, (r) => rootState(r) === 'working');
-      expect(host.programState?.(placed.window, first.tags.session)).toMatchObject({
+      stage.waitFor('working', placed.window, (r) => rootState(r) === 'working');
+      expect(host.programState?.(placed.window, first.tags.session, one)).toMatchObject({
         state: 'working',
       });
       stage.cue('one', 'blocked', ':kind=question');
-      stage.waitFor('blocked', 'one', first.tags.session, (r) => rootState(r) === 'blocked');
-      expect(host.programState?.(placed.window, first.tags.session)).toMatchObject({
+      stage.waitFor('blocked', placed.window, (r) => rootState(r) === 'blocked');
+      expect(host.programState?.(placed.window, first.tags.session, one)).toMatchObject({
         outcome: 'reported',
         state: 'blocked',
         blockedOn: 'question',
@@ -141,12 +154,16 @@ export const SCENARIOS: readonly RexScenario[] = [
       expect(again.group).toBe(placed.group);
       expect(again.createdGroup).toBe(false);
       expect(again.window).not.toBe(placed.window);
+      const two = recorded(second, again);
 
-      expect(host.close(placed.window, first.tags.session)).toEqual({ outcome: 'closed' });
-      expect(host.find(first.tags.session)).toEqual({ outcome: 'answered', windows: [] });
-      // Its binding went with it: the window is nothing Ward placed any more.
+      // A block the record does not bind to the session is never closed.
+      expect(host.close(again.window, first.tags.session, one).outcome).toBe('refused');
       expect(host.close(placed.window, first.tags.session).outcome).toBe('refused');
-      expect(host.close(again.window, second.tags.session)).toEqual({ outcome: 'closed' });
+      expect(host.close(placed.window, first.tags.session, one)).toEqual({ outcome: 'closed' });
+      expect(host.find(first.tags.session, one)).toEqual({ outcome: 'answered', windows: [] });
+      // Closed again, it is already gone: never an error.
+      expect(host.close(placed.window, first.tags.session, one)).toEqual({ outcome: 'absent' });
+      expect(host.close(again.window, second.tags.session, two)).toEqual({ outcome: 'closed' });
     },
   },
   {
@@ -164,19 +181,22 @@ export const SCENARIOS: readonly RexScenario[] = [
       for (const { run, cue, end } of runs) {
         const placing = request(stage, 'ws-ends', run);
         const placed = host.place(placing);
-        stage.waitFor('the run reports', run, placing.tags.session, (r) => rootState(r) === 'idle');
+        const runs = recorded(placing, placed);
+        stage.waitFor('the run reports', placed.window, (r) => rootState(r) === 'idle');
         stage.cue(run, cue[0], cue[1]);
-        stage.waitFor('the run ends', run, placing.tags.session, ended);
-        const found = host.find(placing.tags.session);
+        stage.waitFor('the run ends', placed.window, ended);
+        const found = host.find(placing.tags.session, runs);
         expect(found).toMatchObject({
           outcome: 'answered',
           windows: [{ window: placed.window, dead: true, ...end }],
         });
-        expect(host.programState?.(placed.window, placing.tags.session)).toEqual({
+        expect(host.programState?.(placed.window, placing.tags.session, runs)).toEqual({
           outcome: 'unreported',
           reason: 'the run has ended',
         });
-        expect(host.close(placed.window, placing.tags.session)).toEqual({ outcome: 'closed' });
+        expect(host.close(placed.window, placing.tags.session, runs)).toEqual({
+          outcome: 'closed',
+        });
       }
     },
   },
@@ -188,22 +208,16 @@ export const SCENARIOS: readonly RexScenario[] = [
       const host = stage.host();
       const placing = request(stage, 'ws-word', 'execs');
       const placed = host.place(placing);
-      stage.waitFor(
-        'the run reports',
-        'execs',
-        placing.tags.session,
-        (r) => rootState(r) === 'idle',
-      );
+      const runs = recorded(placing, placed);
+      stage.waitFor('the run reports', placed.window, (r) => rootState(r) === 'idle');
       stage.cue('execs', 'exec');
-      stage.waitFor('the run is sleep', 'execs', placing.tags.session, (r) => {
-        return foregroundName(r) === 'sleep';
-      });
-      const said = host.programState?.(placed.window, placing.tags.session);
+      stage.waitFor('the run is sleep', placed.window, (r) => foregroundName(r) === 'sleep');
+      const said = host.programState?.(placed.window, placing.tags.session, runs);
       expect(said?.outcome).toBe('unreported');
       if (said?.outcome === 'unreported') {
         expect(said.reason).toMatch(/^the report kept \(idle\) was made by .+, and sleep \(pid/);
       }
-      expect(host.close(placed.window, placing.tags.session)).toEqual({ outcome: 'closed' });
+      expect(host.close(placed.window, placing.tags.session, runs)).toEqual({ outcome: 'closed' });
     },
   },
   {
@@ -214,6 +228,7 @@ export const SCENARIOS: readonly RexScenario[] = [
       const host = stage.host();
       const placing = request(stage, 'ws-none', 'there');
       const placed = host.place(placing);
+      const runs = recorded(placing, placed);
       const without = stage.hostWithoutServer();
       const check = without.check();
       expect(check.usable).toBe(false);
@@ -221,8 +236,11 @@ export const SCENARIOS: readonly RexScenario[] = [
         expect(check.reason).toContain('no Rex server is running');
         expect(check.reason).toContain('Ward never starts a Rex server');
       }
-      expect(without.find(placing.tags.session)).toEqual({ outcome: 'answered', windows: [] });
-      expect(host.close(placed.window, placing.tags.session)).toEqual({ outcome: 'closed' });
+      expect(without.find(placing.tags.session, runs)).toEqual({
+        outcome: 'answered',
+        windows: [],
+      });
+      expect(host.close(placed.window, placing.tags.session, runs)).toEqual({ outcome: 'closed' });
     },
   },
 ];

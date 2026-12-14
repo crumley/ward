@@ -4,8 +4,9 @@
 // stand-in is a real host's object with members taken away, so nothing here
 // is a stub that answers for a host.
 import { expect, test } from 'bun:test';
-import { hostForKind, recordedHost } from '../../src/agent/host.ts';
+import { hostForKind } from '../../src/agent/host.ts';
 import {
+  FULL_HOST_KINDS,
   fullHost,
   HOST_KINDS,
   joining,
@@ -45,12 +46,16 @@ test.each<[string, PlacementHost, boolean, boolean, boolean]>([
 test('the default detached host is a full host, and a kind a record can name', () => {
   const host = hostFor(DEFAULT_DETACHED_KIND, {});
   expect(fullHost(host)).toBeDefined();
+  expect(FULL_HOST_KINDS).toContain(DEFAULT_DETACHED_KIND);
   expect(hostedKindSchema.options).toContain(DEFAULT_DETACHED_KIND);
 });
 
-test.each(HOST_KINDS)('only a kind the record has room for is written on a launch: %s', (kind) => {
-  const recordable = hostedKindSchema.safeParse(kind);
-  expect(recordedHost(kind)).toBe(recordable.success ? recordable.data : undefined);
+test('every host is one a launch event can name (design 0124), and only the full ones are full', () => {
+  expect([...HOST_KINDS]).toEqual([...hostedKindSchema.options]);
+  for (const kind of HOST_KINDS) {
+    const full = (FULL_HOST_KINDS as readonly string[]).includes(kind);
+    expect(fullHost(kind === 'rex' ? rex : tmux) !== undefined).toBe(full);
+  }
 });
 
 test('a host handed in for one kind is never asked about another kind’s run', () => {

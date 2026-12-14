@@ -12,13 +12,14 @@
 import { WardError } from '../errors.ts';
 import {
   type FoundWindow,
+  type FullHostKind,
   type Joining,
   joining,
   type SessionHost,
   type View,
   type ViewRequest,
 } from '../host/host.ts';
-import type { HostedKind, SessionRecord } from '../store/types.ts';
+import type { SessionRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
   appendSessionEvent,
@@ -186,7 +187,7 @@ async function endedUnder(
   watched: string,
   host: SessionHost,
   workspace: string,
-  kind: HostedKind,
+  kind: FullHostKind,
 ): Promise<Ended | undefined> {
   try {
     const listing = (await readAllSessions(root)).find(({ record }) => record.id === id);
@@ -288,7 +289,7 @@ async function readLive(
   open: OpenSessionListing,
   host: SessionHost,
   workspace: string,
-  kind: HostedKind,
+  kind: FullHostKind,
 ): Promise<{ live: LiveState; own?: FoundWindow }> {
   const floor = placementFloor(open, await readAllSessions(root));
   return classify(open.record, host.find(open.record.id), workspace, floor, kind);
