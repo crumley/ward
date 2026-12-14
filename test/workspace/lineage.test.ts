@@ -229,7 +229,7 @@ test('the AGENTS.md 0029 supersedes is in history — every workspace still on i
 // exactly the bookkeeping that keeps every shipped default recognizable.
 test('the current defaults are pinned; changing one must move its old hash into history', () => {
   expect(sha256OfText(AGENTS_MD)).toBe(
-    'af70d4557cbe11c61b2e4140ff2827675eac0a719ce5a8a8d5dd8ae0898d808e', // since design 0123 (agents refused bare rooms; replacing an unresumable session)
+    '83e42e641daa8e3889de0f45470e640e83a19df927835cf9584ac60a2c3392b9', // since design 0126 (a close refuses while a process runs in its worktree)
   );
   expect(sha256OfText(WARD_INTERNAL_README)).toBe(
     '6f10845611635508f006727f83bdc2222d840a9da972393781662c9f6ff04ac4', // since 65f1e8b (0013)

@@ -31,6 +31,7 @@ import {
   shellWord,
 } from './commands.ts';
 import { git } from './git.ts';
+import { type OccupiedPlace, occupantsOf, readProcessTable, shortCommand } from './occupants.ts';
 import { taskContainer } from './projects.ts';
 import { listRepositories, type RefreshReport, refreshRepositories } from './repos.ts';
 import { commitRecords, type FoundTask, readTasks, requireSlug, resolveOpenTask } from './scan.ts';
@@ -277,6 +278,10 @@ export async function closeTask(
   for (const worktree of worktrees) {
     validateTeardown(root, task.record, worktree, outcome);
   }
+  // Nothing may be running in a worktree the close would remove, whatever
+  // the outcome (design/0126-close-refuses-running-process/).
+  const occupancy = refuseOccupiedWorktrees(root, task, worktrees);
+  if (occupancy !== undefined) steps.push(occupancy);
   // The local delivered-close gate (design/0019-stewardship-worktrees/): a
   // workspace-anchored worktree has no forge and no PR — its delivery claim
   // is verified against the workspace repository's own history, before any
@@ -635,6 +640,54 @@ function validateTeardown(
         '(ward task pr), or close with --outcome abandoned to discard them',
     );
   }
+}
+
+/**
+ * Refuse the close while a process stands in a worktree it would remove
+ * (design/0126-close-refuses-running-process/): removed under a running gate
+ * or build, the worktree's files vanish mid-run and the run fails for reasons
+ * that are not its own. Ward never stops the process; the refusal names each
+ * one so the caller can wait for it or stop it. The caller's own shell and
+ * its ancestors are left standing, and said. When the machine's processes
+ * cannot be read the close proceeds and says so — degrading honestly (§20)
+ * rather than refusing every close on a machine that cannot answer.
+ */
+function refuseOccupiedWorktrees(
+  root: string,
+  task: FoundTask,
+  worktrees: readonly WorktreeRecord[],
+): CloseStep | undefined {
+  const places: OccupiedPlace[] = worktrees
+    .map((worktree) => ({ label: worktree.path, path: worktreeDir(root, worktree) }))
+    .filter((place) => existsSync(place.path));
+  if (places.length === 0) return undefined;
+  const step = 'processes';
+  const table = readProcessTable(process.env);
+  if ('unavailable' in table) {
+    return { step, detail: `could not check for running processes — ${table.unavailable}` };
+  }
+  const { running, own } = occupantsOf(table, places, process.pid);
+  if (running.length > 0) {
+    const address = taskAddress(task);
+    const lines = running.map(
+      (p) => `  pid ${p.pid}  ${shortCommand(p.command)}  (in ${p.place}, by ${p.by})`,
+    );
+    const count = running.length === 1 ? 'a process is' : `${running.length} processes are`;
+    throw new WardError(
+      `cannot close ${address}: ${count} running in a worktree the close would remove —\n` +
+        `${lines.join('\n')}\n` +
+        `wait for ${running.length === 1 ? 'it' : 'them'} to finish or stop ` +
+        `${running.length === 1 ? 'it' : 'them'}, then rerun the close; nothing was changed`,
+    );
+  }
+  if (own.length > 0) {
+    const named = own.map((p) => `pid ${p.pid} ${shortCommand(p.command, 32)}`).join(', ');
+    return {
+      step,
+      detail: `none running; left standing in a removed directory: this close's own caller (${named})`,
+    };
+  }
+  return { step, detail: 'none running in the worktrees' };
 }
 
 /**

@@ -523,9 +523,15 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'f7032cc96a1ef464308d211c2b7458461fc7430b9016e177533417334d1443a5',
         era: "design 0120 (note dates, a floor's dream size)",
       },
-      // Current since design 0123: a declared agent is refused a bare room,
-      // and resume and attach at a terminal offer to replace a session with
-      // no history to resume (--on-unresumable).
+      // design 0123 — a declared agent is refused a bare room, and resume and
+      // attach at a terminal offer to replace a session with no history to
+      // resume (--on-unresumable).
+      {
+        sha256: 'af70d4557cbe11c61b2e4140ff2827675eac0a719ce5a8a8d5dd8ae0898d808e',
+        era: 'design 0123 (agents refused bare rooms; replacing an unresumable session)',
+      },
+      // Current since design 0126: a close refuses while a process runs in a
+      // worktree it would remove.
     ],
   },
 ];

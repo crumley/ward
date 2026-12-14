@@ -458,7 +458,9 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   delivered through its other PRs can still close as delivered.
 - **Closing is gated.** \`ward task close\` requires the PR set resolved, tears down
   worktrees, and closes the task's open sessions (its \`sessions\` step names them) — leave it
-  to the human unless that authority was explicitly delegated to you.
+  to the human unless that authority was explicitly delegated to you. It refuses while a process
+  (a gate, a build) runs in a worktree it would remove, and names each: wait for it or stop it,
+  then close again.
 - **Never push to a repository's main line, and merge only on a human's explicit direction.**
   Work reaches a main line only through a pull request, never a direct commit or push. An agent
   merges a pull request only on a human's explicit direction, given for that pull request or that
