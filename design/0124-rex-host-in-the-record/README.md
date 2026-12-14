@@ -4,7 +4,8 @@
 > block, the server's host id and instance id), so a Rex-hosted run is found from the record alone;
 > below that level nothing is placed in Rex, and `ward workspace upgrade` is the remedy.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-13
+> **Status:** built — awaiting review · **Started:** 2026-12-13 · **Partly superseded:** what a
+> block under another server instance reads as, by [0125](../0125-rex-host-real-workspace/README.md)
 
 [0118](../0118-rex-host-first-slice/README.md) placed runs in Rex without naming Rex in the record:
 the binding lived in one machine's Ward state (`rex/runs/<session>/<epoch>.json`), so a cleared
