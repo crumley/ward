@@ -12,7 +12,7 @@ import { run } from '@optique/run';
 import picocolors from 'picocolors';
 import pkg from '../../package.json' with { type: 'json' };
 import { recordRunAfterClear } from '../agent/after-clear.ts';
-import { attachSession, type Ended, observeSession } from '../agent/attach.ts';
+import { attachSession, type Ended, type Joined, observeSession } from '../agent/attach.ts';
 import {
   closeHostedSession,
   describeExit,
@@ -45,7 +45,14 @@ import {
   type ResumePlan,
   tally,
 } from '../agent/resume-all.ts';
-import { type HostedRun, launchSession, locateSession, resumeSession } from '../agent/run.ts';
+import {
+  type HostedRun,
+  type LaunchedSession,
+  launchSession,
+  locateSession,
+  resumeSession,
+  UnresumableError,
+} from '../agent/run.ts';
 import { WardError } from '../errors.ts';
 import { type PrForgeState, probeForge } from '../forge/gh.ts';
 import { readConfig } from '../global/config.ts';
@@ -80,7 +87,12 @@ import { CANDIDATE_KINDS, candidates, renderCandidates } from '../shell/candidat
 import { emitShellLayer } from '../shell/layer.ts';
 import { FISH_SHORTHAND_NAMES, findShorthand } from '../shell/shorthands.ts';
 import { requireFormatFor, requireReadableFormat } from '../store/format.ts';
-import type { SessionRecord, TaskRecord, WorkState } from '../store/types.ts';
+import {
+  type SessionRecord,
+  sessionScopeOf,
+  type TaskRecord,
+  type WorkState,
+} from '../store/types.ts';
 import { FLOOR_COLORS, type FloorColor, INK, PALETTE, POOL_COLORS } from '../theme/palette.ts';
 import { distinctAddress, qualifiedAddress, taskAddress, taskFloor } from '../workspace/address.ts';
 import {
@@ -184,6 +196,7 @@ import {
   openWorkspaceSession,
   readAllSessions,
   readOpenSessions,
+  workingTaskOf,
 } from '../workspace/sessions.ts';
 import {
   filterLiftsWindow,
@@ -302,7 +315,14 @@ import {
 import { exitWhenFlushed, installPipeSafeConsole, pipeSafeStdout, writeOut } from './output.ts';
 import { refreshDisplay } from './progress.ts';
 import { allSchemasJson, type SessionMoveShape, verbSchemaJson } from './schema.ts';
-import { askToClose, type ExitHistory, exitDecision, type OnExit } from './session-exit.ts';
+import {
+  askToClose,
+  type ExitHistory,
+  exitDecision,
+  type OnExit,
+  type OnUnresumable,
+  unresumableDecision,
+} from './session-exit.ts';
 import {
   anyRepoName,
   floorNumber,
@@ -313,6 +333,7 @@ import {
   workspaceBranch,
   workspaceIdentity,
 } from './suggest.ts';
+import { resolveTaskArgs } from './task-args.ts';
 import { isMachineryInvocation, recordInvocation } from './telemetry.ts';
 import { atStartLead, PLAIN, whoamiLines } from './whoami.ts';
 
@@ -390,6 +411,19 @@ function onExitOption() {
 
 function onExitFlag() {
   return withDefault(onExitOption(), 'ask' as const);
+}
+
+/**
+ * `--on-unresumable` (design/0123-bare-rooms-and-replacing-unresumable/): the
+ * answer, given in advance, to the question Ward asks when the session to be
+ * joined or resumed has no history on the machine it ran on. `ask` is the
+ * default and degrades to `keep` for an agent, a `--json` invocation and a
+ * caller with no terminal, which get the refusal as they always did.
+ */
+function onUnresumableOption() {
+  return option('--on-unresumable', choice(['ask', 'keep', 'replace']), {
+    description: message`When the session has no history to resume on the machine it ran on: ask whether to close it and open a fresh session in its place (default, humans at a terminal only, defaulting to no), keep it open and refuse, or replace it.`,
+  });
 }
 
 const workspaceCreate = command(
@@ -1306,6 +1340,7 @@ const session = command(
         foreground: foregroundFlag(),
         // Optional here, not defaulted: --all must tell "not given" from "ask".
         onExit: optional(onExitOption()),
+        onUnresumable: optional(onUnresumableOption()),
         json: jsonFlag(),
       }),
       {
@@ -1339,9 +1374,17 @@ const session = command(
         brief: message`End a session's live run cleanly while it is idle and start the same conversation again in its window — or, with --all, plan and do that for every live hosted session.`,
       },
     ),
-    command('attach', object({ action: constant('session-attach'), id: argument(sessionId()) }), {
-      brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone.`,
-    }),
+    command(
+      'attach',
+      object({
+        action: constant('session-attach'),
+        id: argument(sessionId()),
+        onUnresumable: withDefault(onUnresumableOption(), 'ask' as const),
+      }),
+      {
+        brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone.`,
+      },
+    ),
     command('observe', object({ action: constant('session-observe'), id: argument(sessionId()) }), {
       brief: message`Watch a detached session's live window, read-only — its one window alone.`,
     }),
@@ -1615,8 +1658,14 @@ async function answer(invoked: Invocation): Promise<void> {
 
   try {
     // A floor named by its slug becomes its number here, once, before any verb
-    // runs (design/0088-floor-by-slug/): every verb below takes numbers.
-    const result = await resolveFloors(parsed);
+    // runs (design/0088-floor-by-slug/): every verb below takes numbers. A bare
+    // room is refused to a declared agent here too, naming the full address
+    // (design/0123-bare-rooms-and-replacing-unresumable/): every verb below takes text.
+    const result = await resolveTaskArgs(
+      await resolveFloors(parsed),
+      callerIsAgent(),
+      requireWorkspace,
+    );
     if ('action' in result) {
       switch (result.action) {
         case 'workspace-create':
@@ -2232,6 +2281,7 @@ async function answer(invoked: Invocation): Promise<void> {
             id,
             hostFlagOf(result.detach, result.foreground),
             result.onExit ?? 'ask',
+            result.onUnresumable ?? 'ask',
             result.json,
           );
           break;
@@ -2244,7 +2294,7 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         }
         case 'session-attach':
-          await cmdSessionJoin('attach', result.id);
+          await cmdSessionJoin('attach', result.id, result.onUnresumable);
           break;
         case 'session-observe':
           await cmdSessionJoin('observe', result.id);
@@ -4234,12 +4284,17 @@ async function cmdTaskClose(
     printJson(taskCloseJson(report, hint));
     return;
   }
-  console.log(`Closing task ${pc.bold(code)} — ${report.task.record.slug}\n`);
+  // The address that names the task, never the spelling typed: a bare room
+  // names whichever task holds it now, and the echo is what says which one
+  // that was (design/0123-bare-rooms-and-replacing-unresumable/). A room two
+  // tasks hold is spoken slug-qualified, as everywhere else (0058).
+  const address = await resolvableAddress(root, report.task);
+  console.log(`Closing task ${pc.bold(address)} — ${report.task.record.slug}\n`);
   for (const step of report.steps) {
     console.log(`  ${pc.green('✓')} ${step.step} ${pc.dim(`(${step.detail})`)}`);
   }
   const verb = outcome === 'delivered' ? pc.green('delivered') : pc.yellow('abandoned');
-  console.log(`\nTask ${pc.bold(code)} closed — ${verb}.`);
+  console.log(`\nTask ${pc.bold(address)} closed — ${verb}.`);
   if (hint !== undefined) {
     console.log(pc.dim(`floor ${hint.floor} has ${dueClause(hint)} — see: ${hint.command}`));
   }
@@ -4490,7 +4545,7 @@ async function openSessionAt(
   hostFlag: HostFlag | undefined,
   onExit: OnExit,
   json: boolean,
-): Promise<void> {
+): Promise<string | undefined> {
   const root = await requireMutableWorkspace();
   // The task the session opened, carried on its report (`openedTask`).
   const overlay: SessionOverlay =
@@ -4541,7 +4596,7 @@ async function openSessionAt(
       json,
       overlay,
     );
-    return;
+    return undefined;
   }
   // At workspace and floor scope only an explicit `--handle` records: with
   // none, the open launches even from inside a harness run, because that is
@@ -4559,7 +4614,7 @@ async function openSessionAt(
       json,
       overlay,
     );
-    return;
+    return undefined;
   }
   // Record, then launch. The document (or the human's line) is emitted from
   // the callback, so what the caller reads is the record as it stood BEFORE
@@ -4589,7 +4644,7 @@ async function openSessionAt(
   );
   if ('hosted' in launched) {
     renderHosted('opened', launched.record, launched.hosted, json, overlay);
-    return;
+    return launched.record.id;
   }
   const { record, run } = launched;
   if (run.outcome === 'failed') {
@@ -4606,6 +4661,7 @@ async function openSessionAt(
   // question is asked first — the human answers about the session, then the
   // exit code answers for the run.
   if (run.exitCode !== 0) await exitWhenFlushed(run.exitCode);
+  return undefined;
 }
 
 /**
@@ -4618,24 +4674,32 @@ async function cmdSessionResume(
   id: string,
   hostFlag: HostFlag | undefined,
   onExit: OnExit,
+  onUnresumable: OnUnresumable,
   json: boolean,
 ): Promise<void> {
   const root = await requireMutableWorkspace();
   await notePendingDispatches(root, await floorOfSession(root, id));
-  const launched = await resumeSession(
-    root,
-    id,
-    (resumed) => {
-      if (json) printJson(sessionMutationJson(resumed));
-      else {
-        console.log(
-          `${pc.green('resuming')} session ${pc.bold(resumed.id)} ` +
-            pc.dim(`(${resumed.handle ?? '?'}, in ${resumed.workingDirectory})`),
-        );
-      }
-    },
-    { hostFlag, onNotice: warnNotice },
-  );
+  let launched: LaunchedSession;
+  try {
+    launched = await resumeSession(
+      root,
+      id,
+      (resumed) => {
+        if (json) printJson(sessionMutationJson(resumed));
+        else {
+          console.log(
+            `${pc.green('resuming')} session ${pc.bold(resumed.id)} ` +
+              pc.dim(`(${resumed.handle ?? '?'}, in ${resumed.workingDirectory})`),
+          );
+        }
+      },
+      { hostFlag, onNotice: warnNotice },
+    );
+  } catch (error) {
+    const successor = await offerReplacement(root, error, onUnresumable, json);
+    await openSuccessor(root, successor, hostFlag, onExit, json);
+    return;
+  }
   if ('hosted' in launched) {
     renderHosted('resumed', launched.record, launched.hosted, json);
     return;
@@ -4842,6 +4906,7 @@ interface ResumeArgs {
   readonly detach: boolean;
   readonly foreground: boolean;
   readonly onExit: OnExit | undefined;
+  readonly onUnresumable: OnUnresumable | undefined;
 }
 
 /**
@@ -4885,6 +4950,12 @@ function resumeTarget(args: ResumeArgs): string | undefined {
     throw new WardError(
       '--on-exit answers for a foreground run when it exits — --all starts detached runs and ' +
         'returns while they are going, so there is no exit to answer for',
+    );
+  }
+  if (args.onUnresumable !== undefined) {
+    throw new WardError(
+      '--on-unresumable answers for the one session a resume names — --all passes over a ' +
+        'session it cannot resume and reports it, so there is no question to answer',
     );
   }
   // `--detach` beside `--all` says what is already true, and is let through.
@@ -5328,10 +5399,38 @@ async function cmdSessionLocate(id: string, json: boolean): Promise<void> {
  * instead. What was prepared is said on stderr first, so it is on screen once
  * the client detaches.
  */
-async function cmdSessionJoin(verb: 'attach' | 'observe', id: string): Promise<void> {
+async function cmdSessionJoin(
+  verb: 'attach' | 'observe',
+  id: string,
+  onUnresumable: OnUnresumable = 'keep',
+): Promise<void> {
   const root = await requireMutableWorkspace();
   const terminal = invocation().stdinIsTTY && invocation().stdoutIsTTY;
-  const joined = await (verb === 'attach' ? attachSession : observeSession)(root, id, {
+  let joined: Joined;
+  try {
+    joined = await joinOnce(verb, root, id, terminal);
+  } catch (error) {
+    const successor = await offerReplacement(root, error, onUnresumable, false);
+    // The fresh session is hosted where the old one was, and joined at once:
+    // the human asked to attach, and attaching is what they get.
+    const fresh = await openSuccessor(root, successor, 'detach', 'keep', false);
+    if (fresh === undefined) return;
+    joined = await joinOnce(verb, root, fresh, terminal);
+  }
+  // An observer whose window went is back at the shell without having left:
+  // say why, since tmux says only that the client detached.
+  if (joined.ended !== undefined) console.error(describeEnded(joined.record.id, joined.ended));
+  if (joined.exitCode !== 0) await exitWhenFlushed(joined.exitCode);
+}
+
+/** One attach or observe, with the lines said before the terminal changes hands. */
+function joinOnce(
+  verb: 'attach' | 'observe',
+  root: string,
+  id: string,
+  terminal: boolean,
+): Promise<Joined> {
+  return (verb === 'attach' ? attachSession : observeSession)(root, id, {
     terminal,
     onReady: (prepared) => {
       if (prepared.recreated) {
@@ -5347,10 +5446,77 @@ async function cmdSessionJoin(verb: 'attach' | 'observe', id: string): Promise<v
       );
     },
   });
-  // An observer whose window went is back at the shell without having left:
-  // say why, since tmux says only that the client detached.
-  if (joined.ended !== undefined) console.error(describeEnded(id, joined.ended));
-  if (joined.exitCode !== 0) await exitWhenFlushed(joined.exitCode);
+}
+
+/**
+ * The question for a session that cannot be resumed
+ * (design/0123-bare-rooms-and-replacing-unresumable/), asked only where
+ * `unresumableDecision` allows. Anything but that refusal, and any answer but
+ * yes, leaves by rethrowing: the session stays open and the refusal stands as
+ * it was. A yes (or `--on-unresumable replace`) closes the session the way
+ * `ward session close` does and hands back the record, so the caller can open
+ * its successor at the same scope.
+ */
+async function offerReplacement(
+  root: string,
+  error: unknown,
+  answer: OnUnresumable,
+  json: boolean,
+): Promise<SessionRecord> {
+  if (!(error instanceof UnresumableError)) throw error;
+  const decision = unresumableDecision({
+    tty: invocation().stdinIsTTY && invocation().stdoutIsTTY,
+    agent: callerIsAgent(),
+    json,
+    replaceable: sessionScopeOf(error.record) !== 'task',
+    answer,
+  });
+  if (decision === 'keep') throw error;
+  const id = error.record.id;
+  if (decision === 'ask-default-no') {
+    // The refusal first, whole: it is what the human is deciding about.
+    console.error(`${pc.red('error:')} ${error.message}\n`);
+    const replace = await askToClose(
+      `Close session ${pc.bold(id)} and open a fresh session in its place?`,
+      false,
+    );
+    if (!replace) {
+      console.error(pc.dim(`session ${id} stays open`));
+      await exitWhenFlushed(1);
+    }
+  }
+  const { record: closed } = await closeHostedSession(root, id);
+  if (!json) console.log(`${pc.dim('closed')} session ${pc.bold(closed.id)}`);
+  return closed;
+}
+
+/**
+ * Open the fresh session that takes a closed one's place: the same scope, and
+ * for a floor session working a task that is still open, the same task. The
+ * open is `ward session open`'s own path, so it is recorded, hosted and
+ * reported exactly as one typed by hand. Returns the new session's id when
+ * its run is hosted, the one a caller can join.
+ */
+async function openSuccessor(
+  root: string,
+  closed: SessionRecord,
+  hostFlag: HostFlag | undefined,
+  onExit: OnExit,
+  json: boolean,
+): Promise<string | undefined> {
+  const working = workingTaskOf(closed, await readTasks(root));
+  return openSessionAt(
+    undefined,
+    closed.floor,
+    working === undefined ? undefined : taskAddress(working),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    hostFlag,
+    onExit,
+    json,
+  );
 }
 
 function describeEnded(id: string, ended: Ended): string {

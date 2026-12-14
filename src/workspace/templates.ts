@@ -54,8 +54,10 @@ operated with the \`ward\` CLI and tracked in git.
 - **A task is addressed \`f<floor>t<room>\`** — \`f3t1\` is room 1 on floor 3, \`f0t1\` room 1 on
   the ground floor. Every task lives on a floor; only legacy bare tasks, opened before the ground
   floor existed, are addressed \`legacy-t<room>\` (\`legacy-t2\`). Spelling is case-insensitive. A
-  bare \`t1\` is also a shorthand that works while exactly one open task holds that room; when
-  several do, Ward names each by its full address and asks for one. Two machines that each open a
+  bare \`t1\` is also a shorthand, for a person at a terminal, that works while exactly one open
+  task holds that room; when several do, Ward names each by its full address and asks for one. A
+  declared agent is refused the bare room on every verb, and told the full address it names now:
+  what \`t1\` names moves as tasks open and close. Two machines that each open a
   task before their records sync can hand out the same room: Ward then names each task by its
   room and slug (\`f5t45-distill-2026-10-18\`, its record's directory on the floor), every verb
   accepts that spelling, and \`ward doctor\` reports the room until all but one close.
@@ -175,6 +177,12 @@ open is what starts the agent** — there is no id to copy by hand:
   Ward asks once whether to close it when the run exits, defaulting to yes only when the run left
   no history at all; \`--on-exit keep|close\` answers in advance, and nothing is ever asked of an
   agent, a \`--json\` invocation, or a caller without a terminal.
+- **A session with no history to resume on the machine it ran on stays open, refused.** Ward never
+  closes it on its own. At a terminal, \`ward session resume ID\` and \`ward session attach ID\`
+  (so \`wsa\`) offer to close it and open a fresh session at the same scope in its place,
+  defaulting to no; \`--on-unresumable keep|replace\` answers in advance, and nothing is asked of
+  an agent, a \`--json\` invocation, or a caller without a terminal. A task's session is never
+  replaced.
 - \`ward status\` lists the open workspace-scope sessions, and each floor's under its floor, each
   saying whether its harness history is on this machine — so a session with nothing to resume is visible, with the command that ends
   it. \`ward session resume\` refuses a session whose history is on another machine, naming the
@@ -238,7 +246,7 @@ instead of in the foreground.
   a task are other windows beside it, and a second \`--floor N\` session with no task is simply
   not the attending. Ward keeps the attending's window first however things were opened or
   resumed, moving it in place when it stands behind another. The shell shorthand \`wsa N\` joins
-  floor N's attending, opening one detached when there is none, and never asks; \`wsa 0\` joins
+  floor N's attending, opening one detached when there is none, and never asks which; \`wsa 0\` joins
   the coordinator. A hand-off's line is typed to the receiving floor's attending. The attending
   may track the floor's work and dispatch it itself, or hand that to a charge nurse it starts.
   \`ward status\` and \`ward session show\` mark it (\`attending\` in \`--json\`).
