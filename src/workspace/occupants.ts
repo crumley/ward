@@ -148,6 +148,26 @@ export function readProcessTable(env: NodeJS.ProcessEnv = process.env): ProcessT
   return readPsLsofTable(env);
 }
 
+/**
+ * Whether this machine can list its processes, asked as cheaply as the
+ * platform allows (design/0127-doctor-and-wording-followups/): /proc is read
+ * whole, since that spawns nothing; elsewhere `ps` and `lsof` run the same
+ * flags as a close's read, narrowed to the asking process, so a doctor run
+ * pays two short spawns rather than a full table. `read` names how a close
+ * reads the table; `unavailable` is the reason a close would print.
+ */
+export function probeProcessTable(
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly read: string } | { readonly unavailable: string } {
+  if (process.platform === 'linux') {
+    const root = env.WARD_PROC_ROOT ?? '/proc';
+    const table = readProcTable(root);
+    return 'unavailable' in table ? table : { read: `from ${root}` };
+  }
+  const table = readPsLsofTable(env, process.pid);
+  return 'unavailable' in table ? table : { read: 'with ps and lsof' };
+}
+
 /** The table from a /proc tree: one directory per pid, with `stat`, `cmdline` and `cwd`. */
 export function readProcTable(procRoot: string): ProcessTable {
   let entries: string[];
@@ -202,19 +222,22 @@ function procCommand(dir: string): string {
   }
 }
 
-function readPsLsofTable(env: NodeJS.ProcessEnv): ProcessTable {
+/** The table from `ps` and `lsof` — every process, or only `only` (doctor's probe). */
+function readPsLsofTable(env: NodeJS.ProcessEnv, only?: number): ProcessTable {
   const lsof = lsofPath(env);
   if (lsof === undefined) return { unavailable: 'lsof was not found on PATH or at /usr/sbin/lsof' };
   const ps =
     Bun.which('ps', { PATH: env.PATH ?? '' }) ?? (existsSync('/bin/ps') ? '/bin/ps' : undefined);
   if (ps === undefined) return { unavailable: 'ps was not found on PATH or at /bin/ps' };
-  const listed = spawn([ps, '-axww', '-o', 'pid=,ppid=,command='], env);
+  const which = only === undefined ? ['-axww'] : ['-ww', '-p', String(only)];
+  const listed = spawn([ps, ...which, '-o', 'pid=,ppid=,command='], env);
   if (listed.error !== undefined) return { unavailable: `ps failed: ${listed.error}` };
   // `-d cwd` lists every visible process's working directory in one pass;
   // `+D DIR` would walk the tree instead, which is slow on a worktree with
   // installed dependencies. lsof exits 1 when some process could not be read,
   // so its output, not its status, decides.
-  const cwds = spawn([lsof, '-n', '-P', '-w', '-d', 'cwd', '-F', 'pn'], env);
+  const narrowed = only === undefined ? [] : ['-a', '-p', String(only)];
+  const cwds = spawn([lsof, '-n', '-P', '-w', ...narrowed, '-d', 'cwd', '-F', 'pn'], env);
   if (cwds.error !== undefined && cwds.stdout === '') {
     return { unavailable: `lsof failed: ${cwds.error}` };
   }

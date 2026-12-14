@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sessionMutationShape, statusShape } from '../../src/cli/schema.ts';
+import { spokenProgram } from '../../src/host/spoken-program.ts';
 import { applyGitTestEnv, callWardEnv, makeTempDir, NO_GH, removeDir } from '../helpers.ts';
 import { type PrivateRex, REX, startPrivateRex } from '../host/private-rex.ts';
 import { STAND_IN } from '../host/rex-scenarios.ts';
@@ -155,6 +156,10 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(stray?.message).toMatch(
       /end it: .+ -S unix:\S+ window close --session session:\S+ window:\S+$/,
     );
+    // Named as a person would type it: plain `rex` when PATH runs the same binary.
+    expect(stray?.message).toContain(
+      `end it: ${spokenProgram('rex', REX ?? 'rex', process.env)} -S unix:`,
+    );
     expect(
       rexSaid.find((f) => f.message.startsWith(`session ${second.id} is not running`))?.message,
     ).toContain(`ward session resume ${second.id} --detach`);
@@ -185,6 +190,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     const closed = await ward(['session', 'close', first.id, '--json']);
     expect(sessionMutationShape.parse(JSON.parse(closed.stdout)).teardown).toMatchObject({
       outcome: 'refused',
+      detail: expect.stringContaining('holds a shell Rex started where the run was, not the run'),
     });
     // Its window stands, and doctor now names it, with the command that ends it.
     const after = (

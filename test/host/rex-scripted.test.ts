@@ -176,10 +176,16 @@ describe('faults', () => {
           [processArgv(BLOCK), ok(proc)],
           [sessionsArgv(), ok({ sessions: [{ session_id: 'session:S1', label: 'ws-f1-alpha' }] })],
           [processArgv(BLOCK), ok(proc)],
-          [
-            programStatusArgv(BLOCK),
-            ok({ records: [{ state: 'working', owner: { pid: 501, name: 'bash' } }] }),
-          ],
+          ...(restored === 'run'
+            ? [
+                [
+                  programStatusArgv(BLOCK),
+                  ok({ records: [{ state: 'working', owner: { pid: 501, name: 'bash' } }] }),
+                ] as const,
+              ]
+            : []),
+          [processArgv(BLOCK), ok(proc)],
+          [processArgv(BLOCK), ok(proc)],
         ]),
         commandLine: () => line,
       },
@@ -202,11 +208,46 @@ describe('faults', () => {
         ? { outcome: 'reported', state: 'working' }
         : { outcome: 'unreported', reason: 'the window no longer holds the run' },
     );
+    // The close leaves it standing, and says what it holds now.
     const closed = host.close(BLOCK, SESSION, before);
     expect(closed.outcome).toBe('refused');
     if (closed.outcome === 'refused') {
       expect(closed.reason).toContain('has been through a restart of the Rex server');
+      expect(closed.reason).toContain(REFUSAL_SAYS[restored]);
+      for (const other of Object.values(REFUSAL_SAYS).filter((s) => s !== REFUSAL_SAYS[restored])) {
+        expect(closed.reason).not.toContain(other);
+      }
     }
+    // Nothing is typed into it either, and the refusal says the same of it.
+    const typed = host.typeLine?.({
+      window: BLOCK,
+      session: SESSION,
+      text: '/exit ',
+      inputLine: () => null,
+      recorded: before,
+    });
+    expect(typed).toEqual({
+      outcome: 'withheld',
+      reason: expect.stringContaining(REFUSAL_SAYS[restored]),
+    });
+    if (typed?.outcome === 'withheld') expect(typed.reason).toEndWith('Ward types nothing into it');
+  });
+
+  test('after a restart, a block whose process cannot be read is left standing, saying why', () => {
+    const before = { ...recordOf({ instanceId: 'instance-before' }), conversation: CONVERSATION };
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [processArgv(BLOCK), { exitCode: 1, stdout: '', stderr: 'Error: boom', timedOut: false }],
+        ]),
+      },
+    );
+    expect(host.close(BLOCK, SESSION, before)).toEqual({
+      outcome: 'refused',
+      reason: expect.stringContaining('what it holds now could not be read (boom)'),
+    });
   });
 
   test('a block Rex no longer holds is closed already', () => {
@@ -389,6 +430,13 @@ function temp(): string {
 function ok(body: object): RexReply {
   return { exitCode: 0, stdout: `${JSON.stringify(body)}\n`, stderr: '', timedOut: false };
 }
+
+/** What the close refusal says a restored block holds, one phrase per reading. */
+const REFUSAL_SAYS: Record<Restored, string> = {
+  run: "Rex brought this session's conversation back in it",
+  shell: 'holds a shell Rex started where the run was, not the run',
+  foreign: 'another program runs in it now, not the run',
+};
 
 /** A block after a restart: a login shell as its child, and what is in front. */
 function restoredProc(child: number, foreground: number, name = 'zsh'): object {
