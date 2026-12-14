@@ -107,15 +107,16 @@ clean it looked.
   session, and nothing closes an open one on the session's behalf: a thread Ward can no longer
   resume stays **open and visible** (_Recovery_, the three outcomes) rather than being tidied away.
   A task's close is not such machinery: it is the deliberate close of the sessions working that
-  task, and is refused while one of their runs is still busy (`03-work-lifecycle.md`, Completion,
-  which owns the rule). Ward may, however, **ask**: when a run exits with its human demonstrably
-  present — a foreground run they just left — the shell may ask whether the thread is done, stating
-  what it found and proposing an answer. The answer, default included, is **the human's close, never
-  Ward's**, and every caller who is not there to answer (an agent, a machine-readable invocation,
-  anything without a terminal) keeps the session open. **Why the distinction holds:** what the
-  guarantee forbids is machinery deciding a thread is finished; a question decides nothing — it
-  spends the one moment the human's answer is free rather than accumulating threads only they can
-  settle (`../02-subsystems/07-human-shell.md`, which owns when such a question may be asked).
+  task, and is refused while the run of a project-scope one among them is still busy
+  (`03-work-lifecycle.md`, Completion, which owns the rule). Ward may, however, **ask**: when a run
+  exits with its human demonstrably present — a foreground run they just left — the shell may ask
+  whether the thread is done, stating what it found and proposing an answer. The answer, default
+  included, is **the human's close, never Ward's**, and every caller who is not there to answer (an
+  agent, a machine-readable invocation, anything without a terminal) keeps the session open. **Why
+  the distinction holds:** what the guarantee forbids is machinery deciding a thread is finished; a
+  question decides nothing — it spends the one moment the human's answer is free rather than
+  accumulating threads only they can settle (`../02-subsystems/07-human-shell.md`, which owns when
+  such a question may be asked).
 - **Open ≠ running.** A session can be open without a process attached; resume is what
   (re-)attaches. Stored state is `open` or `closed` only — _running_ is derived from the live
   attachment, never persisted. The record, not the process, is authoritative.

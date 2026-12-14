@@ -253,13 +253,14 @@ done:
    left open once the task is done, it keeps a run and its window standing on finished work until
    the human remembers to close it — while the conversation itself may still be wanted, so the close
    says how to reach it rather than leaving it to be found. **Why never the standing session:** a
-   task closing ends nothing it was opened for. **While such a session's run is in the middle of a
-   turn or holding background work, the close is refused**, before it changes anything, naming the
-   session; Ward neither waits for the run nor closes the task around it. **Why refuse rather than
-   close anyway:** ending a run mid-turn discards working state the record does not hold, which
-   takes the human's authority (`../00-foundation/01-principles.md` §18), and the task being done
-   does not make an unfinished turn disposable. **Why not skip the session:** a close that left it
-   open would leave standing exactly the run this step exists to end, and say nothing.
+   task closing ends nothing it was opened for. **While the run of such a project-scope session is
+   in the middle of a turn or holding background work, the close is refused**, before it changes
+   anything, naming the session; Ward neither waits for the run nor closes the task around it. **Why
+   refuse rather than close anyway:** ending a run mid-turn discards working state the record does
+   not hold, which takes the human's authority (`../00-foundation/01-principles.md` §18), and the
+   task being done does not make an unfinished turn disposable. **Why not skip the session:** a
+   close that left it open would leave standing exactly the run this step exists to end, and say
+   nothing.
 
 This whole sequence is something Ward **manages**, not something the human is left to remember.
 
