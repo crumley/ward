@@ -4858,7 +4858,7 @@ async function cmdSessionRestartAll(
       (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell' : '');
     console.log(
       plan.sessions.length === 0
-        ? `no open session on ${plan.machine} is hosted${where} — nothing to restart`
+        ? `no open session on ${plan.machine} is hosted in ${plan.kind}${where} — nothing to restart`
         : go
           ? `restarting on ${plan.machine}${where}, one after another:`
           : `${pc.bold('plan')} — nothing was restarted. On ${plan.machine}${where}:`,
