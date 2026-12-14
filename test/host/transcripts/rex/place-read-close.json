@@ -147,7 +147,7 @@
         "--json"
       ],
       "exit": 0,
-      "stdout": "{\"session_id\":\"session:SESSION1\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\"}]}\n",
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"label\":\"ws-place-f1-alpha\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK1\"}]}]}]}\n",
       "stderr": ""
     },
     {

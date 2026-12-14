@@ -14,7 +14,7 @@ import pkg from '../../package.json' with { type: 'json' };
 import { WardError } from '../errors.ts';
 import { clearRestartNotice } from '../global/restart-notice.ts';
 import { harnessCommand } from '../harness/adapter.ts';
-import { withoutRunIdentity } from '../harness/index.ts';
+import { adapterForHandle, withoutRunIdentity } from '../harness/index.ts';
 import {
   type CloseResult,
   type FoundWindow,
@@ -24,6 +24,7 @@ import {
   type PlacementHost,
   type ProgramState,
   type RecordedRuns,
+  type Restored,
   type SessionHost,
 } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND, hostFor } from '../host/index.ts';
@@ -191,7 +192,14 @@ export function recordedRuns(
       runs.push({ epoch: event.at, binding: event.binding });
     }
   }
-  return { group: { workspace, floor }, runs };
+  const handle = record.handle;
+  const conversation =
+    handle === undefined ? null : (adapterForHandle(handle)?.nativeId(handle) ?? null);
+  return {
+    group: { workspace, floor },
+    runs,
+    ...(runs.length === 0 || conversation === null ? {} : { conversation }),
+  };
 }
 
 // -- placement -----------------------------------------------------------------
@@ -316,6 +324,13 @@ export interface LiveState {
    * `unreported`, with why.
    */
   readonly program?: ProgramState;
+  /**
+   * What the run's window holds after its host restarted under it
+   * (design/0125-rex-host-real-workspace/): the run the host brought back
+   * reads `live`, a shell the host put there or anything else reads `gone` —
+   * reported, never acted on.
+   */
+  readonly restored?: Restored;
 }
 
 /**
@@ -355,16 +370,18 @@ export function classify(
     own.groups.find(
       (group) => group.stamp?.workspace === workspace && group.stamp.floor === floor,
     ) ?? own.groups.find((group) => group.stamp?.workspace === workspace);
+  const stands = own.restored === 'shell' || own.restored === 'foreign' ? 'gone' : undefined;
   return {
     own,
     live: {
       kind,
-      state: own.dead ? 'exited' : 'live',
+      state: stands ?? (own.dead ? 'exited' : 'live'),
       floor,
       ...(home === undefined ? {} : { group: home.name }),
       window: own.window,
       ...(own.exitStatus === undefined ? {} : { exitStatus: own.exitStatus }),
       ...(own.exitSignal === undefined ? {} : { exitSignal: own.exitSignal }),
+      ...(own.restored === undefined ? {} : { restored: own.restored }),
       strangers,
     },
   };

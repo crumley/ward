@@ -23,6 +23,11 @@ export interface PrivateRex {
   readonly env: Record<string, string>;
   /** A runner on this server, unrecorded. */
   runner(address?: string): RexRunner;
+  /**
+   * Stop the server cleanly and start it again on the same socket and state:
+   * what a reboot or a Rex update does to it (design/0121-rex-host-replanned/).
+   */
+  restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -39,35 +44,48 @@ export async function startPrivateRex(): Promise<PrivateRex> {
     LANG: 'en_US.UTF-8',
   };
   const address = `unix://${dir}/rex.sock`;
-  const server = Bun.spawn(
-    [
-      rex,
-      'server',
-      'run',
-      '--listen',
-      address,
-      '--state-dir',
-      join(dir, 'state'),
-      '--config',
-      join(dir, 'empty.lua'),
-    ],
-    { env, stdio: ['ignore', 'ignore', 'ignore'] },
-  );
+  const serve = () =>
+    Bun.spawn(
+      [
+        rex,
+        'server',
+        'run',
+        '--listen',
+        address,
+        '--state-dir',
+        join(dir, 'state'),
+        '--config',
+        join(dir, 'empty.lua'),
+      ],
+      { env, stdio: ['ignore', 'ignore', 'ignore'] },
+    );
+  let server = serve();
   const runner = (at = address) => spawnRexRunner(rex, serverPrefix(at), env);
+  const answering = async (): Promise<string | undefined> => {
+    for (let tries = 0; tries < 100; tries++) {
+      const who = runner().run(['whoami', '--json']);
+      if (who.exitCode === 0) {
+        const raw = JSON.parse(who.stdout) as { rex_version: string; api_revision: number };
+        return `rex ${raw.rex_version} (api ${raw.api_revision})`;
+      }
+      await Bun.sleep(100);
+    }
+    return undefined;
+  };
   const stop = async () => {
     server.kill('SIGTERM');
     await server.exited;
     removeDir(dir);
   };
-  for (let tries = 0; tries < 100; tries++) {
-    const who = runner().run(['whoami', '--json']);
-    if (who.exitCode === 0) {
-      const raw = JSON.parse(who.stdout) as { rex_version: string; api_revision: number };
-      const version = `rex ${raw.rex_version} (api ${raw.api_revision})`;
-      return { dir, address, version, env, runner, stop };
-    }
-    await Bun.sleep(100);
-  }
+  const restart = async () => {
+    server.kill('SIGTERM');
+    await server.exited;
+    server = serve();
+    if ((await answering()) === undefined)
+      throw new Error('the private Rex server did not restart');
+  };
+  const version = await answering();
+  if (version !== undefined) return { dir, address, version, env, runner, restart, stop };
   await stop();
   throw new Error('the private Rex server did not start');
 }

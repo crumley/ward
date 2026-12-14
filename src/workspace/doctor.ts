@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
 import { hostFindings } from '../agent/host-findings.ts';
+import { rexFindings } from '../agent/rex-findings.ts';
 import {
   type AgentProvenance,
   type Resolved,
@@ -869,6 +870,9 @@ async function workspaceChecks(
   // The detached host joined against every session record
   // (design/0031-detached-session-hosting/): reported, never repaired.
   findings.push(...(await hostFindings(root, record?.id, agent.host)));
+  // Rex beside it (design/0125-rex-host-real-workspace/): said only on a
+  // machine that places runs there, or where an open record names it.
+  findings.push(...(await rexFindings(root, record?.id, agent.host)));
   findings.push(...(await restartNoticeFindings(record?.id)));
   if (record?.id !== undefined) findings.push(...(await recordIndexFindings(root, record.id)));
 

@@ -20,6 +20,12 @@ export interface RexStage {
   /** Tell one stand-in run to do something on its next beat (see STAND_IN). */
   cue(run: string, what: string, content?: string): void;
   /**
+   * Make one call of Rex's CLI as a human would — a window made by hand —
+   * recorded in the transcript beside the host's own calls. Its answer's
+   * stdout, as the host would read it.
+   */
+  byHand(argv: readonly string[]): string;
+  /**
    * Wait, on a real server only, until `done` holds for the run's block —
    * read with unrecorded calls. Played back, it returns at once.
    */
@@ -46,6 +52,7 @@ export interface RexScenario {
  */
 export const STAND_IN = `#!/bin/sh
 dir=$1
+echo 'stand-in ready'
 printf '\\033]7501;state=idle:app=stand-in\\033\\\\'
 while :; do
   for s in working done blocked error idle; do
@@ -175,9 +182,24 @@ export const SCENARIOS: readonly RexScenario[] = [
       const host = stage.host();
       const runs = [
         { run: 'failed', cue: ['exit', '3'], end: { exitStatus: 3 } },
-        { run: 'clean', cue: ['exit', '0'], end: { exitStatus: 0 } },
         { run: 'killed', cue: ['kill', ''], end: { exitSignal: 'SIGKILL' } },
       ] as const;
+      // A clean exit's window is closed on the next read
+      // (design/0125-rex-host-real-workspace/), as tmux closes it itself: the
+      // run is gone, and there is nothing left to close.
+      const clean = request(stage, 'ws-ends', 'clean');
+      const cleanPlaced = host.place(clean);
+      const cleanRuns = recorded(clean, cleanPlaced);
+      stage.waitFor('the run reports', cleanPlaced.window, (r) => rootState(r) === 'idle');
+      stage.cue('clean', 'exit', '0');
+      stage.waitFor('the run ends', cleanPlaced.window, ended);
+      expect(host.find(clean.tags.session, cleanRuns)).toEqual({
+        outcome: 'answered',
+        windows: [],
+      });
+      expect(host.close(cleanPlaced.window, clean.tags.session, cleanRuns)).toEqual({
+        outcome: 'absent',
+      });
       for (const { run, cue, end } of runs) {
         const placing = request(stage, 'ws-ends', run);
         const placed = host.place(placing);
@@ -218,6 +240,73 @@ export const SCENARIOS: readonly RexScenario[] = [
         expect(said.reason).toMatch(/^the report kept \(idle\) was made by .+, and sleep \(pid/);
       }
       expect(host.close(placed.window, placing.tags.session, runs)).toEqual({ outcome: 'closed' });
+    },
+  },
+  {
+    // A run's screen, read as text, and a survey of the workspace's groups:
+    // every window, the blocks it holds and the command that ends it — a
+    // window made there by hand included, which no record binds.
+    name: 'screen-and-survey',
+    run(stage) {
+      const host = stage.host();
+      const first = request(stage, 'ws-survey', 'one');
+      const one = host.place(first);
+      const oneRuns = recorded(first, one);
+      const second = request(stage, 'ws-survey', 'two');
+      const two = host.place(second);
+      stage.waitFor('the run reports', one.window, (r) => rootState(r) === 'idle');
+      const screen = host.screen?.(one.window, first.tags.session, oneRuns);
+      expect(screen?.outcome).toBe('read');
+      if (screen?.outcome === 'read') expect(screen.screen).toContain('stand-in ready');
+      // Only a block the record binds to the session is read.
+      expect(host.screen?.(two.window, first.tags.session, oneRuns)?.outcome).toBe('absent');
+
+      const made = JSON.parse(
+        stage.byHand([
+          'window',
+          'new',
+          '--session',
+          one.group,
+          'by hand',
+          '--focus=false',
+          '--keep-open',
+          '--shell',
+          'none',
+          '--json',
+          '--',
+          '/bin/sh',
+          '-c',
+          'sleep 600',
+        ]),
+      ) as { window_id: string; block_ids: string[] };
+      const survey = host.survey?.({
+        workspace: 'ws-survey',
+        blocks: one.binding === undefined ? [] : [one.binding],
+        names: [one.group],
+      });
+      expect(survey?.outcome).toBe('answered');
+      if (survey?.outcome === 'answered') {
+        expect(survey.groups).toEqual([one.group]);
+        expect(survey.windows.map((w) => [w.label, w.blocks])).toEqual([
+          ['f1 one', [one.window]],
+          ['f1 two', [two.window]],
+          ['by hand', made.block_ids],
+        ]);
+        const stray = survey.windows[2];
+        expect(stray?.closeCommand).toMatch(/^rex window close --session session:\S+ /);
+        expect(stray?.closeCommand.endsWith(` ${made.window_id}`)).toBe(true);
+      }
+      // Another workspace's survey holds none of these.
+      expect(host.survey?.({ workspace: 'ws-other', blocks: [], names: [] })).toEqual({
+        outcome: 'answered',
+        groups: [],
+        windows: [],
+      });
+      stage.byHand(['window', 'close', made.window_id]);
+      expect(host.close(one.window, first.tags.session, oneRuns)).toEqual({ outcome: 'closed' });
+      expect(host.close(two.window, second.tags.session, recorded(second, two))).toEqual({
+        outcome: 'closed',
+      });
     },
   },
   {

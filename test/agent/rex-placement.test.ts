@@ -12,7 +12,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   chooseHost,
+  guardResume,
   hostedBy,
+  type LiveState,
   latestLaunch,
   liveStateOf,
   placeLaunch,
@@ -20,6 +22,7 @@ import {
   recordedRuns,
   teardownSession,
 } from '../../src/agent/host.ts';
+import { REX_NOT_YET, rexFindings } from '../../src/agent/rex-findings.ts';
 import {
   type AgentHost,
   agentSettingsSchema,
@@ -35,11 +38,15 @@ import {
   type PlaceRequest,
   type ProgramState,
   type RecordedRuns,
+  type Restored,
+  type SurveyedWindow,
+  type SurveyRequest,
 } from '../../src/host/host.ts';
 import { FORMAT_LEVELS, levelNeededBy } from '../../src/store/format.ts';
 import type { RexBinding, SessionRecord } from '../../src/store/types.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
 import {
+  closeSession,
   keepBinding,
   type OpenSessionListing,
   openWorkspaceSession,
@@ -52,6 +59,8 @@ import { fakeHost } from './fake-host.ts';
 const EPOCH = '2026-12-10T12:00:00.000Z';
 const LATER = '2026-12-10T13:00:00.000Z';
 const BINDING: RexBinding = { block: 'block:B1', hostId: 'host-1', instanceId: 'instance-1' };
+const REX_HOST: Resolved<AgentHost> = { provenance: 'global', value: 'rex' };
+const TMUX: Resolved<AgentHost> = { provenance: 'absent' };
 
 test.each<[string, SessionRecord, HostKind | undefined]>([
   ['a tmux launch says so on its event', record({ host: 'tmux' }), 'tmux'],
@@ -196,6 +205,125 @@ test('closing a Rex-hosted session ends its window through Rex, by the record', 
   expect(stub.closed).toEqual([BINDING.block]);
 });
 
+test('the record hands the host the conversation a restored run is known by', () => {
+  const session = { ...record({ host: 'rex', binding: BINDING }), handle: 'claude:conv-1' };
+  expect(recordedRuns(session, 'ws-x', 0).conversation).toBe('conv-1');
+  expect(recordedRuns(record({ host: 'rex', binding: BINDING }), 'ws-x', 0)).not.toHaveProperty(
+    'conversation',
+  );
+});
+
+// What a window holds after Rex restarted under the run
+// (design/0125-rex-host-real-workspace/): read, reported, never acted on.
+test.each<[string, Restored, LiveState['state']]>([
+  ['the conversation Rex brought back reads live, so a resume never forks it', 'run', 'live'],
+  ['a shell Rex put where the run was reads gone', 'shell', 'gone'],
+  ['something else in the window reads gone', 'foreign', 'gone'],
+])('after a restart, %s', async (_, restored, state) => {
+  const listing = await rexLaunch();
+  const stub = rex({ restored });
+  const live = await liveStateOf(ws, listing, env(), stub.host);
+  expect(live).toMatchObject({ kind: 'rex', state, restored, window: BINDING.block });
+  if (state === 'live') {
+    await expect(guardResume(ws, listing, env(), stub.host)).rejects.toThrow(
+      `session ${listing.record.id} is still running in rex`,
+    );
+  } else {
+    expect((await guardResume(ws, listing, env(), stub.host)).cause).toBeUndefined();
+  }
+});
+
+test('doctor on a machine that neither places in Rex nor holds a Rex run says nothing of Rex', async () => {
+  const stub = rex();
+  expect(await rexFindings(ws, await workspaceId(ws), TMUX, env(), stub.host)).toEqual([]);
+});
+
+test('doctor where Rex cannot be reached: which host, why, and that launches run in the foreground', async () => {
+  const stub = rex({ usable: false });
+  const findings = await rexFindings(ws, await workspaceId(ws), REX_HOST, env(), stub.host);
+  expect(findings.map((f) => [f.check, f.severity])).toEqual([
+    ['session host', 'warn'],
+    ['rex hosting', 'info'],
+  ]);
+  expect(findings[0]?.message).toContain(
+    'this machine places detached runs in rex (agent.host, global)',
+  );
+  expect(findings[0]?.message).toContain('no Rex server is running');
+  expect(findings[0]?.message).toContain('runs in the foreground instead');
+  expect(findings[1]?.message).toContain(REX_NOT_YET);
+});
+
+test('doctor joins the record against what Rex holds: each run, each stray, each with its command', async () => {
+  const listing = await rexLaunch();
+  const id = listing.record.id;
+  const stub = rex({
+    program: { outcome: 'reported', state: 'working' },
+    survey: [
+      surveyed('W1', 'f0 coord', [BINDING.block]),
+      surveyed('W2', 'by hand', ['block:B9']),
+      surveyed('W3', 'old', ['block:B0']),
+    ],
+  });
+  // A closed session whose window was left standing.
+  const closedRecord = await openWorkspaceSession(ws, 'old run', {
+    handle: 'claude:o',
+    host: 'rex',
+  });
+  const [old] = (await readAllSessions(ws)).filter((l) => l.record.id === closedRecord.id);
+  if (old === undefined) throw new Error('no session');
+  await keepBinding(ws, old, { ...BINDING, block: 'block:B0' });
+  await closeSession(ws, closedRecord.id);
+  const findings = await rexFindings(ws, await workspaceId(ws), REX_HOST, env(), stub.host);
+  expect(findings.map((f) => [f.check, f.severity])).toEqual([
+    ['session host', 'ok'],
+    ['rex hosting', 'info'],
+    ['rex windows', 'warn'],
+    ['rex windows', 'warn'],
+    ['rex windows', 'ok'],
+  ]);
+  expect(findings[0]?.message).toContain('rex test (api 31)');
+  expect(findings[2]?.message).toContain("stray window W2 ('by hand') in grp");
+  expect(findings[2]?.message).toContain('no record binds it');
+  expect(findings[2]?.message).toContain('end it: rex window close --session S W2');
+  expect(findings[3]?.message).toContain(`it held session ${closedRecord.id}, which is closed`);
+  expect(findings[4]?.message).toBe(`1 open session in rex: ${id} (working)`);
+  // The survey was asked about the open run's block only.
+  expect(stub.surveyed).toEqual([
+    { workspace: await workspaceId(ws), blocks: [BINDING], names: [expect.stringMatching(/-f0-/)] },
+  ]);
+});
+
+test.each<[string, Parameters<typeof rex>[0], string]>([
+  [
+    'a run closed behind Ward’s back',
+    { gone: true },
+    'is not running (no rex run) — start it again: ward session resume ID --detach; if it is done, close it: ward session close ID',
+  ],
+  [
+    'a failed run',
+    { dead: true },
+    "'s run exited 3, its window kept to show how — start it again (which clears the window): ward session resume ID --detach",
+  ],
+  [
+    'a shell Rex left after a restart',
+    { restored: 'shell' },
+    'rex restarted and left a shell where the run was — start it again: ward session resume ID --detach; if it is done, close it: ward session close ID; to end that window: rex window close --session S W1',
+  ],
+  [
+    'the conversation Rex brought back',
+    { restored: 'run' },
+    'Ward reads it as running and does not adopt it yet, so ward session close ID records the close and leaves the run standing; to end that window: rex window close --session S W1',
+  ],
+])('doctor on a Rex-hosted session: %s', async (_, options, expected) => {
+  const listing = await rexLaunch();
+  const stub = rex({ ...options, survey: [surveyed('W1', 'f0 coord', [BINDING.block])] });
+  const findings = await rexFindings(ws, await workspaceId(ws), REX_HOST, env(), stub.host);
+  const said = findings.filter((f) => f.check === 'rex windows' && f.severity === 'info');
+  expect(said.map((f) => f.message)).toEqual([
+    expect.stringContaining(expected.replaceAll('ID', listing.record.id)),
+  ]);
+});
+
 // -- below the cases --------------------------------------------------------------
 
 let ws: string;
@@ -258,21 +386,39 @@ async function rexLaunch(): Promise<OpenSessionListing> {
  * A Rex-like placement host: it finds the runs the record hands it, and
  * nothing else; its word, and what it was asked and handed.
  */
-function rex(options: { dead?: boolean; program?: ProgramState } = {}) {
+function rex(
+  options: {
+    dead?: boolean;
+    gone?: boolean;
+    program?: ProgramState;
+    restored?: Restored;
+    usable?: boolean;
+    survey?: SurveyedWindow[];
+  } = {},
+) {
   const placed: PlaceRequest[] = [];
   const closed: string[] = [];
   const handed: RecordedRuns[] = [];
+  const surveyed: SurveyRequest[] = [];
   let asked = 0;
   const stub = {
     placed,
     closed,
     handed,
+    surveyed,
     get asked() {
       return asked;
     },
     host: {
       kind: 'rex',
-      check: () => ({ usable: true, version: 'rex test (api 31)' }),
+      check: () =>
+        options.usable === false
+          ? {
+              usable: false as const,
+              reason:
+                'no Rex server is running — Ward never starts a Rex server; start Rex, then try again',
+            }
+          : { usable: true as const, version: 'rex test (api 31)' },
       prepare: () => {},
       place(request: PlaceRequest) {
         placed.push(request);
@@ -281,6 +427,7 @@ function rex(options: { dead?: boolean; program?: ProgramState } = {}) {
       find(session: string, recorded?: RecordedRuns): FindResult {
         if (recorded === undefined) return { outcome: 'answered', windows: [] };
         handed.push(recorded);
+        if (options.gone === true) return { outcome: 'answered', windows: [] };
         return {
           outcome: 'answered',
           windows: recorded.runs.map((run) => ({
@@ -289,6 +436,7 @@ function rex(options: { dead?: boolean; program?: ProgramState } = {}) {
             tags: { session, epoch: run.epoch },
             dead: options.dead === true,
             ...(options.dead === true ? { exitStatus: 3 } : {}),
+            ...(options.restored === undefined ? {} : { restored: options.restored }),
           })),
         };
       },
@@ -304,7 +452,21 @@ function rex(options: { dead?: boolean; program?: ProgramState } = {}) {
         return options.program ?? { outcome: 'unreported' };
       },
       whereToWatch: (group: string) => `in the Rex app, session '${group}'`,
+      survey(request: SurveyRequest) {
+        surveyed.push(request);
+        return { outcome: 'answered' as const, groups: ['grp'], windows: options.survey ?? [] };
+      },
     } satisfies PlacementHost,
   };
   return stub;
+}
+
+function surveyed(window: string, label: string, blocks: string[]): SurveyedWindow {
+  return {
+    group: 'grp',
+    window,
+    label,
+    blocks,
+    closeCommand: `rex window close --session S ${window}`,
+  };
 }

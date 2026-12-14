@@ -5628,6 +5628,7 @@ function describeLive(live: LiveState): string {
   const where = `${live.kind} host ${live.group ?? '?'}, window ${live.window ?? '?'}`;
   const strangers =
     live.strangers.length === 0 ? '' : ` — not its own: ${live.strangers.join(', ')}`;
+  if (live.restored !== undefined) return `${describeRestored(live, where)}${strangers}`;
   switch (live.state) {
     case 'live':
       return `running in ${where}${strangers}${describeOwnWord(live.program)}`;
@@ -5643,6 +5644,31 @@ function describeLive(live: LiveState): string {
       );
     case 'unknown':
       return `could not determine (${live.reason ?? 'no reason'})`;
+  }
+}
+
+/**
+ * A window the host restarted under (design/0125-rex-host-real-workspace/):
+ * what it holds now, and that Ward leaves it as it stands.
+ */
+function describeRestored(live: LiveState, where: string): string {
+  const after = `${live.kind} restarted since Ward placed the run`;
+  switch (live.restored) {
+    case 'run':
+      return (
+        `running in ${where} — ${after}, and brought this conversation back itself ` +
+        `(not yet adopted by Ward)${describeOwnWord(live.program)}`
+      );
+    case 'shell':
+      return (
+        `not running — ${after}, and put a shell where the run was (${where}); ` +
+        'Ward leaves that window as it stands'
+      );
+    default:
+      return (
+        `not running — ${after}, and something else runs in its window (${where}); ` +
+        'Ward leaves it as it stands'
+      );
   }
 }
 
@@ -5869,10 +5895,15 @@ function describeRun(run: SessionRun): string {
       : run.state === 'unknown'
         ? 'could not determine'
         : run.state === 'gone'
-          ? 'not running'
+          ? run.restored === 'shell'
+            ? 'not running, a shell in its window'
+            : run.restored === 'foreign'
+              ? 'not running, something else in its window'
+              : 'not running'
           : 'ended';
   const paint = run.state === 'live' ? pc.cyan : pc.yellow;
-  return paint(`[${run.kind}: ${said}]`);
+  const back = run.restored === 'run' ? ', brought back by the host' : '';
+  return paint(`[${run.kind}: ${said}${back}]`);
 }
 
 /** What a run says of itself, in a word or two: `working`, `blocked on permission`. */

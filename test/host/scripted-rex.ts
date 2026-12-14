@@ -112,10 +112,18 @@ export function project(argv: readonly string[], stdout: string): string {
   else if (verb === 'window' && sub === 'ls') {
     kept = {
       session_id: raw.session_id,
-      windows: ((raw.windows as Json[] | undefined) ?? []).map((w) =>
-        pick(w, ['window_id', 'label']),
-      ),
+      label: raw.label,
+      windows: ((raw.windows as Json[] | undefined) ?? []).map((w) => ({
+        ...pick(w, ['window_id', 'label']),
+        layers: ((w.layers as Json[] | undefined) ?? []).map((layer) => ({
+          blocks: ((layer.blocks as Json[] | undefined) ?? []).map((block) =>
+            pick(block, ['block_id']),
+          ),
+        })),
+      })),
     };
+  } else if (verb === 'block' && argv.at(-1) === 'size') {
+    kept = pick(raw, ['rows']);
   } else if (verb === 'block' && argv.at(-1) === 'process') {
     kept = {
       last_exit: raw.last_exit ?? null,

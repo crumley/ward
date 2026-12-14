@@ -60,6 +60,14 @@ export async function hostFindings(
   const host = given ?? hostOf(kind, env);
   const check = host.check();
   const wanted = configured.provenance !== 'absent' && configured.value === kind;
+  // A machine that places its runs in another host (design/0125-rex-host-real-workspace/)
+  // still reads tmux here: runs placed under tmux before, and the sweeps.
+  const elsewhere =
+    configured.provenance !== 'absent' &&
+    configured.value !== kind &&
+    configured.value !== 'foreground'
+      ? configured.value
+      : undefined;
   if (!check.usable) {
     return [
       {
@@ -68,8 +76,11 @@ export async function hostFindings(
         message: wanted
           ? `${kind} is not usable (${check.reason}) — agent.host is ${kind}, so every launch ` +
             'runs in the foreground instead and ends with its terminal; install tmux 3.2 or later'
-          : `${kind} is not usable (${check.reason}) — sessions run in the foreground; ` +
-            '--detach needs tmux 3.2 or later',
+          : elsewhere !== undefined
+            ? `${kind} is not usable (${check.reason}) — this machine places runs in ` +
+              `${elsewhere} (agent.host), so nothing new needs ${kind}`
+            : `${kind} is not usable (${check.reason}) — sessions run in the foreground; ` +
+              '--detach needs tmux 3.2 or later',
       },
     ];
   }
@@ -77,7 +88,12 @@ export async function hostFindings(
     {
       check: CAPABILITY,
       severity: 'ok',
-      message: `${check.version} — detached hosting available (ward session open --detach)`,
+      message:
+        elsewhere === undefined
+          ? `${check.version} — detached hosting available (ward session open --detach)`
+          : `${check.version} — this machine places new runs in ${elsewhere} (agent.host); ` +
+            `${kind} still holds the runs placed in it, and the restart and resume sweeps ` +
+            `read ${kind} alone`,
     },
   ];
   findings.push(...environmentFindings(host));
