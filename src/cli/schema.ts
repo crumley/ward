@@ -173,6 +173,14 @@ export const programShape = z.strictObject({
 export type ProgramShape = z.infer<typeof programShape>;
 
 /**
+ * What a run's window holds after its host restarted under it
+ * (design/0125-rex-host-real-workspace/): the run the host brought back
+ * (`run`, read as live), a shell the host put there (`shell`), or anything
+ * else (`foreign`) — both read as gone. Reported, never acted on.
+ */
+export const restoredShape = z.enum(['run', 'shell', 'foreign']);
+
+/**
  * Where a session's run stands, on its status row (design/0118-rex-host-first-slice/) —
  * present only for a run whose host keeps the run's own report, so the glance
  * spends no host call on a host that has nothing to add to it.
@@ -182,6 +190,8 @@ export const statusRunShape = z.strictObject({
   state: z.enum(['live', 'exited', 'gone', 'unknown']),
   program: programShape.optional(),
   reason: z.string().optional(),
+  /** What the run's window holds after its host restarted under it (0125). */
+  restored: restoredShape.optional(),
 });
 
 export const statusSessionShape = z.strictObject({
@@ -1584,6 +1594,8 @@ export const sessionLiveShape = z.strictObject({
   join: z.string().optional(),
   /** The run's own report, from a host that keeps one, while the run is live (0118). */
   program: programShape.optional(),
+  /** What the window holds after its host restarted under the run (0125). */
+  restored: restoredShape.optional(),
 });
 export type SessionLiveShape = z.infer<typeof sessionLiveShape>;
 

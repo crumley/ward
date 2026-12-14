@@ -69,6 +69,7 @@ describe.skipIf(REX === null)('the Rex transcripts agree with a real Rex server'
             mkdirSync(dir, { recursive: true });
             writeFileSync(join(dir, what), content);
           },
+          byHand: (argv) => recorded.runner.run(argv).stdout,
           waitFor(what, block, done) {
             const read = {
               program: () => real.run(['block', 'call', '-b', block, 'program_status']).stdout,

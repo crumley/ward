@@ -16,7 +16,7 @@ import type { PrForgeState } from '../forge/gh.ts';
 import { type ForgeProbe, prBelongsToRemote, probeForge } from '../forge/gh.ts';
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
-import type { HostKind, ProgramState } from '../host/host.ts';
+import type { HostKind, ProgramState, Restored } from '../host/host.ts';
 import type {
   ProjectRecord,
   RepositoryRecord,
@@ -397,6 +397,8 @@ export interface SessionRun {
   readonly state: 'live' | 'exited' | 'gone' | 'unknown';
   readonly program?: ProgramState;
   readonly reason?: string;
+  /** What the window holds after its host restarted (design/0125-rex-host-real-workspace/). */
+  readonly restored?: Restored;
 }
 
 /**
@@ -630,6 +632,7 @@ async function runOf(root: string, listing: OpenSessionListing): Promise<Session
       state: live.state,
       ...(live.program === undefined ? {} : { program: live.program }),
       ...(live.reason === undefined ? {} : { reason: live.reason }),
+      ...(live.restored === undefined ? {} : { restored: live.restored }),
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

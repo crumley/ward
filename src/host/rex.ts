@@ -13,8 +13,10 @@
 // its block AND that instance: within one server instance a block started with
 // no login shell holds the placed program until it exits, and a block found
 // under another instance holds what Rex brought back after a restart (a login
-// shell, or a run Rex resumed by itself), which is not the run Ward placed —
-// adopting the second is design 0121's step 7. Which Rex session is a floor's
+// shell, or a run Rex resumed by itself), which is not the run Ward placed:
+// `find` reads which it is (design/0125-rex-host-real-workspace/) and nothing
+// acts on it — adopting the one and closing the other are design 0121's step
+// 7, after the intent rules on them. Which Rex session is a floor's
 // group stays in this machine's Ward state (one small file per floor): it is
 // where the next run is placed, never how a placed one is found.
 //
@@ -38,7 +40,7 @@
 // Two environment seams, as tmux has: `WARD_REX_BIN` names the program, and
 // `WARD_REX_SERVER` the server (`rex -S ADDRESS`). Unset, Rex's own default
 // server is used — the one its app shows.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { WardError } from '../errors.ts';
 import { stateDir } from '../global/paths.ts';
@@ -53,6 +55,11 @@ import type {
   PlaceRequest,
   ProgramState,
   RecordedRuns,
+  Restored,
+  ScreenResult,
+  Survey,
+  SurveyedWindow,
+  SurveyRequest,
 } from './host.ts';
 
 type Env = Record<string, string | undefined>;
@@ -199,6 +206,16 @@ export function closeWindowArgv(rexSession: string, window: string): string[] {
   return ['window', 'close', '--session', rexSession, window];
 }
 
+/** The terminal's size: how many of the captured rows are its screen. */
+export function sizeArgv(block: string): string[] {
+  return ['block', 'call', '-b', block, 'size'];
+}
+
+/** A terminal's screen and scrollback, as text. */
+export function captureArgv(block: string): string[] {
+  return ['capture', '-b', block];
+}
+
 // -- the floor groups (where the next run is placed) ----------------------------
 
 /** One floor's group on one server: where this machine places that floor's next run. */
@@ -215,6 +232,21 @@ const enc = encodeURIComponent;
 
 function groupPath(state: string, workspace: string, floor: number): string {
   return join(state, 'rex', 'groups', enc(workspace), `${floor}.json`);
+}
+
+/** Every floor group this machine placed into for one workspace. */
+function groupsOf(state: string, workspace: string): GroupBinding[] {
+  const dir = join(state, 'rex', 'groups', enc(workspace));
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => readJson<GroupBinding>(join(dir, name)))
+    .filter((binding): binding is GroupBinding => binding?.type === 'ward-rex-group');
 }
 
 function readJson<T>(path: string): T | undefined {
@@ -241,7 +273,7 @@ interface ProcessInfo {
 }
 
 /** What `block call … process` says, in the terms this host decides on. */
-interface BlockProcess {
+export interface BlockProcess {
   readonly child?: ProcessInfo;
   readonly foreground?: ProcessInfo;
   readonly lastExit?: { readonly code: number; readonly error?: string };
@@ -347,6 +379,62 @@ export function believedState(proc: BlockProcess, statusStdout: string): Program
   };
 }
 
+/**
+ * What a bound block holds after the server restarted under it
+ * (design/0121-rex-host-replanned/, the table in _Adoption_): Rex puts a login
+ * shell in every block and, where it trusts a program's resume record, starts
+ * that program again as a job of the shell (measured on Rex 1.0.1). So the
+ * shell idle at its prompt — its foreground is itself — is Rex's stand-in; a
+ * job whose command line carries the session's conversation id is the run
+ * Rex brought back; anything else is not Ward's. A shell that has itself ended
+ * holds nothing either, and reads as the stand-in it was.
+ */
+export function restoredHolding(
+  proc: BlockProcess,
+  commandLine: string | undefined,
+  conversation: string | undefined,
+): Restored {
+  if (proc.lastExit !== undefined) return 'shell';
+  const { child, foreground } = proc;
+  if (foreground === undefined || foreground.pid === child?.pid) return 'shell';
+  if (conversation === undefined || conversation === '' || commandLine === undefined) {
+    return 'foreign';
+  }
+  const words = commandLine.trim().split(/\s+/);
+  return words.some((word) => word === conversation || word.includes(conversation))
+    ? 'run'
+    : 'foreign';
+}
+
+/**
+ * The screen out of a capture: Rex prints scrollback then screen, with the
+ * blank rows below the last written one left off, so the screen is the last
+ * `rows` lines of what was written (design/0125-rex-host-real-workspace/).
+ */
+export function screenOf(capture: string, rows: number): string {
+  const lines = capture.replace(/\n$/, '').split('\n');
+  return lines.slice(Math.max(0, lines.length - rows)).join('\n');
+}
+
+/** A word as a POSIX shell reads it back unchanged. */
+function quoted(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The command line of a process on this machine, or undefined when it cannot be read. */
+function psCommandLine(pid: number): string | undefined {
+  try {
+    const result = Bun.spawnSync(['ps', '-o', 'args=', '-p', String(pid)], {
+      stdin: 'ignore',
+      timeout: CALL_TIMEOUT_MS,
+    });
+    const out = result.stdout.toString().trim();
+    return result.exitCode === 0 && out !== '' ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // -- the host -----------------------------------------------------------------
 
 export interface RexHostOptions {
@@ -354,6 +442,11 @@ export interface RexHostOptions {
   readonly runner?: RexRunner;
   /** Where the floor groups are kept — this machine's Ward state unless given. */
   readonly stateDir?: string;
+  /**
+   * Reads a process's command line (`ps -o args=` unless given) — how a run Rex
+   * brought back after its restart is told from another program.
+   */
+  readonly commandLine?: (pid: number) => string | undefined;
 }
 
 /**
@@ -514,6 +607,26 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
   const anotherServer = (session: string, binding: RexBinding, here: string): string =>
     `session ${session} was placed on another Rex server (${binding.hostId}); this one is ${here}`;
 
+  /** What a block holds after a restart, by its process and the session's conversation. */
+  const holding = (proc: BlockProcess, recorded: RecordedRuns | undefined): Restored => {
+    const pid = proc.foreground?.pid;
+    const line =
+      pid === undefined || pid === proc.child?.pid
+        ? undefined
+        : (options.commandLine ?? psCommandLine)(pid);
+    return restoredHolding(proc, line, recorded?.conversation);
+  };
+
+  /** The command a human runs to end one window of this server. */
+  const closeCommand = (rexSession: string, window: string): string =>
+    [
+      program,
+      ...(server === undefined ? [] : ['-S', server]),
+      ...closeWindowArgv(rexSession, window),
+    ]
+      .map(quoted)
+      .join(' ');
+
   return {
     kind: 'rex',
     check(): HostCheck {
@@ -594,17 +707,23 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
         if (binding.hostId !== who.host) {
           return { outcome: 'unknown', reason: anotherServer(session, binding, who.host) };
         }
-        // Under another server instance the block holds what Rex brought back
-        // after a restart — a login shell, or a run it resumed itself — which
-        // is not the run Ward placed: it reads as no window at all.
-        if (binding.instanceId !== who.instance) continue;
         const where = blockPlace(binding.block);
         if (where.outcome === 'unknown') return { outcome: 'unknown', reason: where.reason };
         if (where.outcome === 'absent') continue;
         const read = blockProcess(binding.block);
         if (read.outcome === 'unknown') return { outcome: 'unknown', reason: read.reason };
         if (read.outcome === 'absent') continue;
-        const ended = read.process.lastExit;
+        const placedHere = binding.instanceId === who.instance;
+        const ended = placedHere ? read.process.lastExit : undefined;
+        // A clean exit's window is closed on the next read, within the server
+        // instance that placed it (design/0121-rex-host-replanned/): Rex keeps
+        // every window open so a failure's is kept, and tmux closes a clean
+        // one itself (design/0070-clean-exit-closes-window/). Nothing runs in
+        // it, so closing it ends nothing.
+        if (ended !== undefined && ended.code === 0) {
+          const closed = call(closeWindowArgv(where.rexSession, where.window));
+          if (closed.ok || closed.absent) continue;
+        }
         named ??= labels();
         windows.push({
           window: binding.block,
@@ -614,6 +733,9 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
           tags: { session, epoch: run.epoch },
           dead: ended !== undefined,
           ...(ended === undefined ? {} : exitOf(ended)),
+          // Under another server instance the block holds what Rex brought
+          // back after a restart, read here and never acted on.
+          ...(placedHere ? {} : { restored: holding(read.process, recorded) }),
         });
       }
       return { outcome: 'answered', windows };
@@ -655,8 +777,8 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
         return { outcome: 'unreported', reason: `no run of ${session} placed there` };
       const who = whoami();
       if ('error' in who) return { outcome: 'unreported', reason: who.error };
-      if (run.binding.hostId !== who.host || run.binding.instanceId !== who.instance) {
-        return { outcome: 'unreported', reason: 'the window no longer holds the run' };
+      if (run.binding.hostId !== who.host) {
+        return { outcome: 'unreported', reason: 'the run was placed on another Rex server' };
       }
       const read = blockProcess(window);
       if (read.outcome !== 'read') {
@@ -665,9 +787,110 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
           reason: read.outcome === 'absent' ? 'the window is gone' : read.reason,
         };
       }
+      // After a restart, only the run Rex brought back speaks for the session.
+      if (run.binding.instanceId !== who.instance && holding(read.process, recorded) !== 'run') {
+        return { outcome: 'unreported', reason: 'the window no longer holds the run' };
+      }
       const status = call(programStatusArgv(window));
       if (!status.ok) return { outcome: 'unreported', reason: status.reason };
       return believedState(read.process, status.stdout);
+    },
+    screen(window: string, session: string, recorded?: RecordedRuns): ScreenResult {
+      const run = recordedRun(window, recorded);
+      if (run === undefined) {
+        return {
+          outcome: 'absent',
+          reason: `block ${window} is not one the record of '${session}' binds`,
+        };
+      }
+      const who = whoami();
+      if ('error' in who) {
+        return who.noServer
+          ? { outcome: 'absent', reason: who.error }
+          : { outcome: 'unknown', reason: who.error };
+      }
+      if (run.binding.hostId !== who.host) {
+        return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
+      }
+      const read = blockProcess(window);
+      if (read.outcome === 'absent') return { outcome: 'absent', reason: 'the window is gone' };
+      if (read.outcome === 'unknown') return { outcome: 'unknown', reason: read.reason };
+      if (read.process.lastExit !== undefined) {
+        return { outcome: 'absent', reason: 'the run has ended' };
+      }
+      if (run.binding.instanceId !== who.instance && holding(read.process, recorded) !== 'run') {
+        return { outcome: 'absent', reason: 'the window no longer holds the run' };
+      }
+      const size = call(sizeArgv(window));
+      if (!size.ok) return { outcome: 'unknown', reason: size.reason };
+      const rows = (JSON.parse(size.stdout) as { rows?: unknown }).rows;
+      const captured = call(captureArgv(window));
+      if (!captured.ok) return { outcome: 'unknown', reason: captured.reason };
+      return {
+        outcome: 'read',
+        screen: screenOf(captured.stdout, typeof rows === 'number' ? rows : 0),
+      };
+    },
+    survey(request: SurveyRequest): Survey {
+      const who = whoami();
+      if ('error' in who) {
+        return who.noServer
+          ? { outcome: 'answered', groups: [], windows: [] }
+          : { outcome: 'unknown', reason: who.error };
+      }
+      // The workspace's groups on this server: the ones this machine placed
+      // into, any wearing a name the workspace gives a floor's group, and any
+      // that holds a block an open record binds here.
+      const sessions = new Set(
+        groupsOf(state, request.workspace)
+          .filter((group) => group.server === who.host)
+          .map((group) => group.rexSession),
+      );
+      if (request.names.length > 0) {
+        for (const [rexSession, label] of labels()) {
+          if (request.names.includes(label)) sessions.add(rexSession);
+        }
+      }
+      for (const binding of request.blocks) {
+        if (binding.hostId !== who.host) continue;
+        const where = blockPlace(binding.block);
+        if (where.outcome === 'unknown') return { outcome: 'unknown', reason: where.reason };
+        if (where.outcome === 'read') sessions.add(where.rexSession);
+      }
+      const groups: string[] = [];
+      const windows: SurveyedWindow[] = [];
+      for (const rexSession of [...sessions].sort()) {
+        const answer = call(groupWindowsArgv(rexSession));
+        if (!answer.ok) {
+          if (answer.absent) continue;
+          return { outcome: 'unknown', reason: answer.reason };
+        }
+        const raw = JSON.parse(answer.stdout) as {
+          label?: unknown;
+          windows?: {
+            window_id?: unknown;
+            label?: unknown;
+            layers?: { blocks?: { block_id?: unknown }[] }[];
+          }[];
+        };
+        const group = typeof raw.label === 'string' ? raw.label : rexSession;
+        groups.push(group);
+        for (const window of raw.windows ?? []) {
+          if (typeof window.window_id !== 'string') continue;
+          const blocks = (window.layers ?? [])
+            .flatMap((layer) => layer.blocks ?? [])
+            .map((block) => block.block_id)
+            .filter((id): id is string => typeof id === 'string');
+          windows.push({
+            group,
+            window: window.window_id,
+            label: typeof window.label === 'string' ? window.label : '',
+            blocks,
+            closeCommand: closeCommand(rexSession, window.window_id),
+          });
+        }
+      }
+      return { outcome: 'answered', groups, windows };
     },
     whereToWatch(group: string): string {
       return `in the Rex app, session '${group}'`;

@@ -268,6 +268,7 @@ function statusSessionJson(session: SessionStatus): StatusSessionShape {
               ? {}
               : { program: programJson(session.run.program) }),
             ...(session.run.reason === undefined ? {} : { reason: session.run.reason }),
+            ...(session.run.restored === undefined ? {} : { restored: session.run.restored }),
           },
         }),
   };
@@ -1284,6 +1285,7 @@ function liveJson(live: NonNullable<SessionOverlay['live']>): SessionLiveShape {
     strangers: [...live.strangers],
     ...(live.join === undefined ? {} : { join: live.join }),
     ...(live.program === undefined ? {} : { program: programJson(live.program) }),
+    ...(live.restored === undefined ? {} : { restored: live.restored }),
   };
 }
 

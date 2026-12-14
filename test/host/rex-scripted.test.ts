@@ -11,7 +11,7 @@
 // - the pure readings the host decides on: whose report is believed, and how
 //   an ended run is told.
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { RecordedRuns } from '../../src/host/host.ts';
+import type { RecordedRuns, Restored } from '../../src/host/host.ts';
 import {
   believedState,
   blockInspectArgv,
@@ -20,9 +20,13 @@ import {
   MINIMUM_API_REVISION,
   parseProcess,
   processArgv,
+  programStatusArgv,
   type RexReply,
   type RexRunner,
+  restoredHolding,
   rexHost,
+  screenOf,
+  sessionsArgv,
   whoamiArgv,
 } from '../../src/host/rex.ts';
 import type { RexBinding } from '../../src/store/types.ts';
@@ -49,6 +53,7 @@ describe('every scenario, played back from its transcript', () => {
         host: () => rexHost({}, { runner, stateDir: state }),
         hostWithoutServer: () => rexHost({}, { runner, stateDir: state }),
         cue: () => {},
+        byHand: (argv) => runner.run(argv).stdout,
         waitFor: () => {},
       };
       scenario.run(stage);
@@ -76,6 +81,7 @@ const EPOCH = '2026-12-10T12:00:00.000Z';
 const HOST_ID = 'host-here';
 const INSTANCE = 'instance-now';
 const BLOCK = 'block:B1';
+const CONVERSATION = '0b4a1c9e-1111-4222-8333-444455556666';
 const WINDOW = 'window:W1';
 const WHO = {
   host_id: HOST_ID,
@@ -140,20 +146,66 @@ describe('faults', () => {
     if (found.outcome === 'unknown') expect(found.reason).toContain('another Rex server');
   });
 
-  test('after a restart of the server, the block holds what Rex brought back: not the run, never ended', () => {
-    const host = rexHost({}, { runner: scripted([[whoamiArgv(), ok(WHO)]]) });
-    const before = recordOf({ instanceId: 'instance-before' });
-    // No block is asked about: the instance alone says the block is not the run.
-    expect(host.find(SESSION, before)).toEqual({ outcome: 'answered', windows: [] });
+  // After a restart of the server the block holds what Rex brought back
+  // (measured on Rex 1.0.1, design/0125-rex-host-real-workspace/): read and
+  // reported, never closed — adoption and the restored-shell close are 0121's
+  // step 7.
+  test.each<[string, object, string | undefined, Restored]>([
+    [
+      'an idle login shell: Rex put it where the run was',
+      restoredProc(500, 500),
+      undefined,
+      'shell',
+    ],
+    [
+      'the conversation, started again by Rex as a job of the shell',
+      restoredProc(500, 501, 'bash'),
+      `/bin/sh /x/claude --resume ${CONVERSATION} --name n`,
+      'run',
+    ],
+    ['another program in the shell', restoredProc(500, 501, 'vim'), 'vim notes.md', 'foreign'],
+  ])('after a restart, %s', (_, proc, line, restored) => {
+    const before = { ...recordOf({ instanceId: 'instance-before' }), conversation: CONVERSATION };
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [blockInspectArgv(BLOCK), ok({ session_id: 'session:S1', block: { window_id: WINDOW } })],
+          [processArgv(BLOCK), ok(proc)],
+          [sessionsArgv(), ok({ sessions: [{ session_id: 'session:S1', label: 'ws-f1-alpha' }] })],
+          [processArgv(BLOCK), ok(proc)],
+          [
+            programStatusArgv(BLOCK),
+            ok({ records: [{ state: 'working', owner: { pid: 501, name: 'bash' } }] }),
+          ],
+        ]),
+        commandLine: () => line,
+      },
+    );
+    expect(host.find(SESSION, before)).toEqual({
+      outcome: 'answered',
+      windows: [
+        {
+          window: BLOCK,
+          groups: [{ name: 'ws-f1-alpha', stamp: before.group }],
+          tags: { session: SESSION, epoch: EPOCH },
+          dead: false,
+          restored,
+        },
+      ],
+    });
+    // Only the run Rex brought back speaks for the session.
+    expect(host.programState?.(BLOCK, SESSION, before)).toEqual(
+      restored === 'run'
+        ? { outcome: 'reported', state: 'working' }
+        : { outcome: 'unreported', reason: 'the window no longer holds the run' },
+    );
     const closed = host.close(BLOCK, SESSION, before);
     expect(closed.outcome).toBe('refused');
     if (closed.outcome === 'refused') {
       expect(closed.reason).toContain('has been through a restart of the Rex server');
     }
-    expect(host.programState?.(BLOCK, SESSION, before)).toEqual({
-      outcome: 'unreported',
-      reason: 'the window no longer holds the run',
-    });
   });
 
   test('a block Rex no longer holds is closed already', () => {
@@ -285,6 +337,41 @@ test('a transcript keeps only what the host reads: no account, no home, no layou
   );
 });
 
+test.each<[string, string | undefined, string | undefined, Restored]>([
+  ['a shell at its prompt', undefined, CONVERSATION, 'shell'],
+  ['the recorded conversation resumed', `claude --resume ${CONVERSATION}`, CONVERSATION, 'run'],
+  [
+    'pi resumed from its located file',
+    `pi --session /h/s/2026_${CONVERSATION}.jsonl`,
+    CONVERSATION,
+    'run',
+  ],
+  [
+    'another conversation',
+    'claude --resume 99999999-0000-0000-0000-000000000000',
+    CONVERSATION,
+    'foreign',
+  ],
+  ['a command line that cannot be read', undefined, CONVERSATION, 'foreign'],
+  [
+    'a record with no conversation to look for',
+    `claude --resume ${CONVERSATION}`,
+    undefined,
+    'foreign',
+  ],
+])('what a restored block holds: %s', (name, line, conversation, expected) => {
+  const job = name === 'a shell at its prompt' ? restoredProc(7, 7) : restoredProc(7, 8, 'node');
+  expect(restoredHolding(parseProcess(JSON.stringify(job)), line, conversation)).toBe(expected);
+});
+
+test.each<[string, string, number, string]>([
+  ['a screen with scrollback above it', 'old\nolder\na\nb\nc\n', 3, 'a\nb\nc'],
+  ['fewer lines written than rows', 'a\nb\n', 24, 'a\nb'],
+  ['nothing written', '\n', 24, ''],
+])('the screen out of a capture: %s', (_, capture, rows, screen) => {
+  expect(screenOf(capture, rows)).toBe(screen);
+});
+
 // -- below the cases ------------------------------------------------------------------
 
 const temps: string[] = [];
@@ -300,6 +387,15 @@ function temp(): string {
 
 function ok(body: object): RexReply {
   return { exitCode: 0, stdout: `${JSON.stringify(body)}\n`, stderr: '', timedOut: false };
+}
+
+/** A block after a restart: a login shell as its child, and what is in front. */
+function restoredProc(child: number, foreground: number, name = 'zsh'): object {
+  return {
+    last_exit: null,
+    child: { pid: child, name: 'zsh' },
+    foreground: { pid: foreground, name: foreground === child ? 'zsh' : name },
+  };
 }
 
 function timedOut(): RexReply {

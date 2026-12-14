@@ -67,10 +67,11 @@ where they are:
   [`host/rex-conformance-live.test.ts`](host/rex-conformance-live.test.ts), which proves the
   committed Rex transcripts that [`host/rex-scripted.test.ts`](host/rex-scripted.test.ts) plays back
   in the fast tier, and [`cli/rex-session-live.test.ts`](cli/rex-session-live.test.ts), the hosted
-  session through the CLI (design [0118](../design/0118-rex-host-first-slice/README.md)). Each
-  starts a private server of its own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks
-  to the machine's: run them when you touch `src/host/rex.ts`, and re-record with
-  `WARD_RECORD_REX=1` when the conversation changes on purpose.
+  session through the CLI (design [0118](../design/0118-rex-host-first-slice/README.md); doctor and
+  a server restart since [0125](../design/0125-rex-host-real-workspace/README.md)). Each starts a
+  private server of its own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the
+  machine's: run them when you touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when
+  the conversation changes on purpose.
 
 ## Probing a real harness
 

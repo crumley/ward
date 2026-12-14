@@ -147,7 +147,25 @@ export interface Placement {
 export interface RecordedRuns {
   readonly group: GroupStamp;
   readonly runs: readonly { readonly epoch: string; readonly binding: RexBinding }[];
+  /**
+   * The harness's own id for the session's conversation (the record's handle
+   * without its harness prefix), when the record has one: what a run the host
+   * brought back after its own restart is recognized by, on its command line
+   * (design/0125-rex-host-real-workspace/).
+   */
+  readonly conversation?: string;
 }
+
+/**
+ * What a bound window holds after the host restarted under it
+ * (design/0121-rex-host-replanned/, _Adoption_; read since
+ * design/0125-rex-host-real-workspace/): `run`, the recorded conversation the
+ * host started again by itself; `shell`, a login shell the host put where the
+ * run was, idle at its prompt; `foreign`, anything else — a shell someone is
+ * using, or another program. Reported, never acted on: adopting the first and
+ * closing the second are design 0121's step 7, after the intent's rulings.
+ */
+export type Restored = 'run' | 'shell' | 'foreign';
 
 /** One window found carrying a session tag. */
 export interface FoundWindow {
@@ -168,6 +186,12 @@ export interface FoundWindow {
   readonly dead: boolean;
   readonly exitStatus?: number;
   readonly exitSignal?: string;
+  /**
+   * Present when the host restarted since the run was placed, saying what the
+   * window holds now ({@link Restored}) — only from a host whose windows
+   * outlive their programs across its own restart (Rex).
+   */
+  readonly restored?: Restored;
 }
 
 export interface FoundGroup {
@@ -432,7 +456,8 @@ export type ScreenResult =
  * What a run says of itself through the host, where the host keeps a run's
  * own report (design/0091-session-restart/: the Program Status Protocol,
  * OSC 7501, as a host exposes it): `unreported` when the host keeps none or
- * the run sent none. Reserved: no host in this build implements it.
+ * the run sent none. Rex keeps it (design/0118-rex-host-first-slice/); tmux
+ * does not.
  */
 export type ProgramState =
   | {
@@ -516,7 +541,59 @@ export interface PlacementHost {
    * sentence (design/0118-rex-host-first-slice/). Absent where `joinCommand` says it.
    */
   whereToWatch?(group: string): string;
+  /**
+   * Read the visible screen of a session's run, as {@link SessionHost.screen}
+   * does; on a host whose windows carry no tags, only a window `recorded`
+   * binds (design/0125-rex-host-real-workspace/).
+   */
+  screen?(window: string, session: string, recorded?: RecordedRuns): ScreenResult;
+  /**
+   * What a host whose windows carry no tags holds in this workspace's groups,
+   * for doctor (design/0125-rex-host-real-workspace/): every window of every
+   * group it knows to be the workspace's, each with the blocks it holds and
+   * the command that would end it. The record's bindings say which are runs;
+   * a host that tags its windows answers `inventory` instead.
+   */
+  survey?(request: SurveyRequest): Survey;
 }
+
+/** What a survey is asked about: one workspace, and the blocks its records bind. */
+export interface SurveyRequest {
+  readonly workspace: string;
+  /**
+   * The blocks the open sessions' latest launches bind: the group holding each
+   * is surveyed, wherever it stands.
+   */
+  readonly blocks: readonly RexBinding[];
+  /**
+   * The names the workspace gives its floors' groups: a group wearing one is
+   * surveyed too, so one this machine's state has forgotten is still seen.
+   */
+  readonly names: readonly string[];
+}
+
+/** One window of a workspace's group, as a survey sees it. */
+export interface SurveyedWindow {
+  /** The group it stands in, by the name a human finds it under. */
+  readonly group: string;
+  /** The host's own id for the window. */
+  readonly window: string;
+  /** What the window is labelled — presentation only. */
+  readonly label: string;
+  /** The blocks (terminals) it holds: what a record's binding names. */
+  readonly blocks: readonly string[];
+  /** The command a human runs to end the window — for a finding's remedy. */
+  readonly closeCommand: string;
+}
+
+export type Survey =
+  | {
+      readonly outcome: 'answered';
+      /** The groups surveyed, by name. */
+      readonly groups: readonly string[];
+      readonly windows: readonly SurveyedWindow[];
+    }
+  | { readonly outcome: 'unknown'; readonly reason: string };
 
 /**
  * A host that can do what Ward asks of a full host: the placement core, and
