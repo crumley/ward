@@ -55,8 +55,9 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
 - **Run the gate as it will run in CI.** Run it with `WARD_AGENT` unset
   (`env -u WARD_AGENT
   mise run check`): a session Ward launched carries it, and tests that drive
-  `ward` read it. A fresh checkout or worktree needs `mise run deps` before any test. After a
-  rebase, rerun the whole gate and push only on its success, joined so a failure stops the push:
+  `ward` read it. The same holds for a single file (`env -u WARD_AGENT bun test FILE`). A fresh
+  checkout or worktree needs `mise run deps` before any test. After a rebase, rerun the whole gate
+  and push only on its success, joined so a failure stops the push:
   `env -u WARD_AGENT mise run check && git push --force-with-lease`.
 
 **Why so strict:** an automated check is feedback an agent gets in seconds, on every iteration; a
@@ -150,7 +151,16 @@ Some changes fail a test on purpose until the change says it meant them:
   the catalog): append the outgoing default's sha256 to its history (`src/workspace/lineage.ts`,
   `FLOOR_AGENTS_MD_HISTORY` in `src/workspace/floor-manifest.ts`) and re-pin the current hash in
   `test/workspace/lineage.test.ts` or `test/workspace/floor-manifest.test.ts`. A workspace still
-  carrying the old bytes would otherwise read as customized and stop upgrading.
+  carrying the old bytes would otherwise read as customized and stop upgrading. Both templates are
+  exported from `src/workspace/templates.ts` (`AGENTS_MD`, `FLOOR_AGENTS_MD`); only the floor
+  manifest's history lives in `floor-manifest.ts`. Hash the outgoing text from a copy of the file as
+  it was (`git show HEAD:src/workspace/templates.ts > SCRATCH/templates.ts`, or `origin/main:`),
+  imported by its absolute path in the recompute command below: never through `git stash`, whose
+  list every worktree of the repository shares, so parallel builders can pop each other's work.
+  Template prose is hand-wrapped at 100 columns and no formatter rewraps it (a few older lines run
+  past): reflow only the sentences you changed, so sibling template changes do not conflict, and
+  check the lines you added with `git diff -U0 src/workspace/templates.ts | grep -E '^\+.{101}'`.
+  macOS `awk` counts bytes, so `awk 'length > 100'` also flags every line holding an em dash.
 - **Two pull requests that both changed a template** (the root `AGENTS.md`, or the floor manifest
   and its `FLOOR_AGENTS_MD_HISTORY`) conflict on the lineage when the second is rebased.
   `ward worktree rebase` aborts on that conflict, so rebase in the worktree itself
@@ -160,8 +170,10 @@ Some changes fail a test on purpose until the change says it meant them:
   pin in the test. `lineageOf` is local to the test and not an export, so recompute with the two
   imports, from the worktree's top:
   `bun -e "import {AGENTS_MD} from './src/workspace/templates.ts'; import {sha256OfText} from './src/workspace/lineage.ts'; console.log(sha256OfText(AGENTS_MD))"`
-  (`FLOOR_AGENTS_MD` for the floor manifest). Then check the rest of what both sides may have
-  pinned: the format-guard entries, the convergence step counts and the schema.
+  (`FLOOR_AGENTS_MD` for the floor manifest). When both sides appended the same outgoing hash, git
+  keeps one copy and the conflict is only over the "current since" comment. Then check the rest of
+  what both sides may have pinned: the format-guard entries, the convergence step counts and the
+  schema. Run `mise run deps` after a rebase that moves `bun.lock`.
 - **A record shape**: re-pin with `WARD_PIN_SHAPES=1 bun test test/store/format.test.ts`, after
   adding any new record type to `recordShapes()`. A raised format level is appended to
   `FORMAT_LEVELS` in `src/store/format.ts`.
@@ -188,7 +200,10 @@ the value, which is how two pull requests that each pass alone turn main red tog
   not at module top level. Pass `env` explicitly to `Bun.spawn`, `homeDir(env)` and `Bun.which`: Bun
   ignores a runtime change to `process.env` for them.
 - **A module-level `const` below the CLI's top-level run, or below a `test.each` table, is in its
-  temporal dead zone** when the run reads it. Declare it above, or inline it.
+  temporal dead zone** when the run reads it. Declare it above, or inline it. An import cycle does
+  the same at load: `src/store/types.ts` imports `agentSettingsSchema` from `src/agent/settings.ts`,
+  so `settings.ts` cannot import anything that reaches `store/types.ts` (`src/host/host.ts`, say),
+  and Bun fails with "Cannot access X before initialization".
 - **Floor arguments** parse through `floorNumber()` and are resolved once (`resolveFloorArgs`), so a
   new floor option accepts slugs for free. A refusal that depends on the record is a `WardError`
   after parsing, not a parse failure, which would print the whole usage.

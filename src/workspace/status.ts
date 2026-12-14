@@ -139,6 +139,7 @@ export function settledProject(
   );
   if (closes.length === 0) return false;
   return settled(
+    // biome-ignore lint/complexity/useMathMinMax: ISO timestamps are strings, which Math.max cannot compare
     closes.reduce((newest, at) => (at > newest ? at : newest)),
     now,
   );
