@@ -10,6 +10,7 @@ import pkg from '../../package.json' with { type: 'json' };
 import { hostFindings } from '../../src/agent/host-findings.ts';
 import type { AgentHost, Resolved } from '../../src/agent/settings.ts';
 import { type FoundWindow, type InventoryGroup, remedy } from '../../src/host/host.ts';
+import { tmuxHost } from '../../src/host/tmux.ts';
 import type { SessionRecord } from '../../src/store/types.ts';
 import type { Finding } from '../../src/workspace/doctor.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
@@ -22,8 +23,9 @@ import {
 } from '../../src/workspace/sessions.ts';
 import { openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, makeTempDir, removeDir } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
-import { type FakeHostOptions, fakeHost } from './fake-host.ts';
+import { type FakeHost, type FakeHostOptions, fakeHost } from './fake-host.ts';
 
 const unset: Resolved<AgentHost> = { provenance: 'default', value: 'foreground' };
 
@@ -316,6 +318,9 @@ const rows: Row[] = [
   },
 ];
 
+/** The second word of every command the rows' findings quoted: `kill-window`, `session`… */
+const quoted = new Set<string>();
+
 test.each(rows)('$name', async (row) => {
   const host = fakeHost(await row.arrange());
   const findings = await hostFindings(ws, id, unset, {}, host);
@@ -328,6 +333,27 @@ test.each(rows)('$name', async (row) => {
   expect(findings.some((finding) => finding.severity === 'error')).toBe(false);
   expect(host.closed).toEqual([]); // hygiene reports; it never ends anything
   expect(host.placed).toEqual([]);
+  // The same state with tmux's own commands in the remedies: every command a
+  // finding quotes pastes as it stands (design/0134-plain-tmux-suggestions/).
+  const spoken = await hostFindings(ws, id, unset, {}, withTmuxCommands(host));
+  for (const command of expectPlainText(spoken.map((finding) => finding.message))) {
+    quoted.add(command.split(' ')[1] ?? '');
+  }
+});
+
+test('the rows above held a remedy of every kind to the plain-command rule', () => {
+  // So a finding that quotes one is checked: the rule saw each command a
+  // tmux remedy can be, and the ward commands beside them.
+  for (const kind of [
+    'kill-window',
+    'kill-session',
+    'unlink-window',
+    'move-window',
+    'set-environment',
+    'session',
+  ]) {
+    expect(quoted).toContain(kind);
+  }
 });
 
 test('a host with no command to forget a variable still reports it, saying so by name', async () => {
@@ -354,6 +380,20 @@ test.each<[string, Resolved<AgentHost>, Finding['severity']]>([
 });
 
 // -- scaffolding ------------------------------------------------------------------
+
+/** The fake's state with the real tmux host's command builders in its remedies. */
+function withTmuxCommands(host: FakeHost): FakeHost {
+  const tmux = tmuxHost({});
+  return {
+    ...host,
+    joinCommand: tmux.joinCommand,
+    closeCommand: tmux.closeCommand,
+    endGroupCommand: tmux.endGroupCommand,
+    unlinkCommand: tmux.unlinkCommand,
+    moveCommand: tmux.moveCommand,
+    forgetEnvCommand: tmux.forgetEnvCommand,
+  };
+}
 
 function ok(check: string, ...parts: string[]): Partial<Finding> {
   return { check, severity: 'ok', message: containing(parts) };

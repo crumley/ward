@@ -73,7 +73,7 @@ import type {
   TypeRequest,
   TypeResult,
 } from './host.ts';
-import { spokenProgram } from './spoken-program.ts';
+import { spokenCommand, spokenProgram } from './spoken-program.ts';
 import { squash, TYPEABLE } from './tmux.ts';
 
 type Env = Record<string, string | undefined>;
@@ -467,10 +467,6 @@ export function screenOf(capture: string, rows: number): string {
 }
 
 /** A word as a POSIX shell reads it back unchanged. */
-function quoted(word: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
-}
-
 /** The command line of a process on this machine, or undefined when it cannot be read. */
 function psCommandLine(pid: number): string | undefined {
   try {
@@ -849,13 +845,11 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
 
   /** The command a human runs to end one window of this server. */
   const closeCommand = (rexSession: string, window: string): string =>
-    [
+    spokenCommand([
       spokenProgram('rex', program, env),
       ...(server === undefined ? [] : ['-S', server]),
       ...closeWindowArgv(rexSession, window),
-    ]
-      .map(quoted)
-      .join(' ');
+    ]);
 
   return {
     kind: 'rex',

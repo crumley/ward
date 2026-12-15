@@ -4814,8 +4814,8 @@ function restartTarget(args: RestartArgs): string | undefined {
     }
     if (args.id === undefined) {
       throw new WardError(
-        'name the session to restart (ward session restart ID — ids are in ward status), or ' +
-          `see what a sweep would restart: ${plan}`,
+        'name the session to restart by its id (ward status lists them), or see what a sweep ' +
+          `would restart: ${plan}`,
       );
     }
     return args.id;
@@ -5001,8 +5001,8 @@ function resumeTarget(args: ResumeArgs): string | undefined {
     }
     if (args.id === undefined) {
       throw new WardError(
-        `name the session to resume (ward session resume ID — ids are in ward status), ` +
-          `or see what a bulk resume would bring back: ${plan}`,
+        'name the session to resume by its id (ward status lists them), or see what a bulk ' +
+          `resume would bring back: ${plan}`,
       );
     }
     return args.id;
@@ -5016,7 +5016,8 @@ function resumeTarget(args: ResumeArgs): string | undefined {
   if (args.foreground) {
     throw new WardError(
       '--all hosts every run detached — one terminal cannot hold several runs in the ' +
-        'foreground. Resume one session here with: ward session resume ID --foreground',
+        'foreground. Resume one session here with ward session resume, its id (ward status ' +
+        'lists them) and --foreground',
     );
   }
   if (args.onExit !== undefined) {
@@ -5176,7 +5177,11 @@ function resumeClosing(
       pc.yellow(
         `${counts.gone === 1 ? '1 session' : `${counts.gone} sessions`} cannot be resumed: the ` +
           'harness history is gone. Nothing was attempted and no event was written; each stays ' +
-          'open until you close it (ward session close ID) or start a fresh session in its place.',
+          'open until you close it or start a fresh session in its place. To close: ' +
+          sessions
+            .filter((s) => s.step === 'gone')
+            .map((s) => `ward session close ${s.record.id}`)
+            .join('; '),
       ),
     );
   }
@@ -5199,7 +5204,7 @@ function resumeClosing(
       pc.dim(
         'Every open hosted session is here, including any whose run had already ended before ' +
           'its host went away: Ward does not store whether a run was going. Close what should ' +
-          'not come back (ward session close ID), then:',
+          'not come back with ward session close and its id from the rows above, then:',
       ),
       `start them: ward session resume --all${plan.floor === undefined ? '' : ` --floor ${plan.floor}`} --go`,
     );

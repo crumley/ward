@@ -255,7 +255,7 @@ export const SCENARIOS: readonly Scenario[] = [
         linked.outcome === 'answered' && linked.windows[0]?.groups.map((g) => g.name).sort(),
       ).toEqual([F0, F1, F2]);
       expect(host.unlinkCommand(coord.window, F1)).toEndWith(
-        `unlink-window -t =${F1}:${coord.window}`,
+        `unlink-window -t '=${F1}:${coord.window}'`,
       );
       stage.tmux('unlink-window', '-t', `=${F1}:${coord.window}`);
       expect(windowsIn(stage, F1)).toEqual(['alpha']);
@@ -342,9 +342,17 @@ export const SCENARIOS: readonly Scenario[] = [
       host.prepare();
       // Someone else's session wearing the name the floor's host would take: never joined.
       stage.tmux('new-session', '-d', '-s', F2, 'sleep 600');
-      expect(() => host.place(request(stage, 'beta', { floor: 2 }))).toThrow(
+      let refusal = '';
+      try {
+        host.place(request(stage, 'beta', { floor: 2 }));
+      } catch (error) {
+        refusal = (error as Error).message;
+      }
+      expect(refusal).toContain(
         `a tmux session named '${F2}' already exists and is not this workspace's floor 2 host`,
       );
+      // Its remedy ends that session on the server Ward uses, quoted to paste (design/0134).
+      expect(refusal).toContain(`kill-session -t '=${F2}') and open again`);
       expect(windowsIn(stage, F2)).toEqual(['']);
       // Another workspace's host of the same floor is not this one's.
       stage.tmux('new-session', '-d', '-s', 'other-f1', 'sleep 600');

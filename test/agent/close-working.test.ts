@@ -30,6 +30,7 @@ import {
 } from '../../src/workspace/sessions.ts';
 import { closeTask, openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, makeTempDir, removeDir } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
 import { type FakeHostOptions, fakeHost } from './fake-host.ts';
 
@@ -235,6 +236,14 @@ test('several working it, one busy: refused naming every busy one, nothing typed
   await expect(closing).rejects.not.toThrow(`${idle.id}:`);
   // Not idle is not something the operator's word passes, so the override is not offered.
   await expect(closing).rejects.not.toThrow('--assume-idle');
+  // Each refused session's own commands, its id filled in (design/0134).
+  const refusal = await closing.catch((error: Error) => error.message);
+  for (const one of [busy, asking]) {
+    expect(refusal).toContain(
+      `join it: ward session attach ${one.id}; or close it: ward session close ${one.id}`,
+    );
+  }
+  expectPlainText([String(refusal)]);
   expect(fake.typed).toEqual([]);
   expect(head()).toBe(before);
 });
@@ -272,6 +281,8 @@ test('a draft found as the exit line is typed refuses, naming any run already en
 
   await expect(closing).rejects.toThrow(`${second.id}: its input line holds a draft`);
   await expect(closing).rejects.toThrow(`The run of ${first.id} was already ended`);
+  await expect(closing).rejects.toThrow(`conversation intact: ward session resume ${first.id}`);
+  expectPlainText([String(await closing.catch((error: Error) => error.message))]);
   // The record is as it was: both still open, the task too.
   expect(head()).toBe(before);
   expect((await findSession(ws, first.id)).record.state).toBe('open');

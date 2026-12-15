@@ -41,6 +41,7 @@ import { workspaceId } from '../../src/workspace/identity.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import { openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, type CliResult, makeTempDir, removeDir } from '../helpers.ts';
+import { commandsIn, expectPlainText, readCommand, SHELLS } from './plain-command.ts';
 
 // Real tmux on a shared CI runner: a re-create-then-join round trip took over
 // 5s on macOS (Bun's default per-test limit) while passing on Linux.
@@ -60,7 +61,7 @@ describe.skipIf(TMUX === null)('a real tmux, on a private server', () => {
     const host = `${name}-f0-workspace`;
     expect(opened.events).toEqual([{ event: 'opened', at: opened.openedAt, host: 'tmux' }]);
     expect(opened.live).toMatchObject({ kind: 'tmux', state: 'live', floor: 0, host });
-    expect(opened.live?.join).toBe(`tmux -L ${SOCKET} attach -t =${host}`);
+    expect(opened.live?.join).toBe(`tmux -L ${SOCKET} attach -t '=${host}'`);
 
     // Found by stamp: this workspace's immutable id, and the floor.
     expect(hostsOf(await workspaceId(ws))).toEqual([{ name: host, floor: '0' }]);
@@ -211,9 +212,23 @@ describe.skipIf(TMUX === null)('a real tmux, on a private server', () => {
 
     const finding = doctor().find((entry) => entry.message.includes('is also linked into'));
     expect(finding).toMatchObject({ check: 'host windows', severity: 'info' });
-    const remedy = /unlink-window -t (\S+)/.exec(finding?.message ?? '')?.[1] ?? '';
-    expect(remedy).toBe(`=${f1}:${window}`);
-    tmux('unlink-window', '-t', remedy);
+    // The remedy as a person pastes it (design/0134-plain-tmux-suggestions/):
+    // its words are what tmux needs, and a shell runs it as printed — zsh
+    // where it is installed, the shell an unquoted `=host` target broke.
+    const remedy = commandsIn(finding?.message ?? '').find((c) => c.includes('unlink-window'));
+    expect(readCommand(remedy ?? '')).toEqual({
+      argvs: [['tmux', '-L', SOCKET, 'unlink-window', '-t', `=${f1}:${window}`]],
+      problems: [],
+    });
+    const shell = SHELLS.find((one) => one.name === 'zsh') ?? SHELLS[0];
+    const pasted = Bun.spawnSync(shell?.argv(remedy ?? '') ?? ['false'], {
+      env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined },
+      stdin: 'ignore',
+    });
+    expect({ exit: pasted.exitCode, stderr: pasted.stderr.toString() }).toEqual({
+      exit: 0,
+      stderr: '',
+    });
     expect(windowsIn(f1)).toEqual([floor.id]);
     expect(windowIds(f0)).toEqual([window]); // the run goes on in its own host
     expect(doctor().some((entry) => entry.message.includes('is also linked into'))).toBe(false);
@@ -316,7 +331,7 @@ describe.skipIf(TMUX === null)('a real tmux, on a private server', () => {
     expect(results.map((result) => result.exitCode).sort()).toEqual([0, 1]);
     const loser = results.find((result) => result.exitCode === 1);
     expect(loser?.stderr).toContain(`session ${opened.id} is still running in tmux host`);
-    expect(loser?.stderr).toContain(`tmux -L ${SOCKET} attach -t =${name}-f0-workspace`);
+    expect(loser?.stderr).toContain(`tmux -L ${SOCKET} attach -t '=${name}-f0-workspace'`);
 
     // One run, one window, one `resumed` on the trail: the loser wrote nothing.
     const after = session(ward(['session', 'show', opened.id, '--json']));
@@ -1123,6 +1138,9 @@ describe.skipIf(TMUX === null)('a real tmux, on a private server', () => {
     expect(said.stdout).toContain('4 to resume, 1 with no history here.');
     expect(said.stdout).toContain('start them: ward session resume --all --go');
     expect(said.stdout).toContain('Ward does not store whether a run was going');
+    // The gone session's close, its id filled in: every command pastes whole.
+    expect(said.stdout.replace(/\s+/g, ' ')).toContain(`To close: ward session close ${lost.id}`);
+    expectPlainText([said.stdout]);
     expect(headOf(ws)).toBe(before);
 
     // Enacted: each resumed through the single verb's own path, coordinator first.
@@ -1148,7 +1166,7 @@ describe.skipIf(TMUX === null)('a real tmux, on a private server', () => {
     expect(windowsIn(f1)).toEqual([alpha.id, alphaTwo.id]);
     expect(windowsIn(f2)).toEqual([beta.id]);
     expect(enacted.sessions[1]?.live).toMatchObject({ state: 'live', host: f1 });
-    expect(enacted.sessions[1]?.live.join).toBe(`tmux -L ${SOCKET} attach -t =${f1}`);
+    expect(enacted.sessions[1]?.live.join).toBe(`tmux -L ${SOCKET} attach -t '=${f1}'`);
     // Four runs started, each declared as its own session, in the plan's order.
     expect((await runsSoon(9)).slice(5)).toEqual(back.map((s) => `agent=${s.id} seen=yes`));
     // The events are the record: one `resumed` each, and nothing on the one never attempted.

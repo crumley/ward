@@ -571,24 +571,26 @@ test("the host's inherited names are read; a removal marker is not a value", () 
   ]);
 });
 
-test('remedies are whole commands, on the configured server', () => {
+test('remedies are whole commands, on the configured server, quoted to paste into zsh', () => {
   const host = tmuxHost({ WARD_TMUX_SOCKET: 'try' });
   expect(host.closeCommand('@4')).toBe('tmux -L try kill-window -t @4');
-  expect(host.endGroupCommand('ward-a-f2')).toBe('tmux -L try kill-session -t =ward-a-f2');
+  expect(host.endGroupCommand('ward-a-f2')).toBe("tmux -L try kill-session -t '=ward-a-f2'");
   // Out of the one host only: the window stays in its own.
-  expect(host.unlinkCommand('@4', 'ward-a-f2')).toBe('tmux -L try unlink-window -t =ward-a-f2:@4');
+  expect(host.unlinkCommand('@4', 'ward-a-f2')).toBe(
+    "tmux -L try unlink-window -t '=ward-a-f2:@4'",
+  );
   // To the end of its floor's host, named by host and id (a view may show it too).
   expect(host.moveCommand('@4', 'ward-a-f2', 'ward-a-f5')).toBe(
-    'tmux -L try move-window -s =ward-a-f2:@4 -t =ward-a-f5:',
+    "tmux -L try move-window -s '=ward-a-f2:@4' -t '=ward-a-f5:'",
   );
   expect(host.forgetEnvCommand('CLAUDECODE')).toBe('tmux -L try set-environment -gu CLAUDECODE');
 });
 
 test('the join command names the private server when one is configured', () => {
   expect(tmuxHost({ WARD_TMUX_SOCKET: 'try' }).joinCommand('ward-main-f0')).toBe(
-    'tmux -L try attach -t =ward-main-f0',
+    "tmux -L try attach -t '=ward-main-f0'",
   );
-  expect(tmuxHost({}).joinCommand('ward-main-f0')).toBe('tmux attach -t =ward-main-f0');
+  expect(tmuxHost({}).joinCommand('ward-main-f0')).toBe("tmux attach -t '=ward-main-f0'");
 });
 
 test('a missing tmux is unusable, with the reason, and never throws', () => {

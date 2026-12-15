@@ -284,7 +284,13 @@ export function notIdleRefusal(
   ended: readonly string[] = [],
 ): WardError {
   const address = taskAddress(task);
-  const lines = refused.map((one) => `  ${one.id}: ${one.reason}`);
+  // Each line names its own session's commands, filled in, so every one
+  // pastes as it stands (design/0134-plain-tmux-suggestions/).
+  const lines = refused.map(
+    (one) =>
+      `  ${one.id}: ${one.reason} — join it: ward session attach ${one.id}; ` +
+      `or close it: ward session close ${one.id}`,
+  );
   const assumable = refused.every((one) => one.assumable);
   const after =
     ended.length === 0
@@ -292,12 +298,11 @@ export function notIdleRefusal(
       : `\nThe run${ended.length === 1 ? '' : 's'} of ${ended.join(', ')} ` +
         `${ended.length === 1 ? 'was' : 'were'} already ended at ${ended.length === 1 ? 'its' : 'their'} ` +
         'prompt before this was found; each session is still open and its conversation intact: ' +
-        'ward session resume ID';
+        ended.map((id) => `ward session resume ${id}`).join('; ');
   return new WardError(
     `cannot close task ${address} — a floor session working it is not idle, and nothing was ` +
       `closed:\n${lines.join('\n')}\n` +
-      'Let each come to rest at an empty prompt (join it: ward session attach ID), or close it ' +
-      `yourself (ward session close ID), then close the task again` +
+      'Let each come to rest at an empty prompt, or close it yourself, then close the task again' +
       (assumable
         ? `; or, when you have looked and each sits idle at an empty prompt: ward task close ${address} --assume-idle`
         : '') +

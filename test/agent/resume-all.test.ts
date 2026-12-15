@@ -34,6 +34,7 @@ import {
 } from '../../src/workspace/sessions.ts';
 import { openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, callWard, makeTempDir, removeDir } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
 import { type FakeHostOptions, fakeHost } from './fake-host.ts';
 
@@ -202,6 +203,10 @@ test('plan: refused when the detached host is not usable — every row would be 
   await expect(planResumeAll(ws, { host: fakeHost({ unusable: 'tmux missing' }) })).rejects.toThrow(
     'cannot resume --all: tmux is not usable here (tmux missing)',
   );
+  const refusal = await planResumeAll(ws, { host: fakeHost({ unusable: 'tmux missing' }) }).catch(
+    (error: Error) => error.message,
+  );
+  expectPlainText([String(refusal)]);
 });
 
 // -- Rex in the sweep (design/0131-rex-host-restore-and-reboot/) ---------------
@@ -407,6 +412,7 @@ test.each<[string, string[], string]>([
   expect(result.exitCode).toBe(1);
   expect(result.stdout).toBe('');
   expect(result.stderr).toContain(says);
+  expectPlainText([result.stderr]); // nothing to fill in: a command it names is whole
   expect(head()).toBe(before);
   expect(await events(session.id)).toEqual(['opened']);
 });

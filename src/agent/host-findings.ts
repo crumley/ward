@@ -249,8 +249,8 @@ function inventoryFindings(
           `not floor ${floor}'s host — attach follows it wherever it is. ` +
           (from !== undefined && to !== undefined
             ? `To move it home, its run going on: ${host.moveCommand(window.window, from, to)}`
-            : `Floor ${floor}'s host is not standing; once this run exits, ` +
-              `ward session resume ${record.id} --detach places it there`),
+            : `Floor ${floor}'s host is not standing; once this run exits, resuming it ` +
+              `places it there: ward session resume ${record.id} --detach`),
       });
     }
     // Ward links no window into a second host
@@ -367,8 +367,8 @@ function hostShapeFindings(
         severity: 'info',
         message:
           `${group.name} holds nothing of floor ${floor}'s own — only links to windows that ` +
-          'live in another host, so tmux keeps it. If you are done with it, ' +
-          `${remedy(host, 'endGroupCommand', group.name)} only unlinks them`,
+          'live in another host, so tmux keeps it. If you are done with it, ending it only ' +
+          `unlinks them: ${remedy(host, 'endGroupCommand', group.name)}`,
       });
     }
   }
