@@ -304,6 +304,65 @@ describe.skipIf(TMUX === null)('ward session restart, on a real tmux', () => {
   });
 });
 
+// A task's close ends the run of a floor session working it as a restart ends
+// one, by the same reading, and `session resume` picks its conversation up in
+// a successor (design/0129-task-close-closes-floor-sessions/). The steps and
+// refusals are decided against a fake host in test/agent/close-working.test.ts.
+describe.skipIf(TMUX === null)('ward task close, on a real tmux', () => {
+  test('a busy working session refuses the close; once idle it is ended at its prompt, and picked up again', async () => {
+    const attending = await opened(['--floor', '1']);
+    const working = await opened(['--floor', '1', '--new-task', 'side-work'], { busy: true });
+    const host = working.live?.host ?? '';
+
+    const refused = ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+    expect(refused.stderr).toContain(`${working.id}: in the middle of a turn`);
+    expect(refused.exitCode).toBe(1);
+    expect(typed()).toEqual([]);
+    expect(show(working.id).state).toBe('open');
+    expect(show(working.id).live?.state).toBe('live');
+
+    rmSync(join(dir, `busy-${working.id}`), { force: true });
+    await screenSoon(working, (s) => !s.includes('esc to interrupt'));
+    const closed = ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+    expect(closed.stderr).toBe('');
+    expect(closed.exitCode).toBe(0);
+    expect(closed.stdout).toContain(`${working.id}  ward session resume ${working.id}`);
+    // Ended by its exit line, not killed: the stand-in exits only on /exit.
+    expect(typed()).toEqual([]);
+    expect(windowIds(host)).toEqual([attending.live?.window ?? '']);
+    expect(show(working.id).state).toBe('closed');
+    expect(show(attending.id).state).toBe('open');
+
+    const resumed = ward(['session', 'resume', working.id, '--detach', '--json']);
+    expect(resumed.exitCode).toBe(0);
+    const successor = sessionMutationShape.parse(JSON.parse(resumed.stdout));
+    expect(successor).toMatchObject({ continues: working.id, handle: working.handle, floor: 1 });
+    expect(successor.live).toMatchObject({ state: 'live', host });
+    await startsSoon(successor.id, 1);
+    expect(starts(successor.id)[0]).toContain(`--resume ${nativeId(working)}`);
+    expect(
+      show(working.id)
+        .events?.map((e) => e.event)
+        .slice(-2),
+    ).toEqual(['closed', 'continued']);
+  });
+
+  test('a draft on a working session’s line refuses the close, and the draft is still there', async () => {
+    await opened(['--floor', '1']);
+    const drafted = await opened(['--floor', '1', '--new-task', 'side-work']);
+    tmux('send-keys', '-t', pane(drafted), '-l', '--', 'half a thought');
+    expect(await lineSoon(drafted, 'half a thought')).toBe('half a thought');
+
+    const refused = ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+    expect(refused.stderr).toContain(`${drafted.id}: its input line holds a draft`);
+    expect(refused.exitCode).toBe(1);
+    expect(await lineSoon(drafted, 'half a thought')).toBe('half a thought');
+    expect(windowOption(drafted, 'remain-on-exit')).toBe('failed');
+    expect(show(drafted.id).state).toBe('open');
+    expect(starts(drafted.id)).toHaveLength(1);
+  });
+});
+
 // -- scaffolding ------------------------------------------------------------------
 
 let scratch: string;

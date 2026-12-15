@@ -5,10 +5,19 @@
 // (intent/01-concepts/03-work-lifecycle.md).
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  type CloseCaller,
+  type ClosingSession,
+  endWorkingRuns,
+  floorSessionsWorking,
+  notIdleRefusal,
+  planWorking,
+} from '../agent/close-working.ts';
 import { teardownSession } from '../agent/host.ts';
 import { WardError } from '../errors.ts';
 import { type PrForgeState, prBelongsToRemote, probeForge } from '../forge/gh.ts';
-import type { SessionHost } from '../host/host.ts';
+import { clearRestartNotice } from '../global/restart-notice.ts';
+import type { PlacementHost } from '../host/host.ts';
 import { readDocument, readDocumentSync, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
 import {
@@ -20,7 +29,7 @@ import {
   taskRecordType,
   type WorktreeRecord,
 } from '../store/types.ts';
-import { nextRoom, ROOMS_PER_FLOOR, taskAddress, taskRoom } from './address.ts';
+import { nextRoom, qualifiedAddress, ROOMS_PER_FLOOR, taskAddress, taskRoom } from './address.ts';
 import { checkoutLabel, resolveCheckout, unboundMessage } from './checkouts.ts';
 import {
   commandSucceeded,
@@ -31,11 +40,12 @@ import {
   shellWord,
 } from './commands.ts';
 import { git } from './git.ts';
+import { workspaceId } from './identity.ts';
 import { type OccupiedPlace, occupantsOf, readProcessTable, shortCommand } from './occupants.ts';
 import { taskContainer } from './projects.ts';
 import { listRepositories, type RefreshReport, refreshRepositories } from './repos.ts';
 import { commitRecords, type FoundTask, readTasks, requireSlug, resolveOpenTask } from './scan.ts';
-import { readSessions, withEvent } from './sessions.ts';
+import { readSessions, withEvent, writeSession } from './sessions.ts';
 import { resolveWorkspaceMainLine } from './steward.ts';
 import {
   absentBecause,
@@ -253,18 +263,47 @@ export interface CloseStep {
   readonly detail: string;
 }
 
+/** One session a task's close closed. */
+export interface ClosedSession {
+  readonly id: string;
+  readonly scope: 'task' | 'project';
+  /**
+   * The one command that picks its conversation up again — present on a
+   * floor session the close closed (design/0129-task-close-closes-floor-sessions/).
+   */
+  readonly resume?: string;
+}
+
 export interface CloseReport {
   readonly task: FoundTask;
   readonly outcome: Outcome;
   readonly steps: readonly CloseStep[];
+  /** Every session the close closed: the task's own, then the floor's working it. */
+  readonly sessions: readonly ClosedSession[];
+}
+
+export interface CloseOptions {
+  /** A host to use instead of the real one of its kind (the tests' fake). */
+  readonly host?: PlacementHost;
+  readonly env?: Record<string, string | undefined>;
+  /**
+   * `--assume-idle` (design/0129-task-close-closes-floor-sessions/): the
+   * operator's word that each floor session's run the close would end sits
+   * idle, where Ward cannot read it.
+   */
+  readonly assumeIdle?: boolean;
+  /** Who is asking — a floor session's own run is never ended under it. */
+  readonly caller?: CloseCaller;
 }
 
 export async function closeTask(
   root: string,
   code: string,
   outcome: Outcome,
-  host?: SessionHost,
+  options: CloseOptions = {},
 ): Promise<CloseReport> {
+  const { host } = options;
+  const env = options.env ?? process.env;
   const task = await resolveOpenTask(root, code);
   const steps: CloseStep[] = [];
 
@@ -294,10 +333,19 @@ export async function closeTask(
     }
   }
 
+  const closedSessions: ClosedSession[] = [];
   const record = await withStoreLock(root, `task close ${code}`, async () => {
     // Re-resolve under the lock: a concurrent close of the same code loses
     // here with the legible "no open task" refusal instead of half-applying.
     await resolveOpenTask(root, code);
+
+    // The floor sessions working the task (design/0129-task-close-closes-floor-sessions/):
+    // read under the lock, every one refused or none, and each idle run ended
+    // at its prompt before the first write — a draft found as its exit line
+    // is typed still refuses with the record untouched.
+    const plan = await planWorking(root, await floorSessionsWorking(root, task), options);
+    if (plan.refused.length > 0) throw notIdleRefusal(task, plan.refused);
+    await endWorkingRuns(root, task, plan.closing, options);
 
     const sessions = await readSessions(root, task.dir);
     const open = sessions.filter((session) => session.state === 'open');
@@ -317,10 +365,8 @@ export async function closeTask(
       });
       swept.push(closed);
     }
-    steps.push({
-      step: 'sessions',
-      detail: open.length === 0 ? 'none open' : `closed ${open.map((s) => s.id).join(', ')}`,
-    });
+    const floorClosed = await closeWorkingRecords(root, task, plan.closing);
+    steps.push({ step: 'sessions', detail: sessionsDetail(open, plan.closing) });
 
     for (const worktree of worktrees) {
       steps.push(await removeWorktree(root, task, worktree, outcome));
@@ -334,22 +380,40 @@ export async function closeTask(
       closedAt: new Date().toISOString(),
     };
     await writeTask(root, task.dir, closedRecord);
-    commitRecords(root, `Close task ${taskAddress(task)} (${outcome})`, task.dir);
+    commitRecords(
+      root,
+      `Close task ${taskAddress(task)} (${outcome})`,
+      task.dir,
+      ...floorClosed.map((closed) => sessionRecordType(closed.scopeDir, closed.record.id).relPath),
+    );
     steps.push({ step: 'record', detail: `closed with outcome ${outcome}` });
     // A swept session whose latest run was placed in a detached host has its
     // own window ended, as `session close` would — record first, window second
     // (design/0031-detached-session-hosting/).
-    for (const closed of swept) {
-      const teardown = await teardownSession(
-        root,
-        { scopeDir: task.dir, record: closed },
-        process.env,
-        host,
-      );
+    for (const closed of [
+      ...swept.map((record) => ({ scopeDir: task.dir, record })),
+      ...floorClosed,
+    ]) {
+      const teardown = await teardownSession(root, closed, env, host);
       if (teardown !== undefined) {
-        steps.push({ step: 'live windows', detail: `${closed.id}: ${teardown.detail}` });
+        steps.push({ step: 'live windows', detail: `${closed.record.id}: ${teardown.detail}` });
       }
     }
+    if (floorClosed.length > 0) {
+      // A closed session has no run left to restart (design/0091-session-restart/).
+      const workspace = await workspaceId(root);
+      for (const closed of floorClosed) clearRestartNotice(workspace, closed.record.id);
+    }
+    closedSessions.push(
+      ...swept.map((closed) => ({ id: closed.id, scope: 'task' as const })),
+      ...floorClosed.map((closed) => ({
+        id: closed.record.id,
+        scope: 'project' as const,
+        ...(closed.record.handle === undefined
+          ? {}
+          : { resume: `ward session resume ${closed.record.id}` }),
+      })),
+    );
     return closedRecord;
   });
 
@@ -360,7 +424,56 @@ export async function closeTask(
     await refreshRepositories(root, worktree.repo).catch(() => undefined);
   }
 
-  return { task: { dir: task.dir, record }, outcome, steps };
+  return { task: { dir: task.dir, record }, outcome, steps, sessions: closedSessions };
+}
+
+/**
+ * Close the records of the floor sessions working the task, each with a
+ * `closed` event naming the task (design/0129-task-close-closes-floor-sessions/):
+ * the mark `ward session resume` reads to pick the conversation up. No commit:
+ * the task's close commits them with its own record.
+ */
+async function closeWorkingRecords(
+  root: string,
+  task: FoundTask,
+  closing: readonly ClosingSession[],
+): Promise<{ scopeDir: string; record: SessionRecord }[]> {
+  const closed: { scopeDir: string; record: SessionRecord }[] = [];
+  for (const { listing } of closing) {
+    const closedAt = new Date().toISOString();
+    const record = withEvent(
+      { ...listing.record, state: 'closed', closedAt },
+      { event: 'closed', at: closedAt, task: qualifiedAddress(task) },
+    );
+    await writeSession(root, listing.scopeDir, record);
+    closed.push({ scopeDir: listing.scopeDir, record });
+  }
+  return closed;
+}
+
+/** The `sessions` step: the task's own closed, then the floor's working it and how each ran. */
+function sessionsDetail(own: readonly SessionRecord[], floor: readonly ClosingSession[]): string {
+  if (own.length === 0 && floor.length === 0) return 'none open';
+  const parts: string[] = [];
+  if (own.length > 0) parts.push(`closed ${own.map((s) => s.id).join(', ')}`);
+  if (floor.length > 0) {
+    const each = floor.map((one) => `${one.listing.record.id} (${endingClause(one)})`);
+    parts.push(
+      `closed the floor session${floor.length === 1 ? '' : 's'} working it: ${each.join(', ')}`,
+    );
+  }
+  return parts.join('; ');
+}
+
+function endingClause(one: ClosingSession): string {
+  switch (one.ending) {
+    case 'exit':
+      return `${one.detail}; its run exited at its prompt`;
+    case 'window':
+      return `${one.detail}; its window ended`;
+    case 'none':
+      return one.detail;
+  }
 }
 
 /**

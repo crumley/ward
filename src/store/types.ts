@@ -569,7 +569,11 @@ export const sessionEventSchema = z.object({
    * The task a `task-named` event names (design/0078-task-named-windows/):
    * its slug-qualified address (`f7t54-task-named-windows`), which names one
    * task for good — a room passes to whoever holds it next, a room and slug
-   * together do not. Present exactly on `task-named`.
+   * together do not. Present on `task-named`, and on the `closed` event of a
+   * floor session a task's close closed, naming that task
+   * (design/0129-task-close-closes-floor-sessions/): the mark `session resume`
+   * picks its conversation up by. A field every level already reads, so an
+   * older Ward keeps it and only reads the session as closed.
    */
   task: z.string().min(1).optional(),
   /**

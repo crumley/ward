@@ -13,6 +13,7 @@ import picocolors from 'picocolors';
 import pkg from '../../package.json' with { type: 'json' };
 import { recordRunAfterClear } from '../agent/after-clear.ts';
 import { attachSession, type Ended, type Joined, observeSession } from '../agent/attach.ts';
+import { pickUpConversation } from '../agent/close-working.ts';
 import {
   closeHostedSession,
   describeExit,
@@ -1220,9 +1221,14 @@ const task = command(
           option('--outcome', choice(['delivered', 'abandoned'])),
           'delivered' as const,
         ),
+        assumeIdle: option('--assume-idle', {
+          description: message`Your word, in place of Ward's idle check, for each floor session working the task whose run Ward cannot read (in the foreground, on another machine, or a harness or host whose idle or draft this build cannot see): you have looked, and it sits idle at an empty prompt with nothing you need kept running. The close then closes it and ends what of its run is here. A run Ward reads busy, at a question, or holding background work is refused all the same. An agent passes it only when its human asks.`,
+        }),
         json: jsonFlag(),
       }),
-      { brief: message`Close a task: PR set resolved, worktrees torn down, outcome recorded.` },
+      {
+        brief: message`Close a task: PR set resolved, worktrees torn down, the sessions working it closed, outcome recorded.`,
+      },
     ),
   ),
   { brief: message`Operate on tasks — the unit of trackable work.` },
@@ -2189,7 +2195,7 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         }
         case 'task-close':
-          await cmdTaskClose(result.code, result.outcome, result.json);
+          await cmdTaskClose(result.code, result.outcome, result.assumeIdle, result.json);
           break;
         case 'worktree-create': {
           const target = await resolveTaskTarget(
@@ -4275,10 +4281,12 @@ function cadenceSource(from: CadenceSource): string {
 async function cmdTaskClose(
   code: string,
   outcome: 'delivered' | 'abandoned',
+  assumeIdle: boolean,
   json: boolean,
 ): Promise<void> {
   const root = await requireMutableWorkspace();
-  const report = await closeTask(root, code, outcome);
+  const caller = { session: declaredSession(), handle: ambientHandle() ?? undefined };
+  const report = await closeTask(root, code, outcome, { assumeIdle, caller });
   const hint = await closeHint(root, report);
   if (json) {
     printJson(taskCloseJson(report, hint));
@@ -4295,6 +4303,15 @@ async function cmdTaskClose(
   }
   const verb = outcome === 'delivered' ? pc.green('delivered') : pc.yellow('abandoned');
   console.log(`\nTask ${pc.bold(address)} closed — ${verb}.`);
+  // Each floor session the close closed, with the one command that picks its
+  // conversation up (design/0129-task-close-closes-floor-sessions/).
+  const resumable = report.sessions.filter((session) => session.resume !== undefined);
+  if (resumable.length > 0) {
+    console.log(`\nTo pick a closed floor session's conversation up again:`);
+    for (const session of resumable) {
+      console.log(`  ${pc.bold(session.id)}  ${session.resume}`);
+    }
+  }
   if (hint !== undefined) {
     console.log(pc.dim(`floor ${hint.floor} has ${dueClause(hint)} — see: ${hint.command}`));
   }
@@ -4671,13 +4688,26 @@ async function openSessionAt(
  * refuses, so the trail says what happened either way.
  */
 async function cmdSessionResume(
-  id: string,
+  asked: string,
   hostFlag: HostFlag | undefined,
   onExit: OnExit,
   onUnresumable: OnUnresumable,
   json: boolean,
 ): Promise<void> {
   const root = await requireMutableWorkspace();
+  // A floor session a task's close closed is picked up in a successor
+  // continuing the same run (design/0129-task-close-closes-floor-sessions/):
+  // the closed record stays closed, and the successor is what resumes.
+  let id = asked;
+  const picked = await pickUpConversation(root, asked);
+  if (picked !== undefined) {
+    const note =
+      `session ${asked} was closed with its task — its conversation continues as ` +
+      `${picked.to.record.id}, on floor ${picked.to.record.floor ?? '?'}`;
+    if (json) console.error(note);
+    else console.log(`${pc.green('picked up')} ${pc.dim(note)}`);
+    id = picked.to.record.id;
+  }
   await notePendingDispatches(root, await floorOfSession(root, id));
   let launched: LaunchedSession;
   try {

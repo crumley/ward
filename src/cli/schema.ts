@@ -1306,6 +1306,20 @@ export const taskCloseShape = z.strictObject({
   outcome: z.enum(['delivered', 'abandoned']),
   steps: z.array(z.strictObject({ step: z.string(), detail: z.string() })),
   /**
+   * Every session the close closed (design/0129-task-close-closes-floor-sessions/):
+   * the task's own (`task`), then the floor sessions that were working it
+   * (`project`) — never the floor's attending. `resume` is the one command
+   * that picks a floor session's conversation up again, in a new session
+   * continuing the same harness run.
+   */
+  sessions: z.array(
+    z.strictObject({
+      id: z.string(),
+      scope: z.enum(['task', 'project']),
+      resume: z.string().optional(),
+    }),
+  ),
+  /**
    * Present when the closed task's floor holds enough closed tasks no
    * reflection has covered to be worth saying (design/0069-floor-reflection/).
    * Advice, never a gate: the close above has already happened.

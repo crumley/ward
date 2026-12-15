@@ -904,6 +904,11 @@ export function taskCloseJson(report: CloseReport, hint?: ReflectionHint): TaskC
     task: taskMutationJson(report.task.record, taskAddress(report.task)),
     outcome: report.outcome,
     steps: report.steps.map((step) => ({ step: step.step, detail: step.detail })),
+    sessions: report.sessions.map((session) => ({
+      id: session.id,
+      scope: session.scope,
+      ...(session.resume === undefined ? {} : { resume: session.resume }),
+    })),
     ...(hint === undefined ? {} : { reflection: reflectionDueJson(hint) }),
   };
 }

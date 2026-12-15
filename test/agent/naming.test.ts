@@ -9,6 +9,7 @@ import type { SessionRecord } from '../../src/store/types.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
 import { GROUND_FLOOR, openProject } from '../../src/workspace/projects.ts';
 import {
+  closeSession,
   findSession,
   nameSessionTask,
   openFloorSession,
@@ -64,7 +65,12 @@ test('a floor session working a task is named for it — window and harness — 
   await openProject(ws, 'alpha');
   await openTask(ws, 'fix-the-thing', { floor: 1 });
   await openTask(ws, 'next-thing', { floor: 1 });
-  const floor = await openFloorSession(ws, 1, undefined, { ...hosted('f'), task: 'f1t1' });
+  // Opened general beside the attending, so that it can become the attending
+  // below: a task's close closes every other session working it
+  // (design/0129-task-close-closes-floor-sessions/).
+  const attending = await openFloorSession(ws, 1, undefined, hosted('a'));
+  const floor = await openFloorSession(ws, 1, undefined, hosted('f'));
+  await nameSessionTask(ws, floor.id, 'f1t1');
   const read = async () => {
     const naming = await readNaming(ws);
     const listing = await findSession(ws, floor.id);
@@ -77,11 +83,10 @@ test('a floor session working a task is named for it — window and harness — 
   );
   await nameSessionTask(ws, floor.id, 'f1t2');
   expect(await read()).toEqual(['f1t2 next-thing', 'f1t2 next-thing']);
-  // The task it names closes: the session reads as its floor's again.
+  // It becomes the attending, which a task's close never closes: the task it
+  // names closes, and the session reads as its floor's again.
+  await closeSession(ws, attending.id);
   await closeTask(ws, 'f1t2', 'abandoned');
-  expect(await read()).toEqual(['alpha', 'f1 alpha']);
-  await nameSessionTask(ws, floor.id, 'f1t1');
-  await nameSessionTask(ws, floor.id, undefined);
   expect(await read()).toEqual(['alpha', 'f1 alpha']);
 });
 

@@ -151,8 +151,9 @@ open is what starts the agent** — there is no id to copy by hand:
 - **A floor's session can name the task it is working**, and stays a floor session:
   \`ward session open --task ADDRESS\` opens one on that task's floor already working it, and
   \`ward session task ID ADDRESS\` (or \`--clear\`) moves an open one to another of its floor's
-  tasks. The record keeps every change; its window and its harness run take the task's name, and
-  it reads as its floor's again once that task closes. Naming a task that was handed over picks
+  tasks. The record keeps every change; its window and its harness run take the task's name. The
+  task's close closes it, and prints the one command that picks its conversation up again in a
+  new session (\`ward session resume ID\`). Naming a task that was handed over picks
   the hand-off up. The floor's **attending** (below) never names one: it gives a task its own
   window with \`--task\` or \`--new-task\` instead, and \`session task\` refuses it. For a new
   topic, \`ward session open --floor N --new-task SLUG\` opens the task and the session working it
@@ -457,10 +458,13 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   superseded — comes out of the set with \`ward task pr --unlink ADDRESS URL\`, so a task that
   delivered through its other PRs can still close as delivered.
 - **Closing is gated.** \`ward task close\` requires the PR set resolved, tears down
-  worktrees, and closes the task's open sessions (its \`sessions\` step names them) — leave it
+  worktrees, and closes the task's open sessions and the floor sessions working it, never the
+  attending (its \`sessions\` step names them) — leave it
   to the human unless that authority was explicitly delegated to you. It refuses while a process
   (a gate, a build) runs in a worktree it would remove, and names each: wait for it or stop it,
-  then close again.
+  then close again. It refuses too while the run of a floor session working the task is
+  mid-turn, at a question, has a draft or holds background work, or is one Ward cannot read
+  (\`--assume-idle\` is the human's word for that last, as for a restart).
 - **Never push to a repository's main line, and merge only on a human's explicit direction.**
   Work reaches a main line only through a pull request, never a direct commit or push. An agent
   merges a pull request only on a human's explicit direction, given for that pull request or that

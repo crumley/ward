@@ -8,7 +8,7 @@
 // its state with OSC 7501, so no harness or credential is involved. Skipped
 // where `rex` is not installed (CI); the private server is this file's own.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type SessionMutationShape,
@@ -100,6 +100,54 @@ describe.skipIf(REX === null)('ward session restart, on a run hosted in Rex', ()
   });
 });
 
+// A task's close ends a Rex-hosted floor session working it by the same
+// reading (design/0129-task-close-closes-floor-sessions/), and its printed
+// `ward session resume ID` picks the conversation up in a successor.
+describe.skipIf(REX === null)('ward task close, on a floor session hosted in Rex', () => {
+  test('a working run refuses the close; once idle it is ended at its prompt, and picked up again', async () => {
+    expect((await ward(['project', 'open', 'alpha'])).exitCode).toBe(0);
+    await opened('the attending', ['--floor', '1']);
+    const run = await opened('the work', ['--floor', '1', '--new-task', 'side-work']);
+    cue(`busy-${run.id}`);
+    await reportsSoon(run.id, 'working');
+
+    const refused = await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+    expect(refused.stderr).toContain(`${run.id}: it reports itself working`);
+    expect(refused.exitCode).toBe(1);
+    expect((await show(run.id)).state).toBe('open');
+
+    rmSync(join(dir, `busy-${run.id}`));
+    await reportsSoon(run.id, 'idle');
+    const closed = await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+    expect(closed.stderr).toBe('');
+    expect(closed.exitCode).toBe(0);
+    expect(closed.stdout).toContain(`${run.id}  ward session resume ${run.id}`);
+    expect(typed().filter((line) => line.startsWith(`${run.id}: `))).toEqual([]);
+    expect((await show(run.id)).state).toBe('closed');
+
+    const resumed = await ward(['session', 'resume', run.id, '--detach', '--json']);
+    expect(resumed.exitCode).toBe(0);
+    const successor = sessionMutationShape.parse(JSON.parse(resumed.stdout));
+    expect(successor).toMatchObject({ continues: run.id, floor: 1 });
+    expect(successor.live).toMatchObject({ kind: 'rex', state: 'live' });
+    expect(await startsSoon(successor.id, 1)).toEqual([
+      expect.stringContaining(`--resume ${run.conversation}`),
+    ]);
+  });
+
+  test('a draft on its line refuses the close, and the draft is still there', async () => {
+    const run = await opened('drafted', ['--floor', '1', '--new-task', 'more-work']);
+    rex(['send', '-b', run.block, '--', 'half a thought']);
+    expect(await lineSoon(run.block, 'half a thought')).toBe('half a thought');
+
+    const refused = await ward(['task', 'close', 'f1t2', '--outcome', 'abandoned']);
+    expect(refused.stderr).toContain(`${run.id}: its input line holds a draft`);
+    expect(refused.exitCode).toBe(1);
+    expect(await lineSoon(run.block, 'half a thought')).toBe('half a thought');
+    expect((await show(run.id)).state).toBe('open');
+  });
+});
+
 // -- below the cases --------------------------------------------------------------
 
 let server: PrivateRex | undefined;
@@ -185,9 +233,17 @@ interface Opened {
   readonly conversation: string;
 }
 
-/** A floor-0 session opened detached in Rex, with a history to resume from, at its prompt. */
-async function opened(purpose: string): Promise<Opened> {
-  const result = await ward(['session', 'open', '--detach', '--purpose', purpose, '--json']);
+/** A session opened detached in Rex (floor 0 unless `scope` says), with a history to resume from, at its prompt. */
+async function opened(purpose: string, scope: string[] = []): Promise<Opened> {
+  const result = await ward([
+    'session',
+    'open',
+    ...scope,
+    '--detach',
+    '--purpose',
+    purpose,
+    '--json',
+  ]);
   expect(result.stderr).toBe('');
   expect(result.exitCode).toBe(0);
   const doc = sessionMutationShape.parse(JSON.parse(result.stdout));

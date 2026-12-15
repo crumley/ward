@@ -129,7 +129,8 @@ export const TERMS: readonly Term[] = [
   {
     said: 'done, close it, "close em"',
     means:
-      "Closing a task: gated on its pull requests, and the human's act unless delegated. " +
+      "Closing a task: gated on its pull requests, and the human's act unless delegated; it " +
+      'closes the floor sessions working the task too, and says how to pick each up. ' +
       'Closing a session ends its window and nothing else.',
     verbs: ['ward task close ADDRESS', 'ward session close ID'],
   },

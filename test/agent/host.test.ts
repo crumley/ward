@@ -378,7 +378,7 @@ test("a task's close sweeps its hosted session and ends that session's own windo
       win('@5', { session: opened.id, epoch: 'an earlier life', workspace: await workspaceId(ws) }),
     ],
   });
-  const report = await closeTask(ws, 'f0t1', 'abandoned', host);
+  const report = await closeTask(ws, 'f0t1', 'abandoned', { host });
   expect(report.steps).toContainEqual({
     step: 'live windows',
     detail: `${opened.id}: ended window @4; left standing, not this run's: @5`,
