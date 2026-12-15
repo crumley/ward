@@ -530,8 +530,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'af70d4557cbe11c61b2e4140ff2827675eac0a719ce5a8a8d5dd8ae0898d808e',
         era: 'design 0123 (agents refused bare rooms; replacing an unresumable session)',
       },
-      // Current since design 0126: a close refuses while a process runs in a
-      // worktree it would remove.
+      // design 0126 — a close refuses while a process runs in a worktree it
+      // would remove.
+      {
+        sha256: '83e42e641daa8e3889de0f45470e640e83a19df927835cf9584ac60a2c3392b9',
+        era: 'design 0126 (a close refuses while a process runs in its worktree)',
+      },
+      // Current since design 0129: a task's close closes the floor sessions
+      // working it, and resume picks their conversations up.
     ],
   },
 ];

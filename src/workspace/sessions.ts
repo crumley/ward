@@ -451,9 +451,11 @@ export async function requireOpenSession(root: string, id: string): Promise<Open
     const successor = continuedBy(closed);
     throw new WardError(
       `session '${id}' is already closed${when} — closed stays closed; ` +
-        (successor === undefined
-          ? `its record: ward session show ${id}`
-          : `its conversation continues as ${successor}: ward session show ${successor}`),
+        (successor !== undefined
+          ? `its conversation continues as ${successor}: ward session show ${successor}`
+          : canPickUp(closed)
+            ? `its task's close closed it; pick its conversation up in a new session: ward session resume ${id}`
+            : `its record: ward session show ${id}`),
     );
   }
   throw new WardError(`no session has id '${id}' — ids are bare; see: ward status`);
@@ -677,6 +679,100 @@ function requireUnheldHandle(
       `to another floor: ward session move ${holder.id} --floor N; to end that record first: ` +
       `ward session close ${holder.id}`,
   );
+}
+
+/**
+ * The task whose close closed this session
+ * (design/0129-task-close-closes-floor-sessions/): the slug-qualified address
+ * on its `closed` event, written only when a task's close closed a floor
+ * session working that task. Undefined for every other close.
+ */
+export function closedWithTask(record: SessionRecord): string | undefined {
+  return record.events?.findLast((event) => event.event === 'closed')?.task;
+}
+
+/**
+ * Whether `ward session resume` picks this closed session's conversation up
+ * in a successor (design/0129-task-close-closes-floor-sessions/): a floor
+ * session a task's close closed, with a handle to carry, not yet continued.
+ */
+export function canPickUp(record: SessionRecord): boolean {
+  return (
+    record.state === 'closed' &&
+    sessionScopeOf(record) === 'project' &&
+    record.handle !== undefined &&
+    closedWithTask(record) !== undefined &&
+    continuedBy(record) === undefined
+  );
+}
+
+/**
+ * Pick up the conversation of a floor session a task's close closed
+ * (design/0129-task-close-closes-floor-sessions/): open a successor on the
+ * same floor with the same handle, working directory, model and effort,
+ * `continues` naming the closed one, and append a `continued` event to the
+ * closed record naming the successor — both in ONE journal commit, as a move
+ * writes them (design/0084-session-move/). The closed record stays closed: a
+ * new episode begins. Nothing is started here; the caller resumes the
+ * successor. Refused, with nothing written, unless {@link canPickUp} and the
+ * record names this machine (or none).
+ */
+export async function continueClosedSession(root: string, id: string): Promise<Continuation> {
+  return withStoreLock(root, `session resume ${id}`, async () => {
+    const found = await findSession(root, id);
+    const { record } = found;
+    if (record.state !== 'closed' || !canPickUp(record)) {
+      // Not one a task's close closed, or already picked up: the ordinary
+      // refusal, which says which.
+      await requireOpenSession(root, id);
+      throw new WardError(`session '${id}' is open — resume it: ward session resume ${id}`);
+    }
+    const machine = (await readMachine()).name;
+    if (record.machine !== undefined && record.machine !== machine) {
+      throw new WardError(
+        `session ${id} ran on ${record.machine}, and this is ${machine} — its history is there: ` +
+          `pick its conversation up on ${record.machine} with ward session resume ${id}`,
+      );
+    }
+    const floor = record.floor as number;
+    const project = await resolveProject(root, floor);
+    if (project.record.state === 'closed') {
+      throw new WardError(`project on floor ${floor} is closed — its sessions cannot be picked up`);
+    }
+    const successor = await allocateId(root, floorSessionSlug(floor), machine);
+    const now = new Date().toISOString();
+    const continued = withEvent(record, { event: 'continued', at: now, session: successor });
+    const opened = openedRecord(
+      {
+        id: successor,
+        scope: 'project',
+        floor,
+        machine,
+        purpose: restatedPurpose(record),
+        workingDirectory: record.workingDirectory,
+        handle: record.handle as string,
+        ...(record.model === undefined ? {} : { model: record.model }),
+        ...(record.effort === undefined ? {} : { effort: record.effort }),
+        continues: id,
+        subject: '',
+      },
+      undefined,
+      now,
+    );
+    requireFormatFor(root, 'session', continued);
+    await writeSession(root, found.scopeDir, continued);
+    await writeSession(root, project.dir, opened);
+    commitRecords(
+      root,
+      `Pick up session ${id}'s conversation as ${successor}`,
+      sessionRecordType(found.scopeDir, id).relPath,
+      sessionRecordType(project.dir, successor).relPath,
+    );
+    return {
+      from: { scopeDir: found.scopeDir, record: continued },
+      to: { scopeDir: project.dir, record: opened },
+    };
+  });
 }
 
 /** The session that continues a closed one — named on its `continued` event. */

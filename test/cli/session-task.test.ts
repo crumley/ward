@@ -170,12 +170,24 @@ test('status and task show report the task a floor session is working, until it 
     JSON.parse((await ward(['task', 'show', 'f1t1', '--json'])).stdout),
   );
   expect(shown.sessions.map((session) => session.id)).toEqual([id]);
-  // The task closes: the trail keeps the naming, and nothing says it is in hand.
-  expect((await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned'])).exitCode).toBe(0);
+  // Its run was recorded, never launched: Ward cannot read it, so the task's
+  // close refuses until the operator says it is idle
+  // (design/0129-task-close-closes-floor-sessions/).
+  const refused = await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+  expect(refused.stderr).toContain(`${id}: its last run was in the foreground`);
+  expect(refused.exitCode).toBe(1);
+  const closed = await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned', '--assume-idle']);
+  expect(closed.stdout).toContain(`${id}  ward session resume ${id}`);
+  expect(closed.exitCode).toBe(0);
+  // The task closes the floor session working it: the trail keeps the naming,
+  // and the close names the task.
   const after = sessionOf(await ward(['session', 'show', id, '--json']));
   expect(after.workingOn).toBeUndefined();
-  expect(after.state).toBe('open'); // a task's close sweeps its own sessions, not its floor's
-  expect(after.events?.at(-1)).toMatchObject({ event: 'task-named', task: 'f1t1-fix-login' });
+  expect(after.state).toBe('closed');
+  expect(after.events?.slice(-2)).toMatchObject([
+    { event: 'task-named', task: 'f1t1-fix-login' },
+    { event: 'closed', task: 'f1t1-fix-login' },
+  ]);
 });
 
 test('naming a handed-over task on a floor session picks the hand-off up', async () => {

@@ -156,6 +156,8 @@ export interface RestartRow {
   readonly reason?: string;
   /** Where the run stands after a restart. */
   readonly placed?: { readonly group: string; readonly window: string; readonly inPlace: boolean };
+  /** On a `background` row: the work its screen shows, as the harness names it. */
+  readonly work?: string;
 }
 
 export interface RestartOptions {
@@ -458,12 +460,15 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
   if (busy?.(screen.screen) === true) return busyAt('in the middle of a turn', 'screen');
   const background = adapter.backgroundWork?.(screen.screen) ?? null;
   if (background !== null) {
-    return at(
-      'background',
-      `it holds background work (${background}) that exiting would stop — finish or stop it ` +
-        `in its window, then restart: ward session attach ${record.id}`,
-      'screen',
-    );
+    return {
+      ...at(
+        'background',
+        `it holds background work (${background}) that exiting would stop — finish or stop it ` +
+          `in its window, then restart: ward session attach ${record.id}`,
+        'screen',
+      ),
+      work: background,
+    };
   }
   const where = `in ${live.group ?? '?'}, window ${window}`;
   // Here no program status was reported (a report returned above), so the
@@ -987,4 +992,46 @@ export function leftUndone(rows: readonly RestartRow[]): boolean {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// -- for a close ------------------------------------------------------------------
+
+/**
+ * Assess open sessions for a caller other than a restart — a task's close
+ * (design/0129-task-close-closes-floor-sessions/) — by the very reading a
+ * restart makes, one row each. Writes nothing.
+ */
+export async function assessOpenSessions(
+  root: string,
+  listings: readonly OpenSessionListing[],
+  options: RestartOptions = {},
+): Promise<RestartRow[]> {
+  const ctx = await contextOf(root, options);
+  const rows: RestartRow[] = [];
+  for (const listing of listings) rows.push(rowOf(await assess(ctx, listing)));
+  return rows;
+}
+
+/**
+ * End one idle run as a restart ends it — the window held, the exit line
+ * typed through the read-back, the pane seen dead — and start nothing
+ * (design/0129-task-close-closes-floor-sessions/). The window is left held
+ * and dead for the caller's teardown. Refused with {@link RestartRefused},
+ * the run left going, unless the session assesses `restart` now; a draft on
+ * its line or a background-work question its exit raises refuses here too.
+ * Writes no record: the caller's close is the record.
+ */
+export async function endIdleRun(
+  root: string,
+  id: string,
+  options: RestartOptions = {},
+): Promise<void> {
+  const ctx = await contextOf(root, options);
+  const env = options.env ?? process.env;
+  const exitWait = positive(env, 'WARD_RESTART_EXIT_WAIT_MS', EXIT_WAIT_MS);
+  const now = await assess(ctx, await requireOpenSession(root, id));
+  if (now.step !== 'restart' || now.own === undefined) {
+    throw new RestartRefused(now.step, now.detail);
+  }
+  await shutdown(ctx.host, now, exitWait, () => {});
 }
