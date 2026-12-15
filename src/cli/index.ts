@@ -105,7 +105,7 @@ import {
   releaseRepository,
   requireRegistered,
 } from '../workspace/affinity.ts';
-import { recordBrief } from '../workspace/briefs.ts';
+import { appendBrief, recordBrief } from '../workspace/briefs.ts';
 import {
   type CadenceSource,
   parseCadenceChange,
@@ -355,6 +355,16 @@ let pc: ReturnType<typeof picocolors.createColors> = picocolors;
 function jsonFlag() {
   return option('--json', {
     description: message`Emit the result as JSON on stdout (a stable, documented shape).`,
+  });
+}
+
+/**
+ * `task brief --append` (design/0130-floor-size-and-brief-append/), shared by
+ * both arities as `--unlink` is by `task pr`'s.
+ */
+function briefAppendFlag() {
+  return option('--append', {
+    description: message`Add FILE at the end of the brief as a new section, under a heading with the day and the session adding it; the brief as it stood is kept byte for byte.`,
   });
 }
 
@@ -1121,17 +1131,19 @@ const task = command(
         object({
           action: constant('task-brief'),
           file: argument(string({ metavar: 'FILE' })),
+          append: briefAppendFlag(),
           json: jsonFlag(),
         }),
         object({
           action: constant('task-brief'),
           code: argument(taskIdentity('ADDRESS')),
           file: argument(string({ metavar: 'FILE' })),
+          append: briefAppendFlag(),
           json: jsonFlag(),
         }),
       ),
       {
-        brief: message`Record a task's brief from FILE (- for stdin), replacing any brief it had.`,
+        brief: message`Record a task's brief from FILE (- for stdin), replacing any brief it had; --append adds FILE as a dated section at its end instead.`,
       },
     ),
     // The hand-off (design/0067-floor-dispatch/): `task open` with a
@@ -2159,13 +2171,24 @@ async function answer(invoked: Invocation): Promise<void> {
           const target = await resolveTaskTarget(code, 'ward task brief ADDRESS FILE', result.json);
           const text =
             result.file === '-' ? await invocation().readStdin() : await readBriefFile(result.file);
-          const report = await recordBrief(target.root, target.code, text, declaredSession());
+          const report = await (result.append ? appendBrief : recordBrief)(
+            target.root,
+            target.code,
+            text,
+            declaredSession(),
+          );
           if (result.json) {
             printJson(taskBriefJson(report));
             break;
           }
+          const done =
+            report.appended === undefined
+              ? report.replaced
+                ? 'replaced'
+                : 'recorded'
+              : `added '${report.appended.heading}' to`;
           console.log(
-            `${pc.green(report.replaced ? 'replaced' : 'recorded')} the brief for ` +
+            `${pc.green(done)} the brief for ` +
               `${pc.bold(report.address)} ${pc.dim(`(${report.path})`)}`,
           );
           break;

@@ -536,8 +536,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '83e42e641daa8e3889de0f45470e640e83a19df927835cf9584ac60a2c3392b9',
         era: 'design 0126 (a close refuses while a process runs in its worktree)',
       },
-      // Current since design 0129: a task's close closes the floor sessions
-      // working it, and resume picks their conversations up.
+      // design 0129 — a task's close closes the floor sessions working it, and
+      // resume picks their conversations up.
+      {
+        sha256: 'cb8a337ee908ab4e623d3945306bd8dcf524eb34ee3991f84917a6da495b8c3a',
+        era: "design 0129 (a task's close closes the floor sessions working it)",
+      },
+      // Current since design 0130: `ward task brief --append` adds a dated,
+      // signed section and keeps the brief as it stood.
     ],
   },
 ];

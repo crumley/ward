@@ -108,9 +108,16 @@ export const TERMS: readonly Term[] = [
     verbs: ['ward session open --task ADDRESS'],
   },
   {
-    said: 'the brief, the ask, the spec for this task',
-    means: "A task's brief: its hand-off document, a record beside the task.",
-    verbs: ['ward task brief ADDRESS FILE', 'ward task show ADDRESS'],
+    said: 'the brief, the ask, the spec for this task, "add this to the brief"',
+    means:
+      "A task's brief: its hand-off document, a record beside the task. --append adds a " +
+      'section at its end, dated and signed by the session adding it, and keeps what was there ' +
+      'and who wrote it.',
+    verbs: [
+      'ward task brief ADDRESS FILE',
+      'ward task brief ADDRESS FILE --append',
+      'ward task show ADDRESS',
+    ],
   },
   {
     said: 'worktree, checkout, branch, "where do I make the change"',

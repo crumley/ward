@@ -7,9 +7,11 @@
 // verb that re-records it in place. Nothing migrates it behind the human's
 // back: the body is the human's handoff, and only a verb they run rewrites it.
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, rename } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { WardError } from '../errors.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
+import { requireReadableFormat } from '../store/format.ts';
 import { splitFrontMatter } from '../store/frontmatter.ts';
 import { withStoreLock } from '../store/lock.ts';
 import { type BriefRecord, briefRecordType, briefSchema } from '../store/types.ts';
@@ -56,6 +58,18 @@ export interface BriefReport {
   readonly record: BriefRecord;
   /** Whether a brief stood there before — typed or not — and was replaced. */
   readonly replaced: boolean;
+  /** The section added at the end, when the text was appended rather than replacing the brief. */
+  readonly appended?: AppendedSection;
+}
+
+/** A section `ward task brief --append` added: its heading, its day, and who added it. */
+export interface AppendedSection {
+  /** The heading Ward wrote above the added text, without its `## `. */
+  readonly heading: string;
+  /** The UTC day it was added, `YYYY-MM-DD`. */
+  readonly on: string;
+  /** The recorded session that added it — present exactly when the caller declared one. */
+  readonly session?: string;
 }
 
 /**
@@ -89,6 +103,63 @@ export async function recordBrief(
     },
   );
   return { task, address: taskAddress(task), path, record, replaced };
+}
+
+/**
+ * Add to a task's brief (design/0130-floor-size-and-brief-append/): the text's
+ * body goes at the end, as a new section under a heading Ward writes with the
+ * UTC day and the session adding it, and the brief as it stood — its front
+ * matter, its author and its text — is kept byte for byte, so what was handed
+ * over first and what was added later stay apart. Committed alone.
+ *
+ * Only a typed brief takes an addition: with no brief the plain form records
+ * one, and a brief from before the type (or with front matter that is not a
+ * brief's) is re-recorded whole first, so the addition never lands in a file
+ * Ward cannot read as a brief.
+ */
+export async function appendBrief(
+  root: string,
+  taskCode: string,
+  text: string,
+  declared: string | undefined,
+  now: Date = new Date(),
+): Promise<BriefReport> {
+  const body = briefBody(text);
+  const session = declared === undefined ? undefined : await recordedSession(root, declared);
+  const on = now.toISOString().slice(0, 10);
+  const heading = `Added ${on}${session === undefined ? '' : ` by session ${session}`}`;
+  return withStoreLock(root, `task brief ${taskCode}`, async () => {
+    const task = await resolveOpenTask(root, taskCode);
+    const address = taskAddress(task);
+    const standing = await readBrief(root, task.dir);
+    if (standing.standing !== 'typed') {
+      throw new WardError(
+        standing.standing === 'absent'
+          ? `task ${address} has no brief to add to — record one: ward task brief ${address} FILE`
+          : `task ${address}'s brief is not a typed brief, so nothing is added to it — ` +
+              `re-record it whole first: ward task brief ${address} FILE`,
+      );
+    }
+    requireReadableFormat(root);
+    const type = briefRecordType(task.dir);
+    const file = join(root, type.relPath);
+    const before = await Bun.file(file).text();
+    const after = `${before}${before.endsWith('\n') ? '' : '\n'}\n## ${heading}\n\n${body}\n`;
+    const tmpDir = join(root, '.ward', 'tmp');
+    await mkdir(tmpDir, { recursive: true });
+    const tmp = join(tmpDir, `${basename(file)}.${process.pid}.append`);
+    await Bun.write(tmp, after);
+    await rename(tmp, file);
+    commitRecords(root, `Add to the brief for task ${address}`, type.relPath);
+    return {
+      task,
+      address,
+      path: type.relPath,
+      record: standing.record,
+      replaced: false,
+      appended: { heading, on, ...(session === undefined ? {} : { session }) },
+    };
+  });
 }
 
 /**
