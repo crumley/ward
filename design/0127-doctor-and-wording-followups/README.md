@@ -46,7 +46,10 @@ to name a break that a busy surface reports.
     refuses in every case, and reads the block first to say which it is: the session's conversation
     Rex brought back (left running rather than end it), a shell Rex started where the run was,
     another program now running in it, or what could not be read and why. The shell and foreign
-    cases point at doctor, which names the command that ends the window.
+    cases point at doctor, which names the command that ends the window. The typing refusal of
+    [0128](../0128-rex-host-restart/README.md) (a line typed into a run, as a restart's exit is)
+    meets the same blocks and withholds the line in every case as before; it now says the same
+    clause, ending "Ward types nothing into it", where it said the block holds "not that run".
   - **A `processes` finding** in doctor's machine section: `ok`, naming how a close reads the table
     (from /proc, or with ps and lsof), or `warn` with the reason a close would print. Never `error`:
     closes still work, without that one check.
@@ -62,8 +65,9 @@ to name a break that a busy surface reports.
   1. `bun test test/host/spoken-program.test.ts`: the plain name when PATH runs the same binary
      (given by name, by path, or through a link), the path when PATH finds a different binary or
      none, and the stray-window remedy of a Rex host over a scripted survey, both ways.
-  2. `bun test test/host/rex-scripted.test.ts`: after a restart the close is refused, saying the
-     run, the shell or the other program, never another case's words; an unreadable block says why.
+  2. `bun test test/host/rex-scripted.test.ts`: after a restart the close is refused and a typed
+     line withheld, each saying the run, the shell or the other program, never another case's words;
+     an unreadable block says why.
   3. `bun test test/workspace/doctor.test.ts`: `processes` reads `ok` naming how, and `warn` with
      the very reason a close's table read gives when lsof and /proc are both moved away.
   4. With `rex` installed, `bun test --preload ./test/live-tier.ts` on
