@@ -204,7 +204,10 @@ describe('faults', () => {
                 [blockInspectArgv(BLOCK), place] as const,
                 [closeWindowArgv('session:S1', WINDOW), ok({})] as const,
               ]
-            : [[processArgv(BLOCK), ok(proc)] as const]),
+            : restored === 'foreign'
+              ? // read again for the refusal's words
+                [[processArgv(BLOCK), ok(proc)] as const]
+              : []),
           // close
           ...(restored === 'shell'
             ? [[processArgv(BLOCK), gone] as const]
@@ -262,7 +265,11 @@ describe('faults', () => {
     else {
       expect(cleared).toEqual({
         outcome: 'refused',
-        reason: expect.stringContaining(REFUSAL_SAYS[restored]),
+        reason: expect.stringContaining(
+          restored === 'run'
+            ? "holds this session's conversation again, not an idle shell"
+            : REFUSAL_SAYS[restored],
+        ),
       });
     }
     // The session's close ends the conversation's window, finds the shell's

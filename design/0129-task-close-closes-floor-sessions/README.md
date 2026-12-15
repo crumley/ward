@@ -4,7 +4,8 @@
 > any one's run is not idle, and `ward session resume` picks a conversation closed that way up in a
 > successor session continuing the same harness run.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-14
+> **Status:** built — awaiting review · **Started:** 2026-12-14 · **Partly superseded:** the refusal
+> of a run Rex brought back, by [0131](../0131-rex-host-restore-and-reboot/README.md)
 
 A floor session can take one of its floor's tasks up as the one it is working
 ([0078](../0078-task-named-windows/README.md)). Until now a task's close closed only the task's own

@@ -22,10 +22,11 @@ the host put an idle shell in it. Format level 10 ([0124](../0124-rex-host-in-th
 already carries the record shape adoption writes: a `resumed` event with `by: host`. Restart on Rex
 is [0128](../0128-rex-host-restart/README.md)'s.
 
-This entry partly supersedes three earlier ones: 0125's decision that nothing acts on what a restart
+This entry partly supersedes four earlier ones: 0125's decision that nothing acts on what a restart
 left, [0127](../0127-doctor-and-wording-followups/README.md)'s close refusal for a restored run or
-shell (a foreign program is still refused), and 0128's refusal of a restored run and its deferral of
-the sweep.
+shell (a foreign program is still refused), 0128's refusal of a restored run and its deferral of the
+sweep, and [0129](../0129-task-close-closes-floor-sessions/README.md)'s refusal of a restored run at
+a task's close.
 
 ## Serves intent
 
@@ -59,7 +60,11 @@ the sweep.
     foreign: reported by doctor, never closed, and a resume places the run beside it.
   - **The close of a restored run.** `ward session close` ends the window of a run Rex brought back,
     adopted or not: the block the record binds, holding the recorded conversation, is the session's
-    own live hosting.
+    own live hosting. A task's close (0129) reads a floor session's restored run as any Rex run
+    (idle or busy by its own report, then its screen) and ends an idle one by its exit line: the
+    host confirms it as the conversation (`adopt`) and that binding stands in for the record's
+    latest run for that ending alone, so nothing is recorded but the close. One the host no longer
+    confirms refuses the close, nothing typed.
   - **Both sweeps cover Rex.** `ward session resume --all` and `ward session restart --all` plan
     every open hosted session in the host its record names. The resume plan gains the step `adopt`
     (and the outcome `adopted`); a row over a restored shell or a foreign program says so in its
@@ -102,16 +107,20 @@ the sweep.
      run live, ended (with Rex's shell idle again) and foreign, read from one block bound twice; an
      adopted run typed into only while it is the conversation, and started again beside the idle
      shell.
-  3. `bun test test/agent/rex-placement.test.ts`: adoption writes one `resumed` event `by: host`
+  3. `bun test test/agent/close-working.test.ts`: a task's close of a floor session's restored run
+     that reports idle types its exit into it as adopted for that ending, ends its window and
+     records no adoption; one reporting working, or one the host no longer confirms, refuses with
+     nothing typed.
+  4. `bun test test/agent/rex-placement.test.ts`: adoption writes one `resumed` event `by: host`
      with the host's binding in its own commit and places nothing; nothing is adopted (and nothing
      committed) from a run of this life, a shell, another program, or a host that refuses on its
      second read; a resume's gate clears Rex's idle shell and nothing else; doctor's findings for a
      shell, a run not yet adopted, and a foreign program, each with its command.
-  4. `bun test test/agent/restart.test.ts test/agent/resume-all.test.ts`: a restored run assessed
+  5. `bun test test/agent/restart.test.ts test/agent/resume-all.test.ts`: a restored run assessed
      `restart`, adopted first, then restarted (events opened, resumed by host, resumed); both sweeps
      plan Rex rows with their host and enact each in its own host; an unusable host's rows
      `unknown`; `adopt` rows adopted, one gone by then `failed`; `--json` parsed by the schema.
-  5. Where Rex is installed, each alone with the Rex variables unset:
+  6. Where Rex is installed, each alone with the Rex variables unset:
      `bun test --preload ./test/live-tier.ts test/cli/rex-restore-live.test.ts` (_Measured_, the
      live run), and `test/cli/rex-session-live.test.ts`, `test/cli/rex-restart-live.test.ts`,
      `test/host/rex-conformance-live.test.ts` as before.
@@ -143,6 +152,12 @@ the sweep.
   (or Rex's idle shell), is that hosting by the same evidence adoption rests on. A foreign program
   is refused as before. The cost: a closed session's trail does not say a host had brought the run
   back before it was closed.
+- **A task's close ends a restored run without recording an adoption.** The alternative was
+  recording the adoption first, as restart does. It lost because the task's close makes its writes
+  under one store lock after the runs are ended, and an adoption is a store write of its own; the
+  session's `closed` event is the record that matters, and `ward session close` already ends a
+  restored run on the evidence alone. The cost: the ending hands the host a binding the record does
+  not hold (the adoption the host confirms, for that call only).
 - **An adopted run's binding keeps its block and takes the present instance.** Rex keeps block ids
   across its restart (0121, measured), so the record binds the same block twice, and the latest
   launch that binds a block speaks for it. The alternative was a second shape for adopted runs. It
@@ -215,7 +230,10 @@ configuration and scratch home, every call with `REX_SERVER`, `REX_BLOCK`, `REX_
   gone; over the foreign program it placed the run and left that block standing; `restart` of the
   adopted run started it again in a new block (three starts, the last with `--resume`); after the
   second restart `resume --all --go` adopted all three runs Rex brought back and started none (each
-  one more start, Rex's own).
+  one more start, Rex's own). A second case: a floor session working a new task, brought back by Rex
+  after a restart, then `ward task close f1t1 --outcome abandoned`: the close exited 0, the block
+  was gone, the session closed with no `by: host` event, and the run had started twice (Ward's and
+  Rex's), the close starting nothing.
 
 ### Not measured
 

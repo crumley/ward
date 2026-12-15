@@ -1096,5 +1096,34 @@ export async function endIdleRun(
   if (now.step !== 'restart' || now.own === undefined) {
     throw new RestartRefused(now.step, now.detail);
   }
-  await shutdown(ctx.host, now, runsOf(ctx, now.record, now.floor), exitWait, () => {});
+  await shutdown(ctx.host, now, endingRuns(ctx, now), exitWait, () => {});
+}
+
+/**
+ * The runs an ending hands its host. A run the host brought back after its
+ * own restart is the session's live run by the evidence the host reads (the
+ * block the record binds, the conversation on its command line), so a close
+ * ends it as it ends any run, by its exit line
+ * (design/0131-rex-host-restore-and-reboot/) — without recording an
+ * adoption, since the close is the record: the host is asked for the binding
+ * that adopts it, and that binding stands in for the record's latest run for
+ * this ending alone. Anything else the host answers refuses the ending.
+ */
+function endingRuns(ctx: Context, now: Assessed): RecordedRuns {
+  const runs = runsOf(ctx, now.record, now.floor);
+  const own = now.own;
+  if (own === undefined || own.restored !== 'run') return runs;
+  const answer = ctx.host.adopt?.(own.window, now.record.id, runs);
+  if (answer?.outcome !== 'adopt') {
+    throw new RestartRefused(
+      'unknown',
+      `the run ${ctx.kind} brought back could not be confirmed as this session's (${
+        answer === undefined ? `${ctx.kind} cannot adopt a run` : answer.reason
+      })`,
+    );
+  }
+  return {
+    ...runs,
+    runs: [...runs.runs, { epoch: own.tags.epoch, binding: answer.binding, adopted: true }],
+  };
 }

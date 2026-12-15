@@ -207,18 +207,17 @@ tmux server (design entries [0091](../design/0091-session-restart/README.md) and
 
 **How we write tests** — high assertion density, cases first and setup at the bottom, table-driven
 where it fits, and a fast write→fail→fix loop — is in [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
-(cli/rex-restart-live.test.ts), `ward session restart` on a
-  Rex-hosted run (design [0128](../design/0128-rex-host-restart/README.md)), and a task's close of a
-  floor session hosted there (0129); and
-  [`cli/rex-restore-live.test.ts`](cli/rex-restore-live.test.ts), what a server restart leaves and
-  what Ward adopts, clears and reports (design
-  [0131](../design/0131-rex-host-restore-and-reboot/README.md)). Each starts a private server of its
-  own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's: run them when
-  you touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the conversation changes
-  on purpose. The restore file compiles [`host/resuming-stand-in.ts`](host/resuming-stand-in.ts)
-  into a binary named `claude` (`bun build --compile`) and puts it on the private server's PATH: Rex
-  resumes only a process that is the program its rule names, so a shell-script stand-in is never
-  brought back, and it starts a resumed program by its bare name through the login shell.
+(cli/rex-restart-live.test.ts), `ward session restart` on a Rex-hosted run (design
+[0128](../design/0128-rex-host-restart/README.md)), and a task's close of a floor session hosted
+there (0129); and [`cli/rex-restore-live.test.ts`](cli/rex-restore-live.test.ts), what a server
+restart leaves and what Ward adopts, clears and reports (design
+[0131](../design/0131-rex-host-restore-and-reboot/README.md)). Each starts a private server of its
+own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's: run them when
+you touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the conversation changes on
+purpose. The restore file compiles [`host/resuming-stand-in.ts`](host/resuming-stand-in.ts) into a
+binary named `claude` (`bun build --compile`) and puts it on the private server's PATH: Rex resumes
+only a process that is the program its rule names, so a shell-script stand-in is never brought back,
+and it starts a resumed program by its bare name through the login shell.
 
 ## Probing a real harness
 

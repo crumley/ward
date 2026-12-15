@@ -179,6 +179,28 @@ describe.skipIf(REX === null)('after the Rex server restarts', () => {
       expect((await ward(['session', 'close', id])).exitCode).toBe(0);
     }
   });
+
+  // A task's close (design 0129) ends a floor session working it that Rex
+  // brought back, as any idle run: its exit line typed, its window ended,
+  // and no adoption recorded, since the close is the record.
+  test("a task's close ends the run Rex brought back of a session working it", async () => {
+    expect((await ward(['project', 'open', 'alpha'])).exitCode).toBe(0);
+    const working = await opened('the work', ['--floor', '1', '--new-task', 'side-work']);
+    expect(await trustedSoon(working.block)).toBe(true);
+    await server?.restart();
+    await liveSoon(working.id, (l) => l?.restored === 'run');
+    await reportsSoon(working.id);
+
+    const closed = await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned']);
+    expect(closed.stderr).toBe('');
+    expect(closed.exitCode).toBe(0);
+    expect(blockStands(working.block)).toBe(false);
+    const shown = await show(working.id);
+    expect(shown.state).toBe('closed');
+    expect(shown.events?.some((e) => e.by === 'host')).toBe(false);
+    // Started by Ward once and by Rex once; the close started nothing.
+    expect(await startsSoon(working.id, 2)).toHaveLength(2);
+  });
 });
 
 // -- below the case ---------------------------------------------------------------
@@ -296,8 +318,16 @@ function quiet(on: boolean): void {
 }
 
 /** A floor-0 session opened detached in Rex, with a history to resume, at its prompt, reporting. */
-async function opened(purpose: string): Promise<Opened> {
-  const result = await ward(['session', 'open', '--detach', '--purpose', purpose, '--json']);
+async function opened(purpose: string, extra: string[] = []): Promise<Opened> {
+  const result = await ward([
+    'session',
+    'open',
+    ...extra,
+    '--detach',
+    '--purpose',
+    purpose,
+    '--json',
+  ]);
   expect(result.stderr).toBe('');
   expect(result.exitCode).toBe(0);
   const doc = sessionMutationShape.parse(JSON.parse(result.stdout));

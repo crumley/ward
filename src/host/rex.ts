@@ -1213,7 +1213,14 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       const read = blockProcess(window);
       if (read.outcome === 'absent') return { outcome: 'absent' };
       if (read.outcome === 'unknown') return { outcome: 'unknown', reason: read.reason };
-      if (holding(read.process, recorded) !== 'shell') {
+      const holds = holding(read.process, recorded);
+      if (holds === 'run') {
+        return {
+          outcome: 'refused',
+          reason: `block ${window} holds this session's conversation again, not an idle shell — Ward leaves it running`,
+        };
+      }
+      if (holds === 'foreign') {
         return { outcome: 'refused', reason: restoredRefusal(window, recorded) };
       }
       const where = blockPlace(window);
