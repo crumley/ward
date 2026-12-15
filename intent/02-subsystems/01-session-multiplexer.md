@@ -33,7 +33,11 @@ resumed — by both humans and agents — and survive a human walking away. It i
   observing never writes. _Why:_ attaching is most often done to take part, and the common case is
   one human on several terminals, so the default serves acting; what must be guaranteed is watching
   without disturbing. Which act is the default is a usage question, revisited from command telemetry
-  ([`07-human-shell.md`](07-human-shell.md)) rather than fixed here.
+  ([`07-human-shell.md`](07-human-shell.md)) rather than fixed here. A host may offer joining only
+  through a client elsewhere. Then attach names where the session is and how to join it, or asks a
+  connected client to show it, and never pretends to have joined; observe may be any view that never
+  writes, however coarse. _Why:_ what the constraint protects is that a human can reach the run and
+  that watching never disturbs it, and both hold when the joining terminal is on another machine.
 - **Map a recorded session reference** (its identity and **harness handle**) back to a live session
   — to **attach** when it is running, and to **re-create** it (a resume into the host) when it is
   not — and **make sure the mapped-to live session belongs to the record**: confirm it by evidence
@@ -50,7 +54,13 @@ resumed — by both humans and agents — and survive a human walking away. It i
   lives _only_ here; if every pane vanished on a reboot, the record would still hold every open
   thread and recovery would rebuild the live state. _Why:_ liveness is fragile and machine-local;
   treating a pane as authoritative loses threads at the reboot — the moment the system exists to
-  protect.
+  protect. A host may bring a run back after its own restart. Ward adopts such a run as the recorded
+  session's only when it is bound to the record as any live run must be (above), by an identifier
+  nothing else wears and by evidence that it is the recorded conversation, and records that the host
+  brought it back; it never starts the recorded conversation a second time beside it, and a run the
+  host brought back that is not the record's is reported, never adopted. _Why:_ starting the
+  recorded conversation again beside one the host already restored forks it, while a run adopted
+  without evidence attaches the record to a stranger.
 - **Live state is torn down by the lifecycle, not by hygiene.** _The lifecycle_ here is one act: a
   session's **deliberate close**, made by a caller holding the authority that close requires — and
   it tears down that session's own live hosting, confirmed as the record's (above), and nothing
@@ -59,7 +69,12 @@ resumed — by both humans and agents — and survive a human walking away. It i
   record explains (a stray, an orphan, a duplicate), it **reports** it to the human with the remedy
   that would end it, and never ends it itself. _Why:_ a cache of processes is not a cache of bytes —
   killing a live session discards an agent's unrecorded working state even though the record
-  survives, so teardown spends the authority of a deliberate close (§18), never a heuristic's.
+  survives, so teardown spends the authority of a deliberate close (§18), never a heuristic's. One
+  exception: a window Ward placed and still binds by the record, in which the host itself has
+  replaced the run with an idle shell, may be closed by a verb acting on that session, because the
+  shell is the host's placeholder and holds nothing a session made. A shell someone has started
+  using is not idle, and is reported. _Why:_ the rule protects unrecorded working state, and a
+  host's placeholder has none, while leaving it makes every reboot a manual cleanup.
 - **Group sessions by the work they belong to** (by the scope or the lineage that owns them —
   derived from the record, never from co-location) and **label them as a human recognizes the
   work**: by its name, with its floor/room code wherever the code tells two apart or is what a
@@ -87,7 +102,8 @@ resumed — by both humans and agents — and survive a human walking away. It i
 
 - The **session-multiplexer contract**: a persistent attach/detach host for live sessions, grouped
   and labeled by work, treated as a cache over the durable record, mapped to it only once ownership
-  is assured, and torn down only by a session's deliberate close — and the **baseline/added split**
+  is assured, and torn down only by a session's deliberate close (save a host's own idle
+  placeholder, which a verb acting on that session may clear) — and the **baseline/added split**
   within it: starting is the baseline (a foreground session in the caller's terminal satisfies it,
   and ends with it), keeping a session alive when detached is what this seam adds.
 
