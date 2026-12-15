@@ -4,7 +4,9 @@
 > again in a new block of the same Rex window, reading the run's own report before its screen and
 > the block's process before typing anything into it.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-14
+> **Status:** built — awaiting review · **Started:** 2026-12-14 · **Partly superseded:** the refusal
+> of a restored run, and the sweep left to tmux, by
+> [0131](../0131-rex-host-restore-and-reboot/README.md)
 
 [0121](../0121-rex-host-replanned/README.md)'s _Order of work_ makes this step 6: restart on Rex,
 with the gate reordered so the run's own report is read first, a `typeLine` that reads the block's

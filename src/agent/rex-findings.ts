@@ -39,9 +39,7 @@ const WINDOWS = 'rex windows';
  */
 export const REX_NOT_YET =
   'attach and observe (watch the run in the Rex app instead), a restart from inside the run ' +
-  'itself and the restart sweep (restart each run by its id), hand-off lines typed into a run, ' +
-  'session move, and taking runs back after Rex restarts (Rex may bring a run back itself: ' +
-  'Ward reports what it finds and leaves it)';
+  'itself (restart it from another terminal), hand-off lines typed into a run, and session move';
 
 /**
  * Every Rex finding for one workspace — none at all on a machine that neither
@@ -182,28 +180,41 @@ async function windowFindings(
         message: `could not determine where session ${id}'s run stands in rex (${live.reason})`,
       });
     } else if (live.restored === 'run') {
+      // A restored run not yet adopted (design/0131-rex-host-restore-and-reboot/):
+      // the record has not yet learned of it, and a read never writes.
       findings.push({
         check: WINDOWS,
         severity: 'info',
         message:
           `rex restarted since session ${id} was placed, and brought its conversation back in ` +
-          'the same window by itself — Ward reads it as running and does not adopt it yet, so ' +
-          `ward session close ${id} records the close and leaves the run standing${end}`,
+          'the same window by itself; the record does not say so yet — record it as the ' +
+          `session's run, starting nothing: ward session resume ${id}`,
+      });
+    } else if (live.restored === 'foreign') {
+      // A foreign program in one of Ward's windows: not the session's run, so
+      // never ended by Ward; the session's run is started elsewhere.
+      findings.push({
+        check: WINDOWS,
+        severity: 'warn',
+        message:
+          `a program that is not session ${id}'s run is running in its rex window ` +
+          `${window?.window ?? live.window ?? '?'} (rex restarted, and something was started in ` +
+          `the shell it left there) — Ward ends nothing in it. Look at it in the Rex app; if ` +
+          `nothing in it matters, ${window === undefined ? 'close it there' : `end it: ${window.closeCommand}`}; ` +
+          `start the session again: ward session resume ${id} --detach`,
       });
     } else if (live.state === 'gone') {
-      const restored =
-        live.restored === 'shell'
-          ? ' — rex restarted and left a shell where the run was'
-          : live.restored === 'foreign'
-            ? ' — rex restarted, and something else runs in its window'
-            : '';
+      const shell = live.restored === 'shell';
       findings.push({
         check: WINDOWS,
         severity: 'info',
-        message:
-          `session ${id} is not running (no rex run)${restored} — start it again: ` +
-          `ward session resume ${id} --detach; if it is done, close it: ward session close ${id}` +
-          end,
+        message: shell
+          ? `session ${id} is not running: rex restarted and left an idle shell where the run ` +
+            `was — start it again (which closes that shell): ward session resume ${id} --detach; ` +
+            `if it is done, close it (which closes the shell too): ward session close ${id}`
+          : `session ${id} is not running (no rex run) — start it again: ` +
+            `ward session resume ${id} --detach; if it is done, close it: ward session close ${id}` +
+            end,
       });
     } else if (live.state === 'exited') {
       findings.push({
@@ -266,7 +277,7 @@ async function groupNames(
 /** A session's run in a few words, for the summary line. */
 function glance(live: LiveState): string {
   if (live.state === 'live') {
-    const back = live.restored === 'run' ? ', brought back by rex' : '';
+    const back = live.restored === 'run' ? ', brought back by rex, not yet adopted' : '';
     const program = live.program;
     if (program === undefined || program.outcome === 'unreported') return `running${back}`;
     return `${program.state}${program.blockedOn === undefined ? '' : ` on ${program.blockedOn}`}${back}`;

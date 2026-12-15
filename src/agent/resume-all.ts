@@ -17,13 +17,22 @@ import { resolve } from 'node:path';
 import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
-import type { FullHostKind, SessionHost } from '../host/host.ts';
+import type { FullHostKind, HostKind, PlacementHost } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import type { SessionRecord } from '../store/types.ts';
 import { sessionScopeOf } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import { type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
-import { classify, describeExit, hostedBy, hostOf, type LiveState } from './host.ts';
+import {
+  type Adopted,
+  adoptRestored,
+  classify,
+  describeExit,
+  hostedBy,
+  hostForKind,
+  type LiveState,
+  recordedRuns,
+} from './host.ts';
 import { isAttending, isCoordinator, placementFloor } from './placement.ts';
 import { type LaunchedSession, resumeSession } from './run.ts';
 
@@ -32,6 +41,9 @@ type Env = Record<string, string | undefined>;
 /**
  * What the plan says of one open hosted session:
  *
+ * - `adopt` — its host brought the run back by itself after its own restart
+ *   (design/0131-rex-host-restore-and-reboot/): enacting records it as the
+ *   session's run and starts nothing.
  * - `resume` — not running here and its history is here: enacting starts it.
  * - `live` — already running in its host: nothing to do.
  * - `gone` — not running, and its harness history is not on this machine,
@@ -41,10 +53,12 @@ type Env = Record<string, string | undefined>;
  * - `unknown` — could not be determined (the host did not answer, or the
  *   handle is one no harness here reads): never attempted, never read as gone.
  */
-export type PlanStep = 'resume' | 'live' | 'gone' | 'elsewhere' | 'unknown';
+export type PlanStep = 'adopt' | 'resume' | 'live' | 'gone' | 'elsewhere' | 'unknown';
 
 export interface PlannedSession {
   readonly record: SessionRecord;
+  /** The host its latest launch was placed in, where the plan looked for it. */
+  readonly host: HostKind;
   /** The floor whose host the window belongs in, derived from the records. */
   readonly floor: number;
   /** Whether it is the coordinator — resumed first. */
@@ -83,54 +97,91 @@ export interface ResumePlan {
 export interface PlanOptions {
   readonly floor?: number | undefined;
   readonly env?: Env;
-  /** A host to use instead of the real one (the tests' fake). */
-  readonly host?: SessionHost;
+  /** Hosts to use instead of the real ones, by kind (the tests' fakes). */
+  readonly host?: PlacementHost;
+  readonly hosts?: readonly PlacementHost[];
 }
 
 /**
- * The host the bulk resume looks in: the one whole-workspace passes use
- * ({@link DEFAULT_DETACHED_KIND}). A session recorded on another host is
- * counted as not hosted here, and resumed one at a time.
+ * The host whole-workspace passes use ({@link DEFAULT_DETACHED_KIND}), the
+ * plan's `kind`. Every session is looked for in the host its latest launch
+ * names, and each row says which (design/0131-rex-host-restore-and-reboot/).
  */
 const KIND: FullHostKind = DEFAULT_DETACHED_KIND;
 
 /**
  * Read what a bulk resume would do, and do none of it. Refused when the
- * detached host is not usable on this machine: every row would then read
- * "resume" for a run that could not be placed.
+ * default detached host is not usable on this machine and no other host holds
+ * a session to plan: every row would then read "resume" for a run that could
+ * not be placed. A host that is not usable while another is makes its own
+ * rows `unknown`.
  */
 export async function planResumeAll(root: string, options: PlanOptions = {}): Promise<ResumePlan> {
-  const host = options.host ?? hostOf(KIND, options.env ?? process.env);
-  const check = host.check();
-  if (!check.usable) {
+  const env = options.env ?? process.env;
+  const given = [...(options.host === undefined ? [] : [options.host]), ...(options.hosts ?? [])];
+  const hosts = new Map<HostKind, { host: PlacementHost; unusable?: string }>();
+  const hostFor = (kind: HostKind) => {
+    let known = hosts.get(kind);
+    if (known === undefined) {
+      const host = hostForKind(
+        kind,
+        given.find((h) => h.kind === kind),
+        env,
+      );
+      const check = host.check();
+      known = check.usable ? { host } : { host, unusable: check.reason };
+      hosts.set(kind, known);
+    }
+    return known;
+  };
+  const all = await readAllSessions(root);
+  const open = all.filter(({ record }) => record.state === 'open');
+  const within = (listing: OpenSessionListing) =>
+    options.floor === undefined || options.floor === placementFloor(listing, all);
+  const primary = hostFor(KIND);
+  const elsewhere = open.some((listing) => {
+    const kind = hostedBy(listing.record);
+    return kind !== undefined && kind !== KIND && within(listing);
+  });
+  if (primary.unusable !== undefined && !elsewhere) {
     throw new WardError(
-      `cannot resume --all: ${KIND} is not usable here (${check.reason}) — the bulk resume ` +
+      `cannot resume --all: ${KIND} is not usable here (${primary.unusable}) — the bulk resume ` +
         'hosts every run detached. Resume one session in this terminal with ' +
         'ward session resume ID --foreground, or see: ward doctor',
     );
   }
   const workspace = await workspaceId(root);
   const machine = (await readMachine()).name;
-  const all = await readAllSessions(root);
   const sessions: PlannedSession[] = [];
   let notHosted = 0;
   let outside = 0;
-  for (const listing of all) {
+  for (const listing of open) {
     const { record } = listing;
-    if (record.state !== 'open') continue;
     const floor = placementFloor(listing, all);
-    const within = options.floor === undefined || options.floor === floor;
-    if (hostedBy(record) !== KIND) {
-      if (within) notHosted += 1;
+    const kind = hostedBy(record);
+    if (!within(listing)) {
+      if (kind !== undefined) outside += 1;
       continue;
     }
-    if (!within) {
-      outside += 1;
+    if (kind === undefined) {
+      notHosted += 1;
       continue;
     }
-    const { live } = classify(record, host.find(record.id), workspace, floor, KIND);
+    const { host, unusable } = hostFor(kind);
+    const runs = recordedRuns(record, workspace, floor);
+    const live: LiveState =
+      unusable !== undefined
+        ? { kind, state: 'unknown', floor, reason: unusable, strangers: [] }
+        : classify(
+            record,
+            runs.runs.length === 0 ? host.find(record.id) : host.find(record.id, runs),
+            workspace,
+            floor,
+            kind,
+          ).live;
     sessions.push({
       record,
+      host: kind,
       floor,
       coordinator: isCoordinator(record),
       attending: isAttending(record, all),
@@ -163,6 +214,14 @@ function stepOf(
       detail: `could not tell whether it is running (${live.reason ?? 'no reason'})`,
     };
   }
+  if (live.state === 'live' && live.restored === 'run') {
+    return {
+      step: 'adopt',
+      detail:
+        `${live.kind} brought it back by itself after its server restarted, in ` +
+        `${live.group ?? '?'}, window ${live.window ?? '?'} — recorded as its run, nothing started`,
+    };
+  }
   if (live.state === 'live') {
     return {
       step: 'live',
@@ -184,7 +243,11 @@ function stepOf(
       detail:
         live.state === 'exited'
           ? `its last run ${describeExit(live)}, window ${live.window ?? '?'} kept`
-          : `not running (no ${live.kind} window)`,
+          : live.restored === 'shell'
+            ? `not running (a shell ${live.kind} left where the run was, closed once the run is placed again)`
+            : live.restored === 'foreign'
+              ? `not running (something else runs in its old ${live.kind} window, left standing — see ward doctor)`
+              : `not running (no ${live.kind} window)`,
     };
   }
   if (record.machine !== undefined && record.machine !== machine) {
@@ -226,13 +289,17 @@ function ownsFloor(planned: PlannedSession): boolean {
  * - `resumed` — placed in its floor's host. Read back a beat later it was
  *   running, or the host could not say; nothing says it ended.
  * - `exited` — placed, and the run had already ended when read back.
- * - `failed` — not placed: the resume refused or the host could not hold it.
- *   The cause is the single verb's own refusal, word for word.
+ * - `adopted` — on an `adopt` row: the run the host brought back is recorded
+ *   as the session's (design/0131-rex-host-restore-and-reboot/); nothing was
+ *   started.
+ * - `failed` — not placed, or not adopted: the resume refused, the host could
+ *   not hold it, or the run to adopt was gone by then. The cause is the single
+ *   verb's own refusal, word for word.
  */
-export type ResumeOutcome = 'resumed' | 'exited' | 'failed';
+export type ResumeOutcome = 'resumed' | 'adopted' | 'exited' | 'failed';
 
 export interface EnactedSession extends PlannedSession {
-  /** Present exactly on a `resume` row that was attempted. */
+  /** Present exactly on a `resume` or `adopt` row that was attempted. */
   readonly outcome?: ResumeOutcome;
   /** Why it failed, or how it ended. */
   readonly cause?: string;
@@ -248,6 +315,8 @@ export interface EnactOptions {
   readonly gapMs?: number;
   /** The single resume to call (the tests substitute one that fails on cue). */
   readonly resume?: (root: string, id: string) => Promise<LaunchedSession>;
+  /** The adoption to call (the tests substitute one). */
+  readonly adopt?: (root: string, id: string) => Promise<Adopted | undefined>;
 }
 
 /**
@@ -280,12 +349,15 @@ export async function enactResumeAll(
   const resume =
     options.resume ??
     ((at: string, id: string) => resumeSession(at, id, () => {}, { hostFlag: 'detach' }));
+  const adopt = options.adopt ?? ((at: string, id: string) => adoptRestored(at, id));
   const gapMs = options.gapMs ?? LAUNCH_GAP_MS;
   const enacted: EnactedSession[] = [];
   let launched = 0;
   for (const planned of plan.sessions) {
     let settled: EnactedSession = planned;
-    if (planned.step === 'resume') {
+    if (planned.step === 'adopt') {
+      settled = { ...planned, ...(await adopting(root, planned, adopt)) };
+    } else if (planned.step === 'resume') {
       if (launched > 0 && gapMs > 0) await Bun.sleep(gapMs);
       launched += 1;
       settled = { ...planned, ...(await attempt(root, planned.record.id, resume)) };
@@ -294,6 +366,28 @@ export async function enactResumeAll(
     options.onSession?.(settled);
   }
   return enacted;
+}
+
+/** One `adopt` row: recorded, or why not — read again under the lock, as the single resume does. */
+async function adopting(
+  root: string,
+  planned: PlannedSession,
+  adopt: NonNullable<EnactOptions['adopt']>,
+): Promise<Pick<EnactedSession, 'outcome' | 'cause' | 'group'>> {
+  try {
+    const adopted = await adopt(root, planned.record.id);
+    if (adopted === undefined) {
+      return {
+        outcome: 'failed',
+        cause:
+          'the run it brought back was no longer there to adopt — see: ' +
+          `ward session show ${planned.record.id}`,
+      };
+    }
+    return { outcome: 'adopted', ...(adopted.group === undefined ? {} : { group: adopted.group }) };
+  } catch (error) {
+    return { outcome: 'failed', cause: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 async function attempt(
@@ -329,12 +423,14 @@ async function attempt(
 
 /** What a plan, or an enacted run, comes to — the counts both renderings print. */
 export interface ResumeTally {
+  readonly adopt: number;
   readonly resume: number;
   readonly live: number;
   readonly gone: number;
   readonly elsewhere: number;
   readonly unknown: number;
   readonly resumed: number;
+  readonly adopted: number;
   readonly exited: number;
   readonly failed: number;
 }
@@ -342,12 +438,14 @@ export interface ResumeTally {
 export function tally(sessions: readonly EnactedSession[]): ResumeTally {
   const count = (test: (session: EnactedSession) => boolean) => sessions.filter(test).length;
   return {
+    adopt: count((s) => s.step === 'adopt'),
     resume: count((s) => s.step === 'resume'),
     live: count((s) => s.step === 'live'),
     gone: count((s) => s.step === 'gone'),
     elsewhere: count((s) => s.step === 'elsewhere'),
     unknown: count((s) => s.step === 'unknown'),
     resumed: count((s) => s.outcome === 'resumed'),
+    adopted: count((s) => s.outcome === 'adopted'),
     exited: count((s) => s.outcome === 'exited'),
     failed: count((s) => s.outcome === 'failed'),
   };

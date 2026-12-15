@@ -3,8 +3,8 @@
 // its exit line and started again — the same conversation, in the same Rex
 // window, in a new block the `resumed` event binds; a run that reports itself
 // working, and one with a draft on its line, are refused and left exactly as
-// they were; the sweep leaves Rex-hosted runs to their own restart and says
-// so. The run is a stand-in that draws Claude Code's input line and reports
+// they were; the sweep plans Rex-hosted runs beside tmux's. The run is a
+// stand-in that draws Claude Code's input line and reports
 // its state with OSC 7501, so no harness or credential is involved. Skipped
 // where `rex` is not installed (CI); the private server is this file's own.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import {
   type SessionMutationShape,
   sessionMutationShape,
+  sessionRestartAllShape,
   sessionRestartOneShape,
 } from '../../src/cli/schema.ts';
 import { claudeInputLine, mungeCwd } from '../../src/harness/claude.ts';
@@ -89,14 +90,22 @@ describe.skipIf(REX === null)('ward session restart, on a run hosted in Rex', ()
     expect(await startsSoon(run.id, 1)).toHaveLength(1);
   });
 
-  test('the sweep leaves Rex-hosted runs to their own restart, and names each', async () => {
-    const run = await opened('swept past');
-    const result = await ward(['session', 'restart', '--all']);
+  // design/0131-rex-host-restore-and-reboot/: the sweep covers Rex.
+  test('the sweep plans Rex-hosted runs, each row naming its host', async () => {
+    const run = await opened('swept');
+    const result = await ward(['session', 'restart', '--all', '--json']);
+    expect(result.stderr).toBe('');
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain(
-      `${run.id} runs in rex, which the sweep does not cover — restart it by itself: ` +
-        `ward session restart ${run.id}`,
-    );
+    const plan = sessionRestartAllShape.parse(JSON.parse(result.stdout));
+    expect(plan.sessions.find((s) => s.id === run.id)).toMatchObject({
+      host: 'rex',
+      step: 'restart',
+      signal: 'program-status',
+    });
+    const text = await ward(['session', 'restart', '--all']);
+    const line = text.stdout.split('\n').find((l) => l.includes(run.id));
+    expect(line).toContain('restart');
+    expect(line).toContain('rex: idle');
   });
 });
 

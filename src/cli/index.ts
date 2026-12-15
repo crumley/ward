@@ -4731,7 +4731,12 @@ async function cmdSessionResume(
     return;
   }
   if ('hosted' in launched) {
-    renderHosted('resumed', launched.record, launched.hosted, json);
+    renderHosted(
+      launched.hosted.adopted === true ? 'adopted' : 'resumed',
+      launched.record,
+      launched.hosted,
+      json,
+    );
     return;
   }
   const { record, run } = launched;
@@ -4879,7 +4884,9 @@ async function cmdSessionRestartAll(
           : word === 'failed' || word === 'timeout' || word === 'refused'
             ? pc.red
             : pc.yellow;
-    const note = session.reason ?? session.detail;
+    // A row in another host than the sweep's own says which (design/0131).
+    const on = session.host === plan.kind ? '' : `${session.host}: `;
+    const note = `${on}${session.reason ?? session.detail}`;
     console.log(`  ${paint(word.padEnd(11))} ${session.record.id.padEnd(width)}  ${pc.dim(note)}`);
   };
   if (!json) {
@@ -4888,7 +4895,7 @@ async function cmdSessionRestartAll(
       (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell' : '');
     console.log(
       plan.sessions.length === 0
-        ? `no open session on ${plan.machine} is hosted in ${plan.kind}${where} — nothing to restart`
+        ? `no open session on ${plan.machine} is hosted detached${where} — nothing to restart`
         : go
           ? `restarting on ${plan.machine}${where}, one after another:`
           : `${pc.bold('plan')} — nothing was restarted. On ${plan.machine}${where}:`,
@@ -4902,21 +4909,11 @@ async function cmdSessionRestartAll(
       });
   if (json) printJson(sessionRestartAllJson(plan, rows, go));
   else {
-    const foreground = plan.notHosted - plan.otherHosts.length;
-    if (foreground > 0) {
+    if (plan.notHosted > 0) {
       console.log(
         pc.dim(
-          `${foreground} open session${foreground === 1 ? ' was' : 's were'} not hosted — ` +
+          `${plan.notHosted} open session${plan.notHosted === 1 ? ' was' : 's were'} not hosted — ` +
             'restart cannot reach a run in a terminal it does not own',
-        ),
-      );
-    }
-    // The sweep covers its own host only (design/0128-rex-host-restart/).
-    for (const other of plan.otherHosts) {
-      console.log(
-        pc.dim(
-          `${other.id} runs in ${other.kind}, which the sweep does not cover — restart it by ` +
-            `itself: ward session restart ${other.id}`,
         ),
       );
     }
@@ -5037,7 +5034,7 @@ async function cmdSessionResumeAll(
     if (under !== heading) console.log(pc.bold(under));
     heading = under;
     console.log(
-      `  ${resumeWord(session)} ${session.record.id.padEnd(width)}  ${resumeNote(session)}`,
+      `  ${resumeWord(session)} ${session.record.id.padEnd(width)}  ${resumeNote(plan, session)}`,
     );
   };
   if (!json) console.log(resumeLead(plan, go));
@@ -5058,7 +5055,10 @@ function resumeLead(plan: ResumePlan, go: boolean): string {
   if (plan.sessions.length === 0) {
     return `no open session on ${plan.machine} was hosted detached${where} — nothing to resume`;
   }
-  if (go && !plan.sessions.some((session) => session.step === 'resume')) {
+  if (
+    go &&
+    !plan.sessions.some((session) => session.step === 'resume' || session.step === 'adopt')
+  ) {
     return `nothing to resume on ${plan.machine}${where} — where things stand:`;
   }
   return go
@@ -5070,6 +5070,8 @@ function resumeLead(plan: ResumePlan, go: boolean): string {
 function resumeWord(session: EnactedSession): string {
   const word = session.outcome ?? session.step;
   const paint = {
+    adopt: pc.cyan,
+    adopted: pc.green,
     resume: pc.cyan,
     resumed: pc.green,
     live: pc.dim,
@@ -5083,18 +5085,29 @@ function resumeWord(session: EnactedSession): string {
   return paint(word.padEnd('elsewhere'.length));
 }
 
-function resumeNote(session: EnactedSession): string {
+/** `rex: ` before a row's detail when the row is not in the sweep's own host. */
+function onHost(plan: ResumePlan, session: EnactedSession): string {
+  return session.host === plan.kind ? '' : `${session.host}: `;
+}
+
+function resumeNote(plan: ResumePlan, session: EnactedSession): string {
   switch (session.outcome) {
     case 'resumed':
       return pc.dim(`${session.group ?? '?'}, window ${session.live.window ?? '?'}`);
+    case 'adopted':
+      return pc.dim(
+        `${session.host} brought it back; recorded as its run in ${session.group ?? '?'}, ` +
+          `window ${session.live.window ?? '?'}`,
+      );
     case 'exited':
       return `${session.cause ?? 'ended'} — see: ward session show ${session.record.id}`;
     case 'failed':
       return session.cause ?? 'did not start';
     default:
+      // A row in another host than the sweep's own says which (design/0131).
       return session.step === 'resume'
-        ? `${pc.dim(session.detail)}  ${session.record.purpose}`
-        : pc.dim(session.detail);
+        ? `${pc.dim(`${onHost(plan, session)}${session.detail}`)}  ${session.record.purpose}`
+        : pc.dim(`${onHost(plan, session)}${session.detail}`);
   }
 }
 
@@ -5110,11 +5123,12 @@ function resumeClosing(
   const summary = [
     ...(go
       ? [
+          ...said(counts.adopted, 'adopted'),
           ...said(counts.resumed, 'resumed'),
           ...said(counts.exited, 'ended at once'),
           ...said(counts.failed, 'failed'),
         ]
-      : said(counts.resume, 'to resume')),
+      : [...said(counts.adopt, 'to adopt'), ...said(counts.resume, 'to resume')]),
     ...said(counts.live, 'already running'),
     ...said(counts.gone, 'with no history here'),
     ...said(counts.elsewhere, 'on another machine'),
@@ -5144,7 +5158,7 @@ function resumeClosing(
       pc.dim(`${plan.outside} more hosted on other floors — leave out --floor to plan them all`),
     );
   }
-  if (!go && counts.resume > 0) {
+  if (!go && (counts.resume > 0 || counts.adopt > 0)) {
     lines.push(
       pc.dim(
         'Every open hosted session is here, including any whose run had already ended before ' +
@@ -5605,7 +5619,7 @@ function warnNotice(notice: string): void {
  * the window as read back a beat after placing it.
  */
 function renderHosted(
-  verb: 'opened' | 'resumed',
+  verb: 'opened' | 'resumed' | 'adopted',
   record: SessionRecord,
   hosted: HostedRun,
   json: boolean,
@@ -5621,12 +5635,24 @@ function renderHosted(
       pc.dim(`(${describeScope(record)}, handle ${record.handle ?? '?'})`),
   );
   const created = hosted.createdGroup ? ', created' : '';
-  console.log(
-    pc.dim(
-      `hosted in host ${hosted.group}${created} (floor ${hosted.floor}), window ${hosted.window}` +
-        ' — WARD_AGENT is set in its pane',
-    ),
-  );
+  if (verb === 'adopted') {
+    // Nothing was started (design/0131-rex-host-restore-and-reboot/).
+    const kind = hosted.live?.kind ?? 'its host';
+    console.log(
+      pc.dim(
+        `${kind} brought its run back by itself after its server restarted, in host ` +
+          `${hosted.group} (floor ${hosted.floor}), window ${hosted.window} — recorded as this ` +
+          "session's run; nothing was started",
+      ),
+    );
+  } else {
+    console.log(
+      pc.dim(
+        `hosted in host ${hosted.group}${created} (floor ${hosted.floor}), window ${hosted.window}` +
+          ' — WARD_AGENT is set in its pane',
+      ),
+    );
+  }
   if (hosted.live?.state === 'gone') {
     // A run that exits cleanly closes its window, and its floor host goes with
     // its last one: there may be nothing left to join, so the join command is
@@ -5693,21 +5719,24 @@ function describeLive(live: LiveState): string {
  */
 function describeRestored(live: LiveState, where: string): string {
   const after = `${live.kind} restarted since Ward placed the run`;
+  // A read never writes: the verbs that act on the session adopt the run or
+  // close the shell (design/0131-rex-host-restore-and-reboot/).
   switch (live.restored) {
     case 'run':
       return (
         `running in ${where} — ${after}, and brought this conversation back itself ` +
-        `(not yet adopted by Ward)${describeOwnWord(live.program)}`
+        `(not yet adopted: ward session resume records it, starting nothing)` +
+        describeOwnWord(live.program)
       );
     case 'shell':
       return (
-        `not running — ${after}, and put a shell where the run was (${where}); ` +
-        'Ward leaves that window as it stands'
+        `not running — a shell stands where the run was (${where}), left by ${live.kind}; ` +
+        'ward session resume closes it and starts the run again'
       );
     default:
       return (
         `not running — ${after}, and something else runs in its window (${where}); ` +
-        'Ward leaves it as it stands'
+        'Ward leaves it as it stands (see: ward doctor)'
       );
   }
 }

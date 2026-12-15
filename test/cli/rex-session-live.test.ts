@@ -100,7 +100,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
   // hand in one floor's group, a run whose window was closed behind Ward's
   // back; doctor names each with the command that would end it, ending none;
   // then a restart of the server, and what the run's window holds after it.
-  test('doctor over two floors, a stray and a closed window; a server restart read, never acted on', async () => {
+  test('doctor over two floors, a stray and a closed window; after a server restart, a close ends the shell', async () => {
     expect((await ward(['project', 'open', 'alpha'])).exitCode).toBe(0);
     const first = await openDetached(['session', 'open', '--detach']);
     const second = await openDetached(['session', 'open', '--floor', '1', '--detach']);
@@ -149,7 +149,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
       rexSaid.find((f) => f.check === 'session host' && f.message.startsWith('this machine'))
         ?.message,
     ).toContain('this machine places detached runs in rex (agent.host, global)');
-    expect(rexSaid.find((f) => f.check === 'rex hosting')?.message).toContain('restart sweep');
+    expect(rexSaid.find((f) => f.check === 'rex hosting')?.message).toContain('session move');
     const stray = rexSaid.find((f) => f.message.startsWith('stray window'));
     expect(stray?.severity).toBe('warn');
     expect(stray?.message).toContain("('by hand') in ws-f0-workspace");
@@ -175,7 +175,8 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     });
 
     // The server restarts: Rex puts a login shell where the stand-in ran,
-    // which is not the run — read as not running, and left standing.
+    // which is not the run — read as not running; the session's close ends
+    // that idle shell's window with it (design/0131-rex-host-restore-and-reboot/).
     await server?.restart();
     const shown = await ward(['session', 'show', first.id, '--json']);
     expect(sessionMutationShape.parse(JSON.parse(shown.stdout)).live).toMatchObject({
@@ -184,23 +185,21 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
       restored: 'shell',
     });
     expect((await ward(['session', 'show', first.id])).stdout).toContain(
-      'rex restarted since Ward placed the run, and put a shell where the run was',
+      'a shell stands where the run was',
     );
     expect(await statusRun(first.id)).toMatchObject({ state: 'gone', restored: 'shell' });
     const closed = await ward(['session', 'close', first.id, '--json']);
     expect(sessionMutationShape.parse(JSON.parse(closed.stdout)).teardown).toMatchObject({
-      outcome: 'refused',
-      detail: expect.stringContaining('holds a shell Rex started where the run was, not the run'),
+      outcome: 'closed',
+      window: first.live?.window,
     });
-    // Its window stands, and doctor now names it, with the command that ends it.
+    // Its window is gone, so doctor names no stray of it.
+    expect(rex?.run(['block', 'inspect', first.live?.window ?? '', '--json']).exitCode).toBe(3);
     const after = (
       JSON.parse((await ward(['doctor', '--json'])).stdout) as { workspace: Finding[] }
     ).workspace;
-    const left = after.filter((f) => f.message.startsWith('stray window'));
-    expect(left.map((f) => f.message)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining(`it held session ${first.id}, which is closed`),
-      ]),
+    expect(after.map((f) => f.message).join('\n')).not.toContain(
+      `it held session ${first.id}, which is closed`,
     );
   });
 });

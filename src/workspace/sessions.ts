@@ -327,6 +327,42 @@ export async function recordResume(
 }
 
 /**
+ * Record that the host brought a session's run back by itself after its own
+ * restart, and Ward adopted it (design/0131-rex-host-restore-and-reboot/): a
+ * `resumed` event marked `by: host`, naming the host and the binding the run
+ * is known by from now on — the same block, under the server's present life.
+ * `decide` runs under the lock, reading the host again; it returns the binding
+ * to keep, or undefined when there is nothing to adopt, and then nothing is
+ * written. Nothing is started: the run is already going.
+ */
+export async function recordAdoption(
+  root: string,
+  id: string,
+  host: HostedKind,
+  decide: (open: OpenSessionListing) => Promise<RexBinding | undefined>,
+): Promise<SessionRecord | undefined> {
+  return withStoreLock(root, `session adopted ${id}`, async () => {
+    const open = await requireOpenSession(root, id);
+    const binding = await decide(open);
+    if (binding === undefined) return undefined;
+    const record = withEvent(open.record, {
+      event: 'resumed',
+      at: new Date().toISOString(),
+      host,
+      binding,
+      by: 'host',
+    });
+    await writeSession(root, open.scopeDir, record);
+    commitRecords(
+      root,
+      `Record that ${host} brought session ${id} back`,
+      sessionRecordType(open.scopeDir, id).relPath,
+    );
+    return record;
+  });
+}
+
+/**
  * Complete a Rex launch's event with where the run stands
  * (design/0124-rex-host-in-the-record/), and commit it. Called by the
  * placement INSIDE the store write that recorded the launch — the lock is the

@@ -14,9 +14,12 @@
 // no login shell holds the placed program until it exits, and a block found
 // under another instance holds what Rex brought back after a restart (a login
 // shell, or a run Rex resumed by itself), which is not the run Ward placed:
-// `find` reads which it is (design/0125-rex-host-real-workspace/) and nothing
-// acts on it — adopting the one and closing the other are design 0121's step
-// 7, after the intent rules on them. Which Rex session is a floor's
+// `find` reads which it is (design/0125-rex-host-real-workspace/). A verb
+// acting on the session adopts the run Rex brought back (`adopt`, recorded as a
+// `resumed` event by the host under the server's new life) and closes a shell
+// Rex left idle in its place (`clearRestored`); an adopted run stands as a job
+// of that shell, so it is read by its command line, as before adoption
+// (design/0131-rex-host-restore-and-reboot/). Which Rex session is a floor's
 // group stays in this machine's Ward state (one small file per floor): it is
 // where the next run is placed, never how a placed one is found.
 //
@@ -47,6 +50,7 @@ import { stateDir } from '../global/paths.ts';
 import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import type { RexBinding } from '../store/types.ts';
 import type {
+  AdoptResult,
   CloseResult,
   DismissRequest,
   DismissResult,
@@ -668,9 +672,23 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     throw new WardError(`rex could not read group ${binding.label}: ${answer.reason}`);
   };
 
-  /** The recorded launch that placed this block, whatever its epoch. */
+  /**
+   * The latest recorded launch that binds this block: an adoption binds the
+   * block its launch did, and speaks for it from then on.
+   */
   const recordedRun = (block: string, recorded: RecordedRuns | undefined) =>
-    recorded?.runs.find((run) => run.binding.block === block);
+    recorded?.runs.findLast((run) => run.binding.block === block);
+
+  /**
+   * Whether the block holds what Rex brought back rather than what Ward
+   * placed: placed under another server life and not adopted, or adopted —
+   * either way the run, when there is one, is a job of the shell Rex put
+   * there, never the block's first process.
+   */
+  const throughRestart = (
+    run: NonNullable<ReturnType<typeof recordedRun>>,
+    instance: string,
+  ): boolean => run.binding.instanceId !== instance || run.adopted === true;
 
   const anotherServer = (session: string, binding: RexBinding, here: string): string =>
     `session ${session} was placed on another Rex server (${binding.hostId}); this one is ${here}`;
@@ -722,6 +740,18 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     if (read.outcome !== 'read') return read;
     const { child, foreground, lastExit } = read.process;
     if (lastExit !== undefined) return { outcome: 'withheld', reason: 'its run has ended' };
+    // An adopted run is a job of the shell Rex put in the block: typed into
+    // only while that job is still the session's conversation.
+    if (run.adopted === true) {
+      if (holding(read.process, recorded) === 'run')
+        return { outcome: 'run', process: read.process };
+      const now =
+        foreground === undefined ? 'nothing' : `${foreground.name} (pid ${foreground.pid})`;
+      return {
+        outcome: 'withheld',
+        reason: `its terminal's foreground is ${now}, not the run Rex brought back and Ward adopted`,
+      };
+    }
     if (child === undefined || foreground === undefined || foreground.pid !== child.pid) {
       const now =
         foreground === undefined ? 'nothing' : `${foreground.name} (pid ${foreground.pid})`;
@@ -776,10 +806,11 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
   };
 
   /**
-   * Why a block that has been through a restart of the server is left alone —
-   * neither closed nor typed into: what it holds now, read and said
-   * truthfully (the run Rex brought back, a shell Rex put there, or another
-   * program). Adopting the one and closing the other are design 0121's step 7.
+   * Why a block that has been through a restart of the server is left alone:
+   * what it holds now, read and said truthfully (the run Rex brought back, a
+   * shell Rex put there, or another program). A line is typed into none of
+   * them before adoption; a close refuses only another program, which is not
+   * the session's (design/0131-rex-host-restore-and-reboot/).
    */
   const restoredRefusal = (
     window: string,
@@ -801,13 +832,12 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         return (
           `${since}, and Rex brought this session's conversation back in it by itself; Ward has ` +
           'not adopted that run' +
-          (typing ?? ', so it leaves it running rather than end the conversation')
+          (typing ?? ' (ward session resume adopts it)')
         );
       case 'shell':
         return (
           `${since}, and holds a shell Rex started where the run was, not the run` +
-          (typing ??
-            `; Ward does not yet end a window Rex restored, so it leaves it standing${endIt}`)
+          (typing ?? `; Ward leaves it standing${endIt}`)
         );
       case 'foreign':
         return (
@@ -902,7 +932,11 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       }
       const windows: FoundWindow[] = [];
       let named: Map<string, string> | undefined;
-      for (const run of runs) {
+      // An adoption binds the block its launch did: the latest launch that
+      // binds a block is the one that speaks for it.
+      const speaking = new Map(runs.map((run, index) => [run.binding.block, index]));
+      for (const [index, run] of runs.entries()) {
+        if (speaking.get(run.binding.block) !== index) continue;
         const { binding } = run;
         if (binding.hostId !== who.host) {
           return { outcome: 'unknown', reason: anotherServer(session, binding, who.host) };
@@ -913,8 +947,13 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         const read = blockProcess(binding.block);
         if (read.outcome === 'unknown') return { outcome: 'unknown', reason: read.reason };
         if (read.outcome === 'absent') continue;
-        const placedHere = binding.instanceId === who.instance;
-        const ended = placedHere ? read.process.lastExit : undefined;
+        // What Rex brought back stands as a job of the shell it put in the
+        // block, adopted or not: read by its command line, never by the
+        // block's own exit (design/0131-rex-host-restore-and-reboot/).
+        const restored = throughRestart(run, who.instance)
+          ? holding(read.process, recorded)
+          : undefined;
+        const ended = restored === undefined ? read.process.lastExit : undefined;
         // A clean exit's window is closed on the next read, within the server
         // instance that placed it (design/0121-rex-host-replanned/): Rex keeps
         // every window open so a failure's is kept, and tmux closes a clean
@@ -940,11 +979,15 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
             { name: named.get(where.rexSession) ?? where.rexSession, stamp: recorded.group },
           ],
           tags: { session, epoch: run.epoch },
-          dead: ended !== undefined,
+          // An adopted run that has ended leaves Rex's shell behind: the run
+          // is over, and how it ended is not kept (0121, measured).
+          dead: ended !== undefined || (run.adopted === true && restored === 'shell'),
           ...(ended === undefined ? {} : exitOf(ended)),
-          // Under another server instance the block holds what Rex brought
-          // back after a restart, read here and never acted on.
-          ...(placedHere ? {} : { restored: holding(read.process, recorded) }),
+          // What a restart brought back, read here: an adopted run that is
+          // still the conversation reads as any run Ward placed.
+          ...(restored === undefined || (run.adopted === true && restored === 'run')
+            ? {}
+            : { restored }),
         });
       }
       return { outcome: 'answered', windows };
@@ -964,8 +1007,17 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       if (run.binding.hostId !== who.host) {
         return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
       }
-      if (run.binding.instanceId !== who.instance) {
-        return { outcome: 'refused', reason: restoredRefusal(window, recorded) };
+      // Through a restart the session's close ends its window when it holds
+      // the conversation Rex brought back (adopted or not: the block the
+      // record binds, and the conversation on its job's command line) or
+      // Rex's shell in its place, and refuses anything else
+      // (design/0131-rex-host-restore-and-reboot/).
+      if (throughRestart(run, who.instance)) {
+        const read = blockProcess(window);
+        if (read.outcome === 'absent') return { outcome: 'absent' };
+        if (read.outcome === 'unknown' || holding(read.process, recorded) === 'foreign') {
+          return { outcome: 'refused', reason: restoredRefusal(window, recorded) };
+        }
       }
       const where = blockPlace(window);
       if (where.outcome === 'unknown') return { outcome: 'unknown', reason: where.reason };
@@ -991,7 +1043,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         };
       }
       // After a restart, only the run Rex brought back speaks for the session.
-      if (run.binding.instanceId !== who.instance && holding(read.process, recorded) !== 'run') {
+      if (throughRestart(run, who.instance) && holding(read.process, recorded) !== 'run') {
         return { outcome: 'unreported', reason: 'the window no longer holds the run' };
       }
       const status = call(programStatusArgv(window));
@@ -1021,7 +1073,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       if (read.process.lastExit !== undefined) {
         return { outcome: 'absent', reason: 'the run has ended' };
       }
-      if (run.binding.instanceId !== who.instance && holding(read.process, recorded) !== 'run') {
+      if (throughRestart(run, who.instance) && holding(read.process, recorded) !== 'run') {
         return { outcome: 'absent', reason: 'the window no longer holds the run' };
       }
       const size = call(sizeArgv(window));
@@ -1094,6 +1146,82 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         }
       }
       return { outcome: 'answered', groups, windows };
+    },
+    // -- what a restart brought back (design/0131-rex-host-restore-and-reboot/) --
+    adopt(window: string, session: string, recorded: RecordedRuns): AdoptResult {
+      const run = recordedRun(window, recorded);
+      if (run === undefined) {
+        return {
+          outcome: 'refused',
+          reason: `block ${window} is not one the record of '${session}' binds`,
+        };
+      }
+      const who = whoami();
+      if ('error' in who) return { outcome: 'unknown', reason: who.error };
+      if (run.binding.hostId !== who.host) {
+        return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
+      }
+      if (run.binding.instanceId === who.instance) {
+        return {
+          outcome: 'refused',
+          reason: `block ${window} has not been through a restart of the Rex server since its run was placed or adopted`,
+        };
+      }
+      const read = blockProcess(window);
+      if (read.outcome === 'absent') {
+        return { outcome: 'refused', reason: `Rex no longer holds block ${window}` };
+      }
+      if (read.outcome === 'unknown') return { outcome: 'unknown', reason: read.reason };
+      const holds = holding(read.process, recorded);
+      if (holds !== 'run') {
+        return {
+          outcome: 'refused',
+          reason:
+            holds === 'shell'
+              ? `block ${window} holds a shell Rex started where the run was, not the run`
+              : `another program runs in block ${window}, not this session's conversation`,
+        };
+      }
+      return {
+        outcome: 'adopt',
+        binding: { block: window, hostId: who.host, instanceId: who.instance },
+      };
+    },
+    clearRestored(window: string, session: string, recorded: RecordedRuns): CloseResult {
+      const run = recordedRun(window, recorded);
+      if (run === undefined) {
+        return {
+          outcome: 'refused',
+          reason: `block ${window} is not one the record of '${session}' binds`,
+        };
+      }
+      const who = whoami();
+      if ('error' in who) {
+        return who.noServer ? { outcome: 'absent' } : { outcome: 'unknown', reason: who.error };
+      }
+      if (run.binding.hostId !== who.host) {
+        return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
+      }
+      if (!throughRestart(run, who.instance)) {
+        return {
+          outcome: 'refused',
+          reason: `block ${window} holds the run Ward placed, not a shell Rex left after a restart`,
+        };
+      }
+      // Read again now: only Rex's own idle shell is closed, never a shell
+      // someone has started using, and never a run.
+      const read = blockProcess(window);
+      if (read.outcome === 'absent') return { outcome: 'absent' };
+      if (read.outcome === 'unknown') return { outcome: 'unknown', reason: read.reason };
+      if (holding(read.process, recorded) !== 'shell') {
+        return { outcome: 'refused', reason: restoredRefusal(window, recorded) };
+      }
+      const where = blockPlace(window);
+      if (where.outcome === 'unknown') return { outcome: 'unknown', reason: where.reason };
+      if (where.outcome === 'absent') return { outcome: 'absent' };
+      const closed = call(closeWindowArgv(where.rexSession, where.window));
+      if (closed.ok) return { outcome: 'closed' };
+      return closed.absent ? { outcome: 'absent' } : { outcome: 'unknown', reason: closed.reason };
     },
     whereToWatch(group: string): string {
       return `in the Rex app, session '${group}'`;
@@ -1267,7 +1395,11 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
             (read.outcome === 'absent' ? 'it is gone' : read.reason),
         );
       }
-      if (read.process.lastExit === undefined) {
+      // An adopted run that ended leaves Rex's idle shell, not an exit.
+      const ended =
+        read.process.lastExit !== undefined ||
+        (run.adopted === true && holding(read.process, request.recorded) === 'shell');
+      if (!ended) {
         throw new WardError(`the run in block ${old} has not ended`);
       }
       // The new run stands beside the old block in its window, then the old

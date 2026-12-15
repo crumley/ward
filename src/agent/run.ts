@@ -45,10 +45,13 @@ import {
 import { atStartCommand } from './at-start.ts';
 import { readAgentConfig } from './config.ts';
 import {
+  adoptRestored,
   chooseHost,
   guardResume,
   type HostChoice,
   type HostFlag,
+  hostOf,
+  joinOf,
   type LiveState,
   liveStateOf,
   type PlacedRun,
@@ -83,6 +86,12 @@ export interface HostedRun extends PlacedRun {
    * `live` as settled.
    */
   readonly live: LiveState | undefined;
+  /**
+   * True when nothing was started: the host had brought the session's run back
+   * by itself after its own restart, and the resume adopted it
+   * (design/0131-rex-host-restore-and-reboot/).
+   */
+  readonly adopted?: boolean;
 }
 
 export interface LaunchOptions {
@@ -324,6 +333,27 @@ export async function resumeSession(
 ): Promise<LaunchedSession> {
   const open = await requireOpenSession(root, id);
   const { adapter, nativeId } = adapterAndIdOf(open.record);
+  // A run the host brought back by itself after its own restart is the
+  // recorded conversation, already going: it is adopted, never started a
+  // second time beside it (design/0131-rex-host-restore-and-reboot/).
+  const adopted = await adoptRestored(root, id);
+  if (adopted !== undefined) {
+    const listing = { scopeDir: open.scopeDir, record: adopted.record };
+    const group = adopted.group ?? '';
+    return {
+      record: adopted.record,
+      hosted: {
+        floor: adopted.floor,
+        group,
+        window: adopted.window,
+        createdGroup: false,
+        ...joinOf(hostOf(adopted.kind), group),
+        listing,
+        live: await liveStateOf(root, listing),
+        adopted: true,
+      },
+    };
+  }
   // A run still going in its host is not a run to resume, whatever its
   // transcript says — refused first, with the way to join it, before a
   // missing history is recorded as a failure it is not. (Read-only: the
