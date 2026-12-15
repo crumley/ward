@@ -455,13 +455,9 @@ async function floorWorking(
         : { host: run === 'rex' ? ('rex' as const) : ('tmux' as const) }),
       task: 'f1t1',
     });
-    const working =
-      run === 'foreground'
-        ? opened
-        : run === 'pi'
-          ? (fabricatePiHistory(opened), opened)
-          : (fabricateTranscript(opened), opened);
-    return { task: 'f1t1', working };
+    if (run === 'pi') fabricatePiHistory(opened);
+    else if (run !== 'foreground') fabricateTranscript(opened);
+    return { task: 'f1t1', working: opened };
   } finally {
     process.env.WARD_MACHINE = 'test';
   }
