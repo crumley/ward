@@ -28,13 +28,20 @@ import {
 } from '../../src/global/restart-notice.ts';
 import { claudeBusy, claudeInputLine, mungeCwd } from '../../src/harness/claude.ts';
 import { piAdapter, piInputLine, piSessionDir } from '../../src/harness/pi.ts';
-import { type FoundWindow, lacks } from '../../src/host/host.ts';
-import type { SessionRecord } from '../../src/store/types.ts';
+import {
+  type FoundWindow,
+  lacks,
+  type ProgramState,
+  type Relaunched,
+  type RelaunchRequest,
+} from '../../src/host/host.ts';
+import type { RexBinding, SessionRecord } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import {
   findSession,
+  keepBinding,
   openFloorSession,
   openWorkspaceSession,
 } from '../../src/workspace/sessions.ts';
@@ -1082,6 +1089,87 @@ test('sweep --assume-idle: pi runs are restarted on the word, a busy run is refu
   expect(leftUndone(rows)).toBe(true);
 });
 
+// -- the run's own word first, and Rex (design/0128-rex-host-restart/) ------------------
+
+test.each<[string, 'idle' | 'working' | 'blocked', RestartStep, string]>([
+  // The reordered gate (0121): a host's report stands in for an adapter with no idle reader.
+  ['reports idle', 'idle', 'restart', 'idle (it reports itself idle)'],
+  ['reports working', 'working', 'busy', 'it reports itself working'],
+  ['reports blocked on a question', 'blocked', 'busy', 'it reports itself blocked'],
+])('assess, no --assume-idle: a pi run whose host %s → %s', async (_, state, step, says) => {
+  const session = await hosted({ handle: piHandleNext() });
+  fabricateHistory(session);
+  const fake = fakeHost({ windows: [own(session)], screens: { [session.id]: piScreen('idle') } });
+  fake.programState = () => ({ outcome: 'reported', state });
+
+  const row = await assessSession(ws, session.id, { host: fake });
+
+  expect([row.step, row.signal]).toEqual([step, 'program-status']);
+  expect(row.detail).toContain(says);
+  expect(row.idle).toBe(step === 'restart' ? 'measured' : undefined);
+});
+
+test('rex: an idle run is typed its exit with the record’s binding, and started again in a new block of its window', async () => {
+  const session = await rexHosted();
+  fabricateTranscript(session);
+  const fake = rexFake(session, { screens: { [session.id]: screenOf('idle') }, onTyped: 'exit' });
+
+  const row = await restartSession(ws, session.id, { host: fake });
+
+  expect(row).toMatchObject({
+    outcome: 'restarted',
+    signal: 'program-status',
+    placed: { group: 'host-0', window: NEW_BLOCK.block, inPlace: true },
+  });
+  // The line goes only into a block the record binds, so Rex is handed the binding.
+  expect(fake.typed.map((t) => [t.text, t.recorded?.runs.map((r) => r.binding)])).toEqual([
+    ['/exit ', [BINDING]],
+  ]);
+  expect(fake.relaunched[0]?.recorded?.runs.map((r) => r.binding)).toEqual([BINDING]);
+  // The `resumed` event names Rex and keeps the new block's binding, committed.
+  const after = (await findSession(ws, session.id)).record;
+  expect(after.events?.map((e) => [e.event, e.host, e.binding])).toEqual([
+    ['opened', 'rex', BINDING],
+    ['resumed', 'rex', NEW_BLOCK],
+  ]);
+  expect(gitOrThrow(ws, 'status', '--porcelain').stdout).toBe('');
+});
+
+test.each<[string, (s: SessionRecord) => Partial<FakeHostOptions>, RestartStep, string]>([
+  [
+    'a run Rex brought back by itself after its server restarted',
+    (s) => ({ windows: [{ ...own(s), restored: 'run' }] }),
+    'unsupported',
+    'rex brought this run back by itself',
+  ],
+  [
+    'the caller stands in its block: Rex has no helper to hand it to',
+    () => ({ caller: '@1' }),
+    'unsupported',
+    'rex has no helper Ward can hand a restart from inside to',
+  ],
+])('rex: %s → %s, nothing typed', async (_, extra, step, says) => {
+  const session = await rexHosted();
+  fabricateTranscript(session);
+  const fake = rexFake(session, { screens: { [session.id]: screenOf('idle') }, ...extra(session) });
+  const row = await assessSession(ws, session.id, { host: fake });
+  expect(row.step).toBe(step);
+  expect(row.detail).toContain(says);
+  expect([fake.typed, fake.relaunched]).toEqual([[], []]);
+});
+
+test('sweep: a Rex-hosted session is left to its own restart, counted as before and named in text', async () => {
+  const session = await rexHosted();
+  fabricateTranscript(session);
+  const plan = await planRestartAll(ws, { host: fakeHost({}) });
+  expect(plan.sessions).toEqual([]);
+  expect([plan.notHosted, plan.otherHosts]).toEqual([1, [{ id: session.id, kind: 'rex' }]]);
+  // `--json` keeps its shape: the Rex run is counted in notHosted.
+  expect(Object.keys(sessionRestartAllJson(plan, [], false))).toEqual(
+    Object.keys(sessionRestartAllShape.shape).filter((key) => key !== 'floor'),
+  );
+});
+
 // -- the verb's refusals --------------------------------------------------------------
 
 test.each<[string, string[], string]>([
@@ -1146,6 +1234,37 @@ async function hosted(options: { handle?: string | undefined; ranOn?: string | u
   } finally {
     process.env.WARD_MACHINE = 'test';
   }
+}
+
+const BINDING: RexBinding = { block: '@1', hostId: 'host-a', instanceId: 'life-1' };
+const NEW_BLOCK: RexBinding = { block: 'block:new', hostId: 'host-a', instanceId: 'life-1' };
+
+/** A session whose run was placed in Rex: the launch names Rex and keeps its binding (0124). */
+async function rexHosted(): Promise<SessionRecord> {
+  handles += 1;
+  const opened = await openWorkspaceSession(ws, 'in rex', {
+    handle: `claude:rex-${handles}`,
+    host: 'rex',
+  });
+  const listing = await findSession(ws, opened.id);
+  return (await keepBinding(ws, listing, BINDING)).record;
+}
+
+/**
+ * The fake as Rex: its own kind, a report of idle, no helper for a restart
+ * from inside, and a relaunch that hands back the new block's binding.
+ */
+function rexFake(session: SessionRecord, options: FakeHostOptions) {
+  const { runDetached: _helper, ...fake } = fakeHost({ windows: [own(session)], ...options });
+  return {
+    ...fake,
+    kind: 'rex' as const,
+    programState: (): ProgramState => ({ outcome: 'reported', state: 'idle' }),
+    relaunch(request: RelaunchRequest): Relaunched {
+      fake.relaunch(request);
+      return { window: NEW_BLOCK.block, binding: NEW_BLOCK };
+    },
+  };
 }
 
 function own(record: SessionRecord, floor = 0, window = '@1'): FoundWindow {

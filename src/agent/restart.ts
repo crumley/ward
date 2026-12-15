@@ -43,10 +43,12 @@ import { adapterForHandle, withoutRunIdentity } from '../harness/index.ts';
 import {
   type FoundWindow,
   type FullHostKind,
+  type HostKind,
   lacks,
-  type Relaunching,
-  relaunching,
-  type SessionHost,
+  type PlacementHost,
+  type RecordedRuns,
+  type Restarting,
+  restarting,
 } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import type { SessionRecord } from '../store/types.ts';
@@ -54,6 +56,7 @@ import { sessionScopeOf } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
   appendSessionEvent,
+  keepBinding,
   type OpenSessionListing,
   readAllSessions,
   recordResume,
@@ -67,6 +70,7 @@ import {
   type LiveState,
   latestLaunch,
   placeLaunch,
+  recordedRuns,
 } from './host.ts';
 import { readNaming } from './naming.ts';
 import { isAttending, isCoordinator, placementFloor } from './placement.ts';
@@ -75,14 +79,14 @@ import { resumeRunOf } from './run.ts';
 type Env = Record<string, string | undefined>;
 
 /**
- * The host a restart looks in: the one whole-workspace passes use
- * ({@link DEFAULT_DETACHED_KIND}). A run recorded on another host is refused
- * by the CLI before it gets here, by what that host cannot do.
+ * The host the sweep looks in: the one whole-workspace passes use
+ * ({@link DEFAULT_DETACHED_KIND}). One session is restarted in the host its
+ * record names (design/0128-rex-host-restart/), tmux or Rex.
  */
 const KIND: FullHostKind = DEFAULT_DETACHED_KIND;
 
-/** What a restart asks of its host: the full seam, and keeping a window to relaunch in. */
-type RestartHost = SessionHost & Relaunching;
+/** What a restart asks of its host (design/0128-rex-host-restart/): see {@link Restarting}. */
+type RestartHost = PlacementHost & Restarting;
 
 /**
  * Where a session stands for a restart:
@@ -155,8 +159,8 @@ export interface RestartRow {
 }
 
 export interface RestartOptions {
-  /** A host to use instead of the real one (the tests' fake). */
-  readonly host?: SessionHost;
+  /** A host to use instead of the real one of its kind (the tests' fake). */
+  readonly host?: PlacementHost;
   /** The caller's environment: where it stands (the host's `callerVariables`) and what a helper inherits. */
   readonly env?: Env;
   /**
@@ -180,8 +184,18 @@ export interface RestartPlan {
   readonly assumeIdle: boolean;
   /** In the order a sweep takes them; a `self` row last. */
   readonly sessions: readonly RestartRow[];
-  /** Open sessions in the narrowing whose latest run was not hosted. */
+  /**
+   * Open sessions in the narrowing whose latest run was not hosted in the
+   * sweep's host — a foreground run, or one another host holds.
+   */
   readonly notHosted: number;
+  /**
+   * Of those, the ones another host holds (Rex), by id: the sweep does not
+   * cover them yet, and each is restarted by its id
+   * (design/0128-rex-host-restart/). Said in text only; `--json` counts them
+   * in `notHosted`, as before.
+   */
+  readonly otherHosts: readonly { readonly id: string; readonly kind: HostKind }[];
   readonly outside: number;
 }
 
@@ -235,6 +249,8 @@ interface Assessed extends RestartRow {
 
 interface Context {
   readonly root: string;
+  /** The host the sessions this context assesses were placed in. */
+  readonly kind: HostKind;
   readonly host: RestartHost;
   readonly workspace: string;
   readonly machine: string;
@@ -245,17 +261,22 @@ interface Context {
   readonly assumeIdle: boolean;
 }
 
-async function contextOf(root: string, options: RestartOptions): Promise<Context> {
+async function contextOf(
+  root: string,
+  options: RestartOptions,
+  kind: HostKind = KIND,
+): Promise<Context> {
   const env = options.env ?? process.env;
-  const given = options.host ?? hostOf(KIND, env);
+  const given =
+    options.host !== undefined && options.host.kind === kind ? options.host : hostOf(kind, env);
   const check = given.check();
   if (!check.usable) {
     throw new WardError(
-      `cannot restart: ${KIND} is not usable here (${check.reason}) — a restart ends and ` +
+      `cannot restart: ${kind} is not usable here (${check.reason}) — a restart ends and ` +
         'starts runs in their hosts; see: ward doctor',
     );
   }
-  const host = relaunching(given);
+  const host = restarting(given);
   if (host === undefined) {
     throw new WardError(
       `cannot restart: ${lacks(given, 'relaunching')}, which a restart needs to start the run ` +
@@ -264,6 +285,7 @@ async function contextOf(root: string, options: RestartOptions): Promise<Context
   }
   return {
     root,
+    kind,
     host,
     workspace: await workspaceId(root),
     machine: (await readMachine()).name,
@@ -273,10 +295,37 @@ async function contextOf(root: string, options: RestartOptions): Promise<Context
   };
 }
 
+/**
+ * The context for one session: its record names the host its run was placed
+ * in (design/0128-rex-host-restart/); a session never hosted is looked for in
+ * the default host, where it reads as not running.
+ */
+async function contextFor(root: string, id: string, options: RestartOptions): Promise<Context> {
+  const kind = hostedBy((await requireOpenSession(root, id)).record) ?? KIND;
+  return contextOf(root, options, kind);
+}
+
+/** What the record binds of a session's runs — handed to a host whose windows carry no tags. */
+function runsOf(ctx: Context, record: SessionRecord, floor: number): RecordedRuns {
+  return recordedRuns(record, ctx.workspace, floor);
+}
+
+/** `recorded` for a request, where the record binds anything at all. */
+function boundBy(runs: RecordedRuns): { recorded?: RecordedRuns } {
+  return runs.runs.length === 0 ? {} : { recorded: runs };
+}
+
 async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assessed> {
   const { record } = listing;
   const floor = placementFloor(listing, ctx.all);
-  const { live, own } = classify(record, ctx.host.find(record.id), ctx.workspace, floor, KIND);
+  const runs = runsOf(ctx, record, floor);
+  const { live, own } = classify(
+    record,
+    ctx.host.find(record.id, runs),
+    ctx.workspace,
+    floor,
+    ctx.kind,
+  );
   const base = {
     record,
     floor,
@@ -315,13 +364,24 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
       return at('elsewhere', `ran on ${record.machine} — restart it there`);
     }
     const how =
-      live.state === 'exited' ? `its last run ${describeExit(live)}` : `no ${KIND} window`;
+      live.state === 'exited' ? `its last run ${describeExit(live)}` : `no ${ctx.kind} window`;
     return at(
       'not-running',
       `not running (${how}) — bring it back with ward session resume ${record.id}`,
     );
   }
   const window = own.window;
+  // A run the host brought back by itself after its own restart reads live
+  // (design/0125-rex-host-real-workspace/), and is not the run Ward placed:
+  // taking it back is design 0121's step 7, so a restart leaves it.
+  if (own.restored !== undefined) {
+    return at(
+      'unsupported',
+      `${ctx.kind} brought this run back by itself after its server restarted, and Ward does ` +
+        `not yet take such a run back — end it in its window ${ctx.host.whereToWatch?.(live.group ?? '') ?? ''}, ` +
+        `then: ward session resume ${record.id}`,
+    );
+  }
   const adapter = adapterForHandle(record.handle);
   const name = adapter?.name ?? `handle '${record.handle ?? ''}'`;
   // No exit line, or no reader to see it typed and read back: no way to end
@@ -334,7 +394,13 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
     );
   }
   const busy = adapter.busy;
-  if (busy === undefined && !ctx.assumeIdle) {
+  // The run's own word first, the screen second (design/0121-rex-host-replanned/,
+  // the reordered gate): where the host keeps the run's report, it stands in
+  // for an adapter with no idle reader, so a run that says it is idle is
+  // restartable with no word from the operator.
+  const reported = ctx.host.programState?.(window, record.id, runs);
+  const reads = reported?.outcome === 'reported';
+  if (busy === undefined && !reads && !ctx.assumeIdle) {
     return at(
       'unsupported',
       `this build cannot tell whether a ${name} run is idle — end it by hand in its window, ` +
@@ -350,9 +416,16 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
         'lose the run',
     );
   }
-  const reported = ctx.host.programState?.(window, record.id);
-  const reads = reported?.outcome === 'reported';
   if (ctx.callerWindow !== undefined && ctx.callerWindow === window) {
+    // From inside, the restart is handed to a helper the host owns; a host
+    // with no such helper (Rex, design/0128-rex-host-restart/) cannot take it.
+    if (ctx.host.runDetached === undefined) {
+      return at(
+        'unsupported',
+        `the caller stands in its window, and ${ctx.kind} has no helper Ward can hand a restart ` +
+          `from inside to — restart it from another terminal: ward session restart ${record.id}`,
+      );
+    }
     // The helper waits for the caller's own turn to end by reading it busy,
     // then idle: with nothing to read that by, it could only guess, and the
     // operator's word is about the run at rest, never about this turn.
@@ -371,7 +444,7 @@ async function assess(ctx: Context, listing: OpenSessionListing): Promise<Assess
     if (working) return busyAt(`it reports itself ${reported.state}`, 'program-status');
     return measured(at('restart', `idle (it reports itself ${reported.state})`, 'program-status'));
   }
-  const screen = ctx.host.screen(window, record.id);
+  const screen = ctx.host.screen(window, record.id, runs);
   if (screen.outcome === 'unknown')
     return at('unknown', `could not read its screen (${screen.reason})`);
   if (screen.outcome === 'absent') return at('not-running', `not running (${screen.reason})`);
@@ -422,7 +495,7 @@ export async function assessSession(
   id: string,
   options: RestartOptions = {},
 ): Promise<RestartRow> {
-  const ctx = await contextOf(root, options);
+  const ctx = await contextFor(root, id, options);
   return rowOf(await assess(ctx, await requireOpenSession(root, id)));
 }
 
@@ -435,12 +508,15 @@ export async function planRestartAll(
   const rows: RestartRow[] = [];
   let notHosted = 0;
   let outside = 0;
+  const otherHosts: { id: string; kind: HostKind }[] = [];
   for (const listing of ctx.all) {
     if (listing.record.state !== 'open') continue;
     const floor = placementFloor(listing, ctx.all);
     const within = options.floor === undefined || options.floor === floor;
-    if (hostedBy(listing.record) !== KIND) {
+    const kind = hostedBy(listing.record);
+    if (kind !== KIND) {
       if (within) notHosted += 1;
+      if (within && kind !== undefined) otherHosts.push({ id: listing.record.id, kind });
       continue;
     }
     if (!within) {
@@ -457,6 +533,7 @@ export async function planRestartAll(
     assumeIdle: ctx.assumeIdle,
     sessions: rows,
     notHosted,
+    otherHosts,
     outside,
   };
 }
@@ -496,7 +573,7 @@ export async function restartSession(
   id: string,
   options: RestartOptions = {},
 ): Promise<RestartRow> {
-  const ctx0 = await contextOf(root, options);
+  const ctx0 = await contextFor(root, id, options);
   const env = options.env ?? process.env;
   const exitWait = positive(env, 'WARD_RESTART_EXIT_WAIT_MS', EXIT_WAIT_MS);
   let assessed: Assessed | undefined;
@@ -505,14 +582,15 @@ export async function restartSession(
   let wrote = false;
   try {
     await recordResume(root, id, {
-      host: KIND,
+      host: ctx0.kind,
       guard: async (open) => {
         const ctx = { ...ctx0, all: await readAllSessions(root) };
         const now = await assess(ctx, open);
         assessed = now;
         if (now.step !== 'restart' || now.own === undefined)
           throw new RestartRefused(now.step, now.detail);
-        return shutdown(ctx.host, now, exitWait, (window) => {
+        const runs = runsOf(ctx, open.record, now.floor);
+        return shutdown(ctx.host, now, runs, exitWait, (window) => {
           held = window;
         });
       },
@@ -560,6 +638,7 @@ export async function restartSession(
 async function shutdown(
   host: RestartHost,
   assessed: Assessed,
+  runs: RecordedRuns,
   exitWait: number,
   onHeld: (window: string) => void,
 ): Promise<string | undefined> {
@@ -583,6 +662,7 @@ async function shutdown(
     text: adapter.exitLine,
     inputLine: adapter.inputLine,
     ...(busy === undefined ? {} : { ready: (screen: string) => !busy(screen) }),
+    ...boundBy(runs),
   });
   if (typed.outcome !== 'typed') {
     host.release(own.window);
@@ -596,13 +676,13 @@ async function shutdown(
     throw new RestartRefused(step, `the exit line was not sent: ${reason}`);
   }
   for (let waited = 0; ; waited += EXIT_POLL_MS) {
-    const found = host.find(record.id);
+    const found = host.find(record.id, runs);
     const window =
       found.outcome === 'answered'
         ? found.windows.find((w) => w.window === own.window && w.tags.epoch === own.tags.epoch)
         : own;
     if (window === undefined) return undefined; // gone: a clean exit the hold did not keep
-    if (!window.dead) refuseExitQuestion(host, own.window, record.id, adapter);
+    if (!window.dead) refuseExitQuestion(host, own.window, record.id, adapter, runs);
     if (window.dead) {
       onHeld(own.window);
       if (window.exitSignal !== undefined && window.exitSignal !== '') {
@@ -638,15 +718,22 @@ function refuseExitQuestion(
   window: string,
   session: string,
   adapter: NonNullable<ReturnType<typeof adapterForHandle>>,
+  runs: RecordedRuns,
 ): void {
   const recognize = adapter.exitQuestion;
   if (recognize === undefined || adapter.cancelKey === undefined) return;
-  const screen = host.screen(window, session);
+  const screen = host.screen(window, session, runs);
   if (screen.outcome !== 'read') return;
   const asked = recognize(screen.screen);
   if (asked === null) return;
   const what = asked.stopping.length === 0 ? 'background work' : asked.stopping.join('; ');
-  const dismissed = host.dismiss({ window, session, key: adapter.cancelKey, question: recognize });
+  const dismissed = host.dismiss({
+    window,
+    session,
+    key: adapter.cancelKey,
+    question: recognize,
+    ...boundBy(runs),
+  });
   host.release(window);
   if (dismissed.outcome === 'dismissed' || dismissed.outcome === 'none') {
     throw new RestartRefused(
@@ -667,7 +754,10 @@ function refuseExitQuestion(
 /**
  * Start the run again: in the held window, in place — or, when the window
  * stood in another floor's host or was not kept, placed fresh in its own
- * floor's host, with the held window closed once the new one stands.
+ * floor's host, with the held window closed once the new one stands. On a
+ * host whose windows carry no tags the run starts in a new block of the same
+ * window (design/0128-rex-host-restart/), and the `resumed` event is completed
+ * with its binding under the same lock, as a placement completes its launch.
  */
 async function relaunch(
   root: string,
@@ -681,9 +771,11 @@ async function relaunch(
   const epoch = latestLaunch(listing.record)?.at;
   if (epoch === undefined) throw new WardError(`session ${id} has no launch event`);
   const run = await resumeRunOf(root, listing);
+  const floor = assessed?.floor ?? placementFloor(listing, await readAllSessions(root));
+  const runs = runsOf(ctx, listing.record, floor);
   if (held !== undefined && assessed?.misplaced !== true) {
     const naming = await readNaming(root);
-    ctx.host.relaunch({
+    const relaunched = ctx.host.relaunch({
       window: held,
       session: id,
       tags: { session: id, epoch },
@@ -691,17 +783,22 @@ async function relaunch(
       cwd: resolve(root, listing.record.workingDirectory),
       env: { WARD_AGENT: id },
       command: [...harnessCommand(run.adapter, run.configuredCommand, env).command, ...run.argv],
+      ...boundBy(runs),
     });
-    return { group: assessed?.live.group ?? '', window: held, inPlace: true };
+    if (relaunched === undefined) {
+      return { group: assessed?.live.group ?? '', window: held, inPlace: true };
+    }
+    await keepBinding(root, listing, relaunched.binding);
+    return { group: assessed?.live.group ?? '', window: relaunched.window, inPlace: true };
   }
   const placed = await placeLaunch(
     root,
-    { kind: KIND, host: ctx.host, workspace: ctx.workspace },
+    { kind: ctx.kind, host: ctx.host, workspace: ctx.workspace },
     listing,
     { harness: run.adapter, configuredCommand: run.configuredCommand, argv: run.argv },
     env,
   );
-  if (held !== undefined) ctx.host.close(held, id);
+  if (held !== undefined) ctx.host.close(held, id, runs);
   return { group: placed.group, window: placed.window, inPlace: false };
 }
 
@@ -718,18 +815,23 @@ export async function scheduleSelfRestart(
   options: RestartOptions = {},
 ): Promise<RestartRow> {
   const env = options.env ?? process.env;
-  const ctx = await contextOf(root, options);
+  const ctx = await contextFor(root, id, options);
   const assessed = await assess(ctx, await requireOpenSession(root, id));
   if (assessed.step !== 'self') throw new RestartRefused(assessed.step, assessed.detail);
+  const runDetached = ctx.host.runDetached?.bind(ctx.host);
+  if (runDetached === undefined) {
+    throw new RestartRefused('unsupported', `${ctx.kind} has no helper to hand the restart to`);
+  }
+  const callerVariables = ctx.host.callerVariables ?? [];
   const helperEnv: Record<string, string> = {};
   for (const [key, value] of Object.entries(withoutRunIdentity(env))) {
-    if (value !== undefined && !ctx.host.callerVariables.includes(key)) helperEnv[key] = value;
+    if (value !== undefined && !callerVariables.includes(key)) helperEnv[key] = value;
   }
   helperEnv[RESTART_OF_ENV] = id;
   clearRestartNotice(ctx.workspace, id);
   // The operator's word travels with the helper (design/0115-restart-assume-idle/),
   // for the restart it makes once the turn has ended — never for the wait.
-  ctx.host.runDetached(
+  runDetached(
     [
       ...helperCommand(env),
       'session',
@@ -773,7 +875,7 @@ export async function restartAfterTurn(
   // The wait is for the requesting turn to end, read as Ward reads it: the
   // operator's word that the run is idle cannot say when THIS turn is over,
   // so it is set aside here and given back to the restart that follows.
-  const ctx = { ...(await contextOf(root, options)), assumeIdle: false };
+  const ctx = { ...(await contextFor(root, id, options)), assumeIdle: false };
   const deadline = Date.now() + grace;
   let assessed = await assess(ctx, await requireOpenSession(root, id));
   while (assessed.step === 'busy' && Date.now() < deadline) {

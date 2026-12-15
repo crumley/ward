@@ -73,9 +73,11 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(attach.exitCode).toBe(1);
     expect(attach.stderr).toContain('runs in rex, which Ward cannot attach from a terminal');
 
+    // Restart reaches a Rex run now (design/0128-rex-host-restart/; the whole
+    // restart is test/cli/rex-restart-live.test.ts's): this one has no history.
     const restart = await ward(['session', 'restart', id]);
     expect(restart.exitCode).toBe(1);
-    expect(restart.stderr).toContain('restart is not built for runs hosted there yet');
+    expect(restart.stderr).toContain('not restarted (no-history)');
 
     const closed = await ward(['session', 'close', id, '--json']);
     expect(closed.exitCode).toBe(0);
@@ -146,7 +148,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
       rexSaid.find((f) => f.check === 'session host' && f.message.startsWith('this machine'))
         ?.message,
     ).toContain('this machine places detached runs in rex (agent.host, global)');
-    expect(rexSaid.find((f) => f.check === 'rex hosting')?.message).toContain('restart');
+    expect(rexSaid.find((f) => f.check === 'rex hosting')?.message).toContain('restart sweep');
     const stray = rexSaid.find((f) => f.message.startsWith('stray window'));
     expect(stray?.severity).toBe('warn');
     expect(stray?.message).toContain("('by hand') in ws-f0-workspace");
@@ -231,6 +233,7 @@ function ward(argv: string[]) {
     WARD_GH: NO_GH,
     WARD_CONFIG_DIR: join(scratch, 'config'),
     WARD_STATE_DIR: join(scratch, 'state'),
+    CLAUDE_CONFIG_DIR: join(scratch, 'claude'),
     WARD_REX_BIN: REX ?? 'rex',
     WARD_REX_SERVER: server?.address ?? '',
   });

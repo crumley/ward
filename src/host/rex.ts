@@ -44,9 +44,12 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { WardError } from '../errors.ts';
 import { stateDir } from '../global/paths.ts';
+import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import type { RexBinding } from '../store/types.ts';
 import type {
   CloseResult,
+  DismissRequest,
+  DismissResult,
   FindResult,
   FoundWindow,
   HostCheck,
@@ -55,12 +58,18 @@ import type {
   PlaceRequest,
   ProgramState,
   RecordedRuns,
+  Relaunched,
+  RelaunchRequest,
+  Restarting,
   Restored,
   ScreenResult,
   Survey,
   SurveyedWindow,
   SurveyRequest,
+  TypeRequest,
+  TypeResult,
 } from './host.ts';
+import { squash, TYPEABLE } from './tmux.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -139,7 +148,7 @@ export function whoamiArgv(): string[] {
 }
 
 /** What a placed run is started with: no login shell, kept open at exit, its env alone. */
-function terminalOptions(request: PlaceRequest): string[] {
+function terminalOptions(request: Pick<PlaceRequest, 'cwd' | 'env'>): string[] {
   return [
     '--keep-open',
     '--shell',
@@ -214,6 +223,42 @@ export function sizeArgv(block: string): string[] {
 /** A terminal's screen and scrollback, as text. */
 export function captureArgv(block: string): string[] {
   return ['capture', '-b', block];
+}
+
+/** Text typed into a terminal exactly as given, with no newline (design/0128-rex-host-restart/). */
+export function sendArgv(block: string, text: string): string[] {
+  return ['send', '-b', block, '--', text];
+}
+
+/** Key presses — `enter`, `escape`, `backspace` — in Rex's key syntax. */
+export function keysArgv(block: string, keys: readonly string[]): string[] {
+  return ['send-key', '-b', block, ...keys];
+}
+
+/**
+ * A new run in a new block of the window that holds `block`, placed beside it
+ * and started as a placement starts one: no login shell, kept open at exit,
+ * its own environment (design/0128-rex-host-restart/).
+ */
+export function splitArgv(
+  block: string,
+  run: { readonly cwd: string; readonly env: Readonly<Record<string, string>> },
+  command: readonly string[],
+): string[] {
+  return [
+    'split',
+    '-b',
+    block,
+    '--focus=false',
+    ...terminalOptions(run),
+    '--json',
+    '--',
+    ...command,
+  ];
+}
+
+export function closeBlockArgv(block: string): string[] {
+  return ['block', 'close', block];
 }
 
 // -- the floor groups (where the next run is placed) ----------------------------
@@ -447,14 +492,29 @@ export interface RexHostOptions {
    * brought back after its restart is told from another program.
    */
   readonly commandLine?: (pid: number) => string | undefined;
+  /**
+   * How the host waits between two reads while it types (a real pause unless
+   * given): a scripted Rex answers at once, so its playback need not wait.
+   */
+  readonly pause?: (ms: number) => void;
 }
 
+/** The Rex host as built: placement, and what a restart asks, its relaunch handing back the new block. */
+export type RexHost = PlacementHost &
+  Omit<Restarting, 'relaunch'> & { relaunch(request: RelaunchRequest): Relaunched };
+
+/** How long a typed line is given to read back, or to leave the line once submitted. */
+const TYPE_WAIT_MS = 2000;
+const TYPE_POLL_MS = 100;
+
 /**
- * The Rex host. A placement host only (design/0118-rex-host-first-slice/):
- * joining, arranging, typing, relaunching and hygiene are not offered, so the
- * Ward side says so wherever it would need them.
+ * The Rex host. A placement host (design/0118-rex-host-first-slice/) that can
+ * also restart a run (design/0128-rex-host-restart/): read its screen, type
+ * its exit line and read it back, dismiss a question, and start it again in a
+ * new block of its window. Joining, arranging, hand-off lines and hygiene are
+ * not offered, so the Ward side says so wherever it would need them.
  */
-export function rexHost(env: Env = process.env, options: RexHostOptions = {}): PlacementHost {
+export function rexHost(env: Env = process.env, options: RexHostOptions = {}): RexHost {
   const program =
     env.WARD_REX_BIN === undefined || env.WARD_REX_BIN === '' ? 'rex' : env.WARD_REX_BIN;
   const server =
@@ -470,6 +530,13 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
   }
   const rex = options.runner ?? spawnRexRunner(program, serverPrefix(server), clientEnv);
   const state = options.stateDir ?? stateDir(env);
+  const pause = options.pause ?? ((ms: number) => Bun.sleepSync(ms));
+  /**
+   * Blocks a restart holds through its run's exit (`hold`): a clean exit's
+   * window is not closed on read while held, so the run can be started again
+   * in it. Held for this host's life only — one restart.
+   */
+  const held = new Set<string>();
 
   type Answer =
     | { readonly ok: true; readonly stdout: string }
@@ -617,6 +684,101 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
     return restoredHolding(proc, line, recorded?.conversation);
   };
 
+  type RunRead =
+    | { readonly outcome: 'run'; readonly process: BlockProcess }
+    | { readonly outcome: 'absent' }
+    | { readonly outcome: 'withheld'; readonly reason: string }
+    | { readonly outcome: 'unknown'; readonly reason: string };
+
+  /**
+   * The run a line may be typed into, read from the block's process before
+   * anything is sent (design/0128-rex-host-restart/): a block the record binds
+   * to the session, on this server, under the instance that placed it, whose
+   * program has not ended and holds the terminal's foreground itself. `rex
+   * send` into a block whose program has ended still succeeds (0121,
+   * measured), so this read is what keeps a line from going into anything but
+   * the run it was meant for.
+   */
+  const runToType = (block: string, session: string, recorded?: RecordedRuns): RunRead => {
+    const run = recordedRun(block, recorded);
+    if (run === undefined) {
+      return {
+        outcome: 'withheld',
+        reason: `block ${block} is not one the record of '${session}' binds`,
+      };
+    }
+    const who = whoami();
+    if ('error' in who) {
+      return who.noServer ? { outcome: 'absent' } : { outcome: 'unknown', reason: who.error };
+    }
+    if (run.binding.hostId !== who.host) {
+      return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
+    }
+    if (run.binding.instanceId !== who.instance) {
+      return {
+        outcome: 'withheld',
+        reason:
+          `block ${block} has been through a restart of the Rex server since Ward placed the ` +
+          'run, so what it holds is not that run',
+      };
+    }
+    const read = blockProcess(block);
+    if (read.outcome !== 'read') return read;
+    const { child, foreground, lastExit } = read.process;
+    if (lastExit !== undefined) return { outcome: 'withheld', reason: 'its run has ended' };
+    if (child === undefined || foreground === undefined || foreground.pid !== child.pid) {
+      const now =
+        foreground === undefined ? 'nothing' : `${foreground.name} (pid ${foreground.pid})`;
+      return {
+        outcome: 'withheld',
+        reason: `its terminal's foreground is ${now}, not the run Ward placed there`,
+      };
+    }
+    return { outcome: 'run', process: read.process };
+  };
+
+  /** The block's screen now, or null when it could not be read. */
+  const screenNow = (block: string): string | null => {
+    const size = call(sizeArgv(block));
+    if (!size.ok) return null;
+    const rows = (JSON.parse(size.stdout) as { rows?: unknown }).rows;
+    const captured = call(captureArgv(block));
+    if (!captured.ok) return null;
+    return screenOf(captured.stdout, typeof rows === 'number' ? rows : 0);
+  };
+
+  /** The state the run reports while it is busy — working, or blocked on a question — else undefined. */
+  const reportsBusy = (block: string, proc: BlockProcess): string | undefined => {
+    const status = call(programStatusArgv(block));
+    if (!status.ok) return undefined;
+    const said = believedState(proc, status.stdout);
+    return said.outcome === 'reported' && (said.state === 'working' || said.state === 'blocked')
+      ? said.state
+      : undefined;
+  };
+
+  const notRun = (read: Exclude<RunRead, { outcome: 'run' }>): TypeResult =>
+    read.outcome === 'absent'
+      ? { outcome: 'absent' }
+      : read.outcome === 'withheld'
+        ? { outcome: 'withheld', reason: read.reason }
+        : { outcome: 'unknown', reason: read.reason };
+
+  /**
+   * Read until `done` holds or the typing wait runs out — first after one
+   * pause, since what was just sent reaches the screen a beat later.
+   */
+  const until = <T>(read: () => T, done: (seen: T) => boolean): { seen: T; waited: number } => {
+    pause(TYPE_POLL_MS);
+    let seen = read();
+    let waited = TYPE_POLL_MS;
+    for (; !done(seen) && waited < TYPE_WAIT_MS; waited += TYPE_POLL_MS) {
+      pause(TYPE_POLL_MS);
+      seen = read();
+    }
+    return { seen, waited };
+  };
+
   /** The command a human runs to end one window of this server. */
   const closeCommand = (rexSession: string, window: string): string =>
     [
@@ -720,8 +882,17 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
         // every window open so a failure's is kept, and tmux closes a clean
         // one itself (design/0070-clean-exit-closes-window/). Nothing runs in
         // it, so closing it ends nothing.
-        if (ended !== undefined && ended.code === 0) {
-          const closed = call(closeWindowArgv(where.rexSession, where.window));
+        // A block a restart holds is left for the run it is about to start.
+        if (ended !== undefined && ended.code === 0 && !held.has(binding.block)) {
+          // An earlier run's block that a restart left standing beside the
+          // run it started (design/0128-rex-host-restart/) is closed alone:
+          // its window holds the newer run.
+          const latest = runs.at(-1)?.binding.block === binding.block;
+          const closed = call(
+            latest
+              ? closeWindowArgv(where.rexSession, where.window)
+              : closeBlockArgv(binding.block),
+          );
           if (closed.ok || closed.absent) continue;
         }
         named ??= labels();
@@ -894,6 +1065,198 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): P
     },
     whereToWatch(group: string): string {
       return `in the Rex app, session '${group}'`;
+    },
+    // -- restarting (design/0128-rex-host-restart/) ------------------------------
+    typeLine(request: TypeRequest): TypeResult {
+      const { window: block, session, text } = request;
+      if (!TYPEABLE.test(text)) {
+        return { outcome: 'withheld', reason: 'the line is not one line of printable ASCII' };
+      }
+      const first = runToType(block, session, request.recorded);
+      if (first.outcome !== 'run') return notRun(first);
+      const look = (): { screen: string; read: InputLine | null } | null => {
+        const screen = screenNow(block);
+        return screen === null ? null : { screen, read: request.inputLine(screen) };
+      };
+      const shown = look();
+      if (shown === null || shown.read === null) {
+        return {
+          outcome: 'withheld',
+          reason: 'its screen does not show an input line',
+          why: 'no-prompt',
+        };
+      }
+      if (request.ready !== undefined && !request.ready(shown.screen)) {
+        return { outcome: 'withheld', reason: 'its run is in the middle of a turn', why: 'busy' };
+      }
+      const busyFirst = reportsBusy(block, first.process);
+      if (busyFirst !== undefined) {
+        return { outcome: 'withheld', reason: `it reports itself ${busyFirst}`, why: 'busy' };
+      }
+      const typed = call(sendArgv(block, text));
+      if (!typed.ok) return { outcome: 'unknown', reason: typed.reason };
+      const wanted = squash(text);
+      const holds = (seen: InputLine | null | undefined): boolean =>
+        seen !== null &&
+        seen !== undefined &&
+        seen.completing !== true &&
+        squash(seen.text) === wanted;
+      // Every line typed and not submitted is taken back, as tmux takes it
+      // back (design/0102-restart-at-real-prompts/): as many backspaces as
+      // were typed, sent only when the line ends with them, and believed only
+      // when the line then reads as it did before.
+      const takeBack = (seen: InputLine, failure: string): TypeResult => {
+        const now = squash(seen.text);
+        const before = now.slice(0, now.length - wanted.length);
+        const restored = (read: InputLine | null | undefined): boolean => {
+          if (read === null || read === undefined) return false;
+          const line = squash(read.text);
+          if (before !== '') return line === before;
+          return line === '' || !(wanted.startsWith(line) || line.includes(wanted));
+        };
+        const erase = keysArgv(
+          block,
+          Array.from(text, () => 'backspace'),
+        );
+        if (now.endsWith(wanted) && call(erase).ok) {
+          if (restored(until(look, (again) => restored(again?.read)).seen?.read)) {
+            return before !== ''
+              ? {
+                  outcome: 'withheld',
+                  reason: 'its input line already held text — put back as it was',
+                  why: 'draft',
+                }
+              : { outcome: 'withheld', reason: `${failure} — not submitted, and taken back` };
+          }
+        }
+        return {
+          outcome: 'unknown',
+          reason: `${failure} — not submitted; the typed text may remain on its input line`,
+        };
+      };
+      const back = until(look, (seen) => holds(seen?.read));
+      const seen = back.seen?.read ?? null;
+      if (seen === null) {
+        return {
+          outcome: 'unknown',
+          reason:
+            'its screen stopped showing an input line as the line was typed — not submitted; ' +
+            'the typed text may have gone to whatever took its place',
+        };
+      }
+      if (!holds(seen)) {
+        return takeBack(
+          seen,
+          squash(seen.text) === wanted
+            ? 'a menu stayed open against its input line'
+            : 'its input line did not read back as typed',
+        );
+      }
+      // Rex sends a key whatever the screen shows — it has no key sent only
+      // while rows still read the same, as tmux has — so everything the line
+      // rests on is read again just before Enter goes: still the run, not
+      // busy by its own word, and the line still alone on its input line.
+      // What stays is the time one call takes between this read and the key.
+      const still = runToType(block, session, request.recorded);
+      if (still.outcome !== 'run') {
+        return still.outcome === 'withheld'
+          ? takeBack(seen, `${still.reason} before the line could be submitted`)
+          : notRun(still);
+      }
+      const busyNow = reportsBusy(block, still.process);
+      if (busyNow !== undefined) {
+        return takeBack(seen, `it reported itself ${busyNow} before the line could be submitted`);
+      }
+      const last = look();
+      if (last === null || last.read === null) {
+        return {
+          outcome: 'unknown',
+          reason:
+            'its screen stopped showing an input line before the line could be submitted — ' +
+            'not submitted; the typed text may remain',
+        };
+      }
+      if (!holds(last.read)) {
+        return takeBack(last.read, 'its screen changed before the line could be submitted');
+      }
+      const sent = call(keysArgv(block, ['enter']));
+      if (!sent.ok) return { outcome: 'unknown', reason: sent.reason };
+      // A run the line ended has ended; one still going must show the line gone.
+      const ended = (): boolean => {
+        const now = blockProcess(block);
+        return now.outcome !== 'read' || now.process.lastExit !== undefined;
+      };
+      const after = until(
+        () => (ended() ? null : (look()?.read?.text ?? null)),
+        (line) => line === null || squash(line) !== wanted,
+      ).seen;
+      if (after !== null && squash(after) === wanted) {
+        return { outcome: 'unknown', reason: 'typed and submitted, but the line is still there' };
+      }
+      return { outcome: 'typed' };
+    },
+    dismiss(request: DismissRequest): DismissResult {
+      const { window: block, session } = request;
+      const first = runToType(block, session, request.recorded);
+      if (first.outcome === 'absent') return { outcome: 'absent' };
+      if (first.outcome !== 'run') return { outcome: 'unknown', reason: first.reason };
+      const look = (): ExitQuestion | null | undefined => {
+        const screen = screenNow(block);
+        return screen === null ? undefined : request.question(screen);
+      };
+      const asked = look();
+      if (asked === undefined) return { outcome: 'unknown', reason: 'could not read its screen' };
+      if (asked === null) return { outcome: 'none' };
+      const sent = call(keysArgv(block, ['escape']));
+      if (!sent.ok) return { outcome: 'unknown', reason: sent.reason };
+      if (until(look, (now) => now === null).seen === null) return { outcome: 'dismissed' };
+      return { outcome: 'unknown', reason: `${request.key} was sent and the question stayed` };
+    },
+    hold(window: string): boolean {
+      held.add(window);
+      return true;
+    },
+    release(window: string): boolean {
+      held.delete(window);
+      return true;
+    },
+    relaunch(request: RelaunchRequest): Relaunched {
+      const old = request.window;
+      const run = recordedRun(old, request.recorded);
+      if (run === undefined) {
+        throw new WardError(`block ${old} is not one the record of '${request.session}' binds`);
+      }
+      const who = whoami();
+      if ('error' in who) throw new WardError(`rex could not be reached: ${who.error}`);
+      const read = blockProcess(old);
+      if (read.outcome !== 'read') {
+        throw new WardError(
+          `block ${old} could not be read before the run was started again: ` +
+            (read.outcome === 'absent' ? 'it is gone' : read.reason),
+        );
+      }
+      if (read.process.lastExit === undefined) {
+        throw new WardError(`the run in block ${old} has not ended`);
+      }
+      // The new run stands beside the old block in its window, then the old
+      // block, whose program has ended, is closed: the window is kept, with
+      // its label and its place in the group, and the run has a new block.
+      const made = JSON.parse(
+        must(splitArgv(old, request, request.command), `start the run again beside block ${old}`),
+      ) as { block_ids?: (string | null)[] };
+      const block = made.block_ids?.[0] ?? '';
+      if (block === '') {
+        throw new WardError(`rex started no block beside ${old}`);
+      }
+      held.delete(old);
+      // Best effort: a block left standing holds an ended program, and the
+      // next read closes it alone (see `find`).
+      call(closeBlockArgv(old));
+      return { window: block, binding: { block, hostId: who.host, instanceId: who.instance } };
+    },
+    callerWindow(caller: Readonly<Record<string, string | undefined>>): string | undefined {
+      const block = caller.REX_BLOCK;
+      return block === undefined || block === '' ? undefined : block;
     },
   };
 }

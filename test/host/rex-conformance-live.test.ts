@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { rexHost } from '../../src/host/rex.ts';
 import { makeTempDir, removeDir } from '../helpers.ts';
 import { type PrivateRex, REX, startPrivateRex } from './private-rex.ts';
-import { type RexStage, SCENARIOS, STAND_IN } from './rex-scenarios.ts';
+import { PROMPT_STAND_IN, type RexStage, SCENARIOS, STAND_IN } from './rex-scenarios.ts';
 import { normalizer, readTranscript, recordingRunner, writeTranscript } from './scripted-rex.ts';
 
 setDefaultTimeout(60_000);
@@ -50,6 +50,8 @@ describe.skipIf(REX === null)('the Rex transcripts agree with a real Rex server'
       try {
         writeFileSync(join(scratch, 'stand-in.sh'), STAND_IN);
         chmodSync(join(scratch, 'stand-in.sh'), 0o755);
+        writeFileSync(join(scratch, 'prompt.sh'), PROMPT_STAND_IN);
+        chmodSync(join(scratch, 'prompt.sh'), 0o755);
         const normalize = normalizer({ scratch, sockets });
         const real = server.runner();
         const recorded = recordingRunner(real, normalize);
@@ -74,6 +76,7 @@ describe.skipIf(REX === null)('the Rex transcripts agree with a real Rex server'
             const read = {
               program: () => real.run(['block', 'call', '-b', block, 'program_status']).stdout,
               process: () => real.run(['block', 'call', '-b', block, 'process']).stdout,
+              screen: () => real.run(['capture', '-b', block]).stdout,
             };
             for (let tries = 0; tries < 100; tries++) {
               if (done(read)) return;

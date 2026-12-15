@@ -38,9 +38,10 @@ const WINDOWS = 'rex windows';
  * that brings it.
  */
 export const REX_NOT_YET =
-  'attach and observe (watch the run in the Rex app instead), restart, hand-off lines typed ' +
-  'into a run, session move, and taking runs back after Rex restarts (Rex may bring a run back ' +
-  'itself: Ward reports what it finds and leaves it)';
+  'attach and observe (watch the run in the Rex app instead), a restart from inside the run ' +
+  'itself and the restart sweep (restart each run by its id), hand-off lines typed into a run, ' +
+  'session move, and taking runs back after Rex restarts (Rex may bring a run back itself: ' +
+  'Ward reports what it finds and leaves it)';
 
 /**
  * Every Rex finding for one workspace — none at all on a machine that neither
