@@ -73,13 +73,17 @@ principle (§8) and feeds the compounding loop
   typed. The case that establishes it: when a **foreground run the human just exited** returns the
   terminal, the shell may ask them one thing about it — whether that session is done
   ([`../01-concepts/02-sessions-and-lifecycle.md`](../01-concepts/02-sessions-and-lifecycle.md),
-  where the answer is the human's close and never Ward's). The other two constraints hold literally
-  and unchanged: a **deterministic default**, the question **pre-answerable** so any invocation can
-  settle it in advance, and nothing ever asked of an agent caller or of one whose streams are not
-  terminals. _Why presence counts:_ what the entry rule protects against is a prompt springing from
-  a missing argument, which makes the same invocation blocking for one caller and failing for
-  another; a foreground run the human started and left is not ambiguous about who is there, and it
-  is the one moment their answer costs them nothing to give.
+  where the answer is the human's close and never Ward's). A second: when a **resume or attach the
+  human typed at a terminal is refused** because the session has nothing to resume, the shell may
+  ask whether to close it and open a fresh one in its place. That answer is also the human's close,
+  never Ward's, and since a missing history may be a lost conversation, its default keeps the
+  session. The other two constraints hold literally and unchanged: a **deterministic default**, the
+  question **pre-answerable** so any invocation can settle it in advance, and nothing ever asked of
+  an agent caller or of one whose streams are not terminals. _Why presence counts:_ what the entry
+  rule protects against is a prompt springing from a missing argument, which makes the same
+  invocation blocking for one caller and failing for another; a foreground run the human started and
+  left is not ambiguous about who is there, and it is the one moment their answer costs them nothing
+  to give.
 
   **Ward prefers the full address when it speaks.** Where a noun has both a full address and a
   shorter accepted form, what Ward **prints** is the full one, and it **accepts the shorthand while

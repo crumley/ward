@@ -460,7 +460,9 @@ tasks** and refused — naming every candidate — when it is not. Tasks are the
 and are _operated on_ constantly, so the short form has to keep working; but the short form working
 _usually_ is not a reason to make it the only spelling, and a shorthand that silently picks between
 two live tasks is worse than one that asks. The full address is what Ward speaks; the shorthand is
-what a human types.
+what a human types, and it is accepted **only from a human**: a declared agent passes the full
+address, and is refused the shorthand with the address it names now. _Why:_ what a bare room names
+moves as tasks open and close, and an agent acting on what it read earlier cannot see the move.
 
 **Rooms on a floor run as a sequence in opening order**, sized to two digits, **coming round again
 only after the floor's rooms have been used** — not reissued the moment a task closes.
@@ -498,7 +500,7 @@ the number it vacated, like any other closed floor.
 | Thing     | Identity                                                                                                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Project   | slug + code; the **code is a floor number** (`1`, `2`, `3…`) — **monotonic, never reused**; floor **`0` is reserved** for the standing workspace project                       |
-| Task      | slug + **floor number + room** (`f3t1`); the bare room is a **shorthand while unique** among open tasks; when remote-linked, also **referenceable by its remote work-item id** |
+| Task      | slug + **floor number + room** (`f3t1`); the bare room is a **shorthand for a human while unique** among open tasks; when remote-linked, **referenceable by its work-item id** |
 | Room      | **floor number + room code** (`4A12`), by memorable convention; addresses the room workspace-wide without naming its task or anchor                                            |
 | Session   | slug + code + **the machine it ran on**, unique over the workspace's history across the machines sharing it — the code is **never reused** (a bare id addresses it)            |
 | Worktree  | natural key (repository + branch); its **disposition** is an attribute, not identity                                                                                           |
@@ -572,9 +574,9 @@ detours is the prime directive in miniature. (Mechanics and modes in `01-scopes-
 - **Artifacts**, their **provenance/lineage**, the seeded types (**brief**, **decision**, **note**)
   within the open, workspace-evolvable type set, and cross-scope discoverability/ownership.
 - **Identity** — slug + short code, the floor/room convention (floor numbers monotonic, never
-  reused), **composed task addresses** (`f3t1`) with the bare room as a shorthand while unique,
-  rooms running in opening order round a floor, bare workspace-unique ids for open sessions, the
-  **workspace's immutable id** (minted once, surviving move, rename, and clone) as what anything
+  reused), **composed task addresses** (`f3t1`) with the bare room as a human's shorthand while
+  unique, rooms running in opening order round a floor, bare workspace-unique ids for open sessions,
+  the **workspace's immutable id** (minted once, surviving move, rename, and clone) as what anything
   outside the record recognizes it by, identity-need-not-mirror-containment.
 - **The dispatch / report / wake flows** and **forking** as concepts (mechanisms in
   [`../02-subsystems/02-messaging-coordination.md`](../02-subsystems/02-messaging-coordination.md)
