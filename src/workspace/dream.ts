@@ -67,7 +67,8 @@ import { createWorkspaceWorktree, readTaskWorktrees, worktreeDir } from './workt
 /**
  * One rule of the cadence: a whole number from 1, or `off`, which turns that
  * rule off — the spelling a reflection's cadence rules take
- * (design/0113-reflection-due/).
+ * (design/0113-reflection-due/). Only the workspace's rules may be off; a
+ * floor's size may not (design/0130-floor-size-and-brief-append/).
  */
 export type DreamRule = CadenceRule;
 
@@ -118,6 +119,11 @@ export type ResolvedDreamCadence = Readonly<Record<DreamKey, DreamSetting>>;
  * part, and — for one floor — that floor's size over it. The time rule is the
  * workspace's alone: a dream reads every floor in one pass, so when one is due
  * by time is a question about the workspace.
+ *
+ * A floor may raise or lower its size but never turn it off
+ * (design/0130-floor-size-and-brief-append/): a floor's `off`, which a Ward before that
+ * ruling could write, is read as no size of its own, so the floor is held to
+ * the workspace's. `ward doctor` names such a floor (`floorsSizedOff`).
  */
 export function resolveDreamCadence(
   recorded: DreamCadenceRecord | undefined,
@@ -129,9 +135,41 @@ export function resolveDreamCadence(
       ? { value: DREAM_CADENCE[key], from: 'default' }
       : { value: own, from: 'workspace' };
   };
+  const own = floor?.bytes;
   const bytes: DreamSetting =
-    floor?.bytes === undefined ? pick('bytes') : { value: floor.bytes, from: 'floor' };
+    own === undefined || own === 'off' ? pick('bytes') : { value: own, from: 'floor' };
   return { bytes, days: pick('days') };
+}
+
+/**
+ * The refusal for turning one floor's size off, naming the spelling the
+ * caller used (`--bytes off`, `--off`): what a floor may do instead, and the
+ * workspace-wide form that does turn the size off.
+ */
+export function floorSizeOffRefusal(floor: number | string, spelling: string): WardError {
+  return new WardError(
+    `${spelling} with --floor would turn floor ${floor}'s dream size off, and a floor may raise ` +
+      'or lower the size its notes may reach but never turn it off — every session there loads ' +
+      `them. Set a size: ward dream cadence --floor ${floor} --bytes N; return to the ` +
+      `workspace's: ward dream cadence --floor ${floor} --bytes default; turn the size off for ` +
+      'every floor: ward dream cadence --bytes off',
+  );
+}
+
+/**
+ * The floors whose record still turns their size off — written by a Ward
+ * before a floor's `off` was refused — at a level that reads a floor's size.
+ * Each is held to the workspace's size (`resolveDreamCadence`).
+ */
+export async function floorsSizedOff(root: string): Promise<number[]> {
+  const context = await readDreamContext(root);
+  if (context.level < FLOOR_DREAM_FORMAT_LEVEL) return [];
+  return (await readProjects(root))
+    .filter(
+      (project) =>
+        carriesManifest(project.record) && project.record.cadence?.dream?.bytes === 'off',
+    )
+    .map((project) => project.record.floor);
 }
 
 /** What every floor's resolution shares: the workspace's level and its dream part. */
@@ -183,7 +221,8 @@ export interface DreamCadenceReport {
  * (design/0113-reflection-due/), for the dream's part of the same block.
  * Nothing asked is a read; a part whose keys all end up dropped is removed.
  * A floor carries no clock: `days` with a floor is refused, naming the
- * workspace's setting.
+ * workspace's setting. A floor may raise or lower its size but never turn it
+ * off (design/0130-floor-size-and-brief-append/): `off` with a floor is refused.
  */
 export async function setDreamCadence(
   root: string,
@@ -195,6 +234,9 @@ export async function setDreamCadence(
       "the time since the last dream is one clock for the whole workspace, never a floor's — " +
         'set it without --floor: ward dream cadence --days N|off|default',
     );
+  }
+  if (floor !== undefined && request.bytes === 'off') {
+    throw floorSizeOffRefusal(floor, '--bytes off');
   }
   const asked = DREAM_KEYS.filter((key) => request[key] !== undefined);
   const describe = (

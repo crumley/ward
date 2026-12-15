@@ -1,7 +1,7 @@
 // A floor's own dream size (design/0120-note-dates-and-floor-dream-size/): the
 // size a floor's notes may reach before a dream is due is a workspace default
-// that a floor's record may override, or turn off; the clock stays the
-// workspace's. Set with `ward dream cadence --floor`, honoured by the packet
+// that a floor's record may raise or lower, never turn off
+// (design/0130-floor-size-and-brief-append/); the clock stays the workspace's. Set with `ward dream cadence --floor`, honoured by the packet
 // and by doctor's `dream due`, kept by every other verb that rewrites the
 // floor's record, and guarded by its own format level.
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
@@ -22,6 +22,7 @@ import { openProject, readProjects } from '../../src/workspace/projects.ts';
 import { applyGitTestEnv, callWard, makeTempDir, removeDir } from '../helpers.ts';
 import { preparedWorkspace } from '../prepared.ts';
 
+const GARDEN_RECORD = 'projects/1-garden/project.md';
 const KITCHEN_RECORD = 'projects/2-kitchen/project.md';
 
 // -- resolution ------------------------------------------------------------------
@@ -31,7 +32,22 @@ test.each([
   ['the workspace sets it', { bytes: 9000 }, undefined, 9000, 'workspace'],
   ['the floor overrides the workspace', { bytes: 9000 }, { bytes: 36000 }, 36000, 'floor'],
   ['the floor overrides Ward', undefined, { bytes: 36000 }, 36000, 'floor'],
-  ['the floor turns it off', { bytes: 9000 }, { bytes: 'off' as const }, 'off', 'floor'],
+  // A floor's `off`, written before it was refused, is no size of its own.
+  [
+    'a floor recorded off is held to the workspace',
+    { bytes: 9000 },
+    { bytes: 'off' as const },
+    9000,
+    'workspace',
+  ],
+  [
+    'a floor recorded off is held to Ward',
+    undefined,
+    { bytes: 'off' as const },
+    DREAM_CADENCE.bytes,
+    'default',
+  ],
+  ['the workspace turns it off for every floor', { bytes: 'off' as const }, {}, 'off', 'workspace'],
   ['an empty floor part inherits', { bytes: 9000 }, {}, 9000, 'workspace'],
 ] as const)('a floor size resolves — %s', (_name, workspace, floor, value, from) => {
   const resolved = resolveDreamCadence(workspace, floor);
@@ -104,31 +120,76 @@ test("dream cadence --floor sets a floor's size; the packet and doctor hold that
   expect(dueMessages(await doctor())).toEqual([]);
 });
 
-test('a floor may turn its size off while the workspace keeps the pressure on every other', async () => {
-  await json(['dream', 'cadence', '--bytes', '100', '--json']);
-  const off = dreamCadenceShape.parse(
-    await json(['dream', 'cadence', '--floor', '1', '--off', '--json']),
-  );
-  expect(off).toMatchObject({
-    recorded: { bytes: 'off' },
-    effective: { bytes: { value: 'off', from: 'floor' } },
-    off: false, // the workspace's clock still runs
-  });
-  const floors = (await packet()).floors;
-  expect(floors.map((notes) => [notes.floor, notes.limit.from, notes.over])).toEqual([
-    [0, 'workspace', true],
-    [1, 'floor', false],
-    [2, 'workspace', true],
-  ]);
-  const [message] = dueMessages(await doctor());
-  expect(message).toContain("floor 2's notes are");
-  expect(message).toContain("past its size of 100 (the workspace's)");
-  expect(message).not.toContain('floor 1');
-  // With the clock off too, a floor whose size is off is never due.
-  await json(['dream', 'cadence', '--days', 'off', '--json']);
+test("a floor's size off is refused in every spelling, and the workspace-wide off is unchanged", async () => {
+  await json(['dream', 'cadence', '--floor', '1', '--bytes', '100', '--json']);
+  const head = gitOrThrow(ws, 'rev-parse', 'HEAD').stdout;
+  for (const argv of [
+    ['dream', 'cadence', '--floor', '1', '--bytes', 'off'],
+    ['dream', 'cadence', '--floor', 'garden', '--bytes', 'off', '--json'],
+    ['dream', 'cadence', '--floor', '1', '--off'],
+    ['dream', 'cadence', '--floor', '1', '--off', '--bytes', '9'],
+  ]) {
+    const refused = await callWard(argv, ws);
+    expect([argv.join(' '), refused.exitCode, refused.stdout]).toEqual([argv.join(' '), 1, '']);
+    expect(refused.stderr).toContain(
+      'dream size off, and a floor may raise or lower the size its notes may reach but never turn it off',
+    );
+    expect(refused.stderr).toContain(
+      argv.includes('--off') ? '--off with --floor' : '--bytes off with --floor',
+    );
+    // It names what a floor may do, and the form that turns the size off everywhere.
+    expect(refused.stderr).toContain('ward dream cadence --floor 1 --bytes default');
+    expect(refused.stderr).toContain('every floor: ward dream cadence --bytes off');
+  }
+  expect(gitOrThrow(ws, 'rev-parse', 'HEAD').stdout).toBe(head);
   expect(
-    dreamCadenceShape.parse(await json(['dream', 'cadence', '--floor', '1', '--json'])).off,
-  ).toBe(true);
+    dreamCadenceShape.parse(await json(['dream', 'cadence', '--floor', '1', '--json'])).recorded,
+  ).toEqual({ bytes: 100 });
+
+  // The workspace may still turn the size off, for every floor, and --off still turns both off.
+  const everywhere = dreamCadenceShape.parse(
+    await json(['dream', 'cadence', '--bytes', 'off', '--json']),
+  );
+  expect(everywhere.effective.bytes).toEqual({ value: 'off', from: 'workspace' });
+  const both = dreamCadenceShape.parse(await json(['dream', 'cadence', '--off', '--json']));
+  expect(both).toMatchObject({ recorded: { bytes: 'off', days: 'off' }, off: true });
+});
+
+test('a floor recorded off before the refusal is held to the workspace, and doctor says so once', async () => {
+  await json(['dream', 'cadence', '--bytes', '100', '--json']);
+  for (const record of [GARDEN_RECORD, KITCHEN_RECORD]) recordFloorOff(record);
+  gitOrThrow(ws, 'commit', '-am', 'Floors an older Ward turned off');
+
+  const floors = (await packet()).floors;
+  expect(floors.map((notes) => [notes.floor, notes.limit, notes.over])).toEqual([
+    [0, { value: 100, from: 'workspace' }, true],
+    [1, { value: 100, from: 'workspace' }, true],
+    [2, { value: 100, from: 'workspace' }, true],
+  ]);
+  const report = await doctor();
+  expect(sizeMessages(report)).toEqual([
+    "floor 1, floor 2 have their dream size recorded as off, which a floor may no longer do — held to the workspace's size instead; clear it: ward dream cadence --floor 1 --bytes default; ward dream cadence --floor 2 --bytes default",
+  ]);
+  const [due] = dueMessages(report);
+  expect(due).toContain("floor 1's notes are");
+  expect(due).toContain("floor 2's notes are");
+
+  // Shown, the floor reads as the workspace's, and the record's off is named with its remedy.
+  const shown = dreamCadenceShape.parse(await json(['dream', 'cadence', '--floor', '1', '--json']));
+  expect(shown).toMatchObject({
+    recorded: { bytes: 'off' },
+    effective: { bytes: { value: 100, from: 'workspace' } },
+  });
+  const said = await callWard(['dream', 'cadence', '--floor', '1'], ws);
+  expect(said.stdout).toContain(
+    "floor 1's record turns its size off, which a floor may not do: it is held to the workspace's size — clear it: ward dream cadence --floor 1 --bytes default",
+  );
+
+  // Clearing it, or setting a size, is how the finding goes.
+  await json(['dream', 'cadence', '--floor', '1', '--bytes', 'default', '--json']);
+  await json(['dream', 'cadence', '--floor', '2', '--bytes', '36000', '--json']);
+  expect(readFileSync(join(ws, GARDEN_RECORD), 'utf8')).not.toContain('cadence:');
+  expect(sizeMessages(await doctor())).toEqual([]);
 });
 
 test("other verbs that rewrite a floor's record keep its dream size", async () => {
@@ -150,11 +211,6 @@ const refusals: ReadonlyArray<readonly [string, string[], string]> = [
     'the clock with a floor',
     ['dream', 'cadence', '--floor', '2', '--days', '7'],
     'one clock for the whole workspace',
-  ],
-  [
-    '--off beside --bytes with a floor',
-    ['dream', 'cadence', '--floor', '2', '--off', '--bytes', '9'],
-    "--off sets the floor's size rule off",
   ],
   [
     'a bad size',
@@ -257,6 +313,21 @@ async function packet() {
 async function doctor() {
   const result = await callWard(['doctor', '--json'], ws);
   return doctorShape.parse(JSON.parse(result.stdout));
+}
+
+function sizeMessages(report: Awaited<ReturnType<typeof doctor>>): string[] {
+  return report.workspace
+    .filter((finding) => finding.check === 'dream size')
+    .map((finding) => finding.message);
+}
+
+/** Write a floor's size as off, as a Ward before the refusal could: no verb writes it now. */
+function recordFloorOff(relPath: string): void {
+  const record = join(ws, relPath);
+  writeFileSync(
+    record,
+    readFileSync(record, 'utf8').replace(/^---\n/, '---\ncadence:\n  dream:\n    bytes: off\n'),
+  );
 }
 
 function dueMessages(report: Awaited<ReturnType<typeof doctor>>): string[] {
