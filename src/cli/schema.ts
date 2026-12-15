@@ -1797,10 +1797,22 @@ export const sessionResumeAllShape = z.strictObject({
        * coordinator is floor 0's.
        */
       attending: z.boolean(),
-      step: z.enum(['resume', 'live', 'gone', 'elsewhere', 'unknown']),
+      /**
+       * The host its latest launch was placed in, where the plan looked for it
+       * (design/0131-rex-host-restore-and-reboot/): the sweep covers every
+       * host, and the plan's `kind` is the default one. Optional: added after
+       * the shape was published.
+       */
+      host: hostKindShape.optional(),
+      /**
+       * `adopt` (design/0131-rex-host-restore-and-reboot/): the host brought
+       * the run back by itself after its own restart, and enacting records it
+       * as the session's run, starting nothing.
+       */
+      step: z.enum(['adopt', 'resume', 'live', 'gone', 'elsewhere', 'unknown']),
       /** Why the step is what it is. */
       detail: z.string(),
-      outcome: z.enum(['resumed', 'exited', 'failed']).optional(),
+      outcome: z.enum(['resumed', 'adopted', 'exited', 'failed']).optional(),
       /** Why an attempt failed, or how a placed run ended. */
       cause: z.string().optional(),
       /** The window as last read: by the plan, or a beat after an attempt placed it. */
@@ -1812,12 +1824,14 @@ export const sessionResumeAllShape = z.strictObject({
   /** Open hosted sessions the `--floor` narrowing left out. */
   outside: z.number().int().nonnegative(),
   summary: z.strictObject({
+    adopt: z.number().int().nonnegative(),
     resume: z.number().int().nonnegative(),
     live: z.number().int().nonnegative(),
     gone: z.number().int().nonnegative(),
     elsewhere: z.number().int().nonnegative(),
     unknown: z.number().int().nonnegative(),
     resumed: z.number().int().nonnegative(),
+    adopted: z.number().int().nonnegative(),
     exited: z.number().int().nonnegative(),
     failed: z.number().int().nonnegative(),
   }),
@@ -1848,6 +1862,13 @@ const restartRowShape = z.strictObject({
   coordinator: z.boolean(),
   /** Its floor's attending (0089): restarted before the floor's other sessions. */
   attending: z.boolean(),
+  /**
+   * The host its latest launch was placed in, which the row was assessed and
+   * restarted in (design/0131-rex-host-restore-and-reboot/): the sweep covers
+   * every host, and the plan's `kind` is the default one. Optional: added
+   * after the shape was published.
+   */
+  host: hostKindShape.optional(),
   step: restartStepShape,
   /** Why the step is what it is. */
   detail: z.string(),

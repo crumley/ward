@@ -61,7 +61,7 @@ export async function hostFindings(
   const check = host.check();
   const wanted = configured.provenance !== 'absent' && configured.value === kind;
   // A machine that places its runs in another host (design/0125-rex-host-real-workspace/)
-  // still reads tmux here: runs placed under tmux before, and the sweeps.
+  // still reads tmux here: runs placed under tmux before.
   const elsewhere =
     configured.provenance !== 'absent' &&
     configured.value !== kind &&
@@ -92,8 +92,7 @@ export async function hostFindings(
         elsewhere === undefined
           ? `${check.version} — detached hosting available (ward session open --detach)`
           : `${check.version} — this machine places new runs in ${elsewhere} (agent.host); ` +
-            `${kind} still holds the runs placed in it, and the restart and resume sweeps ` +
-            `read ${kind} alone`,
+            `${kind} still holds the runs placed in it`,
     },
   ];
   findings.push(...environmentFindings(host));

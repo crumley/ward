@@ -7,7 +7,8 @@
 //    the one closing, never the floor's attending.
 // 2. PLANNING — read-only, before anything mutates: how each one's run stands,
 //    by restart's own reading (designs 0091, 0102, and 0128 for a Rex-hosted
-//    run: its own program status, then its screen). A run mid-turn, at a
+//    run: its own program status, then its screen; a run Rex brought back
+//    after its own restart is read the same way, design 0131). A run mid-turn, at a
 //    question, holding background work, or one Ward cannot read (unless the
 //    operator said `--assume-idle`) refuses the whole close, naming every one.
 // 3. ENDING — under the close's store lock, before its first write: each live,
@@ -215,17 +216,10 @@ export async function planWorking(
         unreadable(listing, 'none', row.detail);
         return;
       case 'unsupported': {
-        // A run the host brought back by itself after its own restart is not
-        // the run Ward placed, and a restart leaves it (design/0125): so does
-        // the close, whatever the operator says.
-        if (row.live.restored !== undefined) {
-          refuse(
-            listing,
-            `${row.live.kind} brought this run back by itself after its server restarted, and Ward does not end such a run — end it in its window, then close the task again`,
-            false,
-          );
-          return;
-        }
+        // A run the host brought back by itself after its own restart is the
+        // session's live run by its evidence (design/0131-rex-host-restore-and-reboot/):
+        // assessed, and ended by its exit line, as any run. Restart's reading
+        // never sets it apart, so nothing here does either.
         // The caller stands in its window (a host with no helper says so here).
         if (
           callerWindow(row.live.kind) !== undefined &&

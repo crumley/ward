@@ -11,6 +11,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  adoptRestored,
   chooseHost,
   guardResume,
   hostedBy,
@@ -31,6 +32,7 @@ import {
 } from '../../src/agent/settings.ts';
 import { claudeAdapter } from '../../src/harness/claude.ts';
 import {
+  type AdoptResult,
   type FindResult,
   fullHost,
   type HostKind,
@@ -293,35 +295,106 @@ test('doctor joins the record against what Rex holds: each run, each stray, each
   ]);
 });
 
-test.each<[string, Parameters<typeof rex>[0], string]>([
+test.each<[string, Parameters<typeof rex>[0], 'info' | 'warn', string]>([
   [
     'a run closed behind Ward’s back',
     { gone: true },
+    'info',
     'is not running (no rex run) — start it again: ward session resume ID --detach; if it is done, close it: ward session close ID',
   ],
   [
     'a failed run',
     { dead: true },
+    'info',
     "'s run exited 3, its window kept to show how — start it again (which clears the window): ward session resume ID --detach",
   ],
+  // design/0131-rex-host-restore-and-reboot/: what a restart left, each with
+  // the plain command that settles it.
   [
     'a shell Rex left after a restart',
     { restored: 'shell' },
-    'rex restarted and left a shell where the run was — start it again: ward session resume ID --detach; if it is done, close it: ward session close ID; to end that window: rex window close --session S W1',
+    'info',
+    'rex restarted and left an idle shell where the run was — start it again (which closes that shell): ward session resume ID --detach; if it is done, close it (which closes the shell too): ward session close ID',
   ],
   [
-    'the conversation Rex brought back',
+    'the conversation Rex brought back, not yet adopted',
     { restored: 'run' },
-    'Ward reads it as running and does not adopt it yet, so ward session close ID records the close and leaves the run standing; to end that window: rex window close --session S W1',
+    'info',
+    "brought its conversation back in the same window by itself; the record does not say so yet — record it as the session's run, starting nothing: ward session resume ID",
   ],
-])('doctor on a Rex-hosted session: %s', async (_, options, expected) => {
+  [
+    'another program in Ward’s window',
+    { restored: 'foreign' },
+    'warn',
+    "a program that is not session ID's run is running in its rex window W1 (rex restarted, and something was started in the shell it left there) — Ward ends nothing in it. Look at it in the Rex app; if nothing in it matters, end it: rex window close --session S W1; start the session again: ward session resume ID --detach",
+  ],
+])('doctor on a Rex-hosted session: %s', async (_, options, severity, expected) => {
   const listing = await rexLaunch();
   const stub = rex({ ...options, survey: [surveyed('W1', 'f0 coord', [BINDING.block])] });
   const findings = await rexFindings(ws, await workspaceId(ws), REX_HOST, env(), stub.host);
-  const said = findings.filter((f) => f.check === 'rex windows' && f.severity === 'info');
-  expect(said.map((f) => f.message)).toEqual([
-    expect.stringContaining(expected.replaceAll('ID', listing.record.id)),
+  const said = findings.filter(
+    (f) => f.check === 'rex windows' && f.severity !== 'ok' && !f.message.startsWith('stray'),
+  );
+  expect(said.map((f) => [f.severity, f.message])).toEqual([
+    [severity, expect.stringContaining(expected.replaceAll('ID', listing.record.id))],
   ]);
+});
+
+// design/0131-rex-host-restore-and-reboot/: a verb acting on the session takes
+// what the restart left — the conversation adopted, the idle shell cleared.
+test('a restored run is adopted: one resumed event by the host, the new binding, nothing placed', async () => {
+  const listing = await rexLaunch();
+  const id = listing.record.id;
+  const now = { ...BINDING, instanceId: 'instance-after' };
+  const stub = rex({ restored: 'run', adopt: now });
+  const adopted = await adoptRestored(ws, id, env(), stub.host);
+  expect(adopted).toMatchObject({ kind: 'rex', floor: 0, group: 'grp', window: BINDING.block });
+  const events = adopted?.record.events ?? [];
+  expect(events.at(-1)).toEqual({
+    event: 'resumed',
+    at: expect.any(String),
+    host: 'rex',
+    binding: now,
+    by: 'host',
+  });
+  expect(git(['log', '-1', '--format=%s'])).toStartWith(
+    `Record that rex brought session ${id} back`,
+  );
+  expect(git(['status', '--porcelain'])).toBe('');
+  expect(stub.placed).toEqual([]);
+  // The record now names the adoption, and hands it to the host as such.
+  const [after] = (await readAllSessions(ws)).filter((l) => l.record.id === id);
+  expect(recordedRuns(after?.record ?? listing.record, 'ws-x', 0).runs).toEqual([
+    { epoch: listing.record.openedAt, binding: BINDING },
+    { epoch: events.at(-1)?.at ?? '', binding: now, adopted: true },
+  ]);
+});
+
+test.each<[string, Parameters<typeof rex>[0]]>([
+  ['a run Ward placed in this life of the host', {}],
+  ['a shell Rex left', { restored: 'shell' }],
+  ['another program', { restored: 'foreign' }],
+  ['a host that refuses on its second read', { restored: 'run', adopt: 'refused' }],
+])('nothing is adopted from %s, and nothing is written', async (_, options) => {
+  const listing = await rexLaunch();
+  const head = git(['rev-parse', 'HEAD']);
+  const stub = rex({ adopt: { ...BINDING, instanceId: 'x' }, ...options });
+  expect(await adoptRestored(ws, listing.record.id, env(), stub.host)).toBeUndefined();
+  expect(git(['rev-parse', 'HEAD'])).toBe(head);
+});
+
+test("a resume clears Rex's idle shell once its new run stands, and nothing else", async () => {
+  const listing = await rexLaunch();
+  const shell = rex({ restored: 'shell' });
+  const gate = await guardResume(ws, listing, env(), shell.host);
+  expect(gate.cause).toBeUndefined();
+  expect(shell.cleared).toEqual([]);
+  gate.clearDead();
+  expect(shell.cleared).toEqual([BINDING.block]);
+  const foreign = rex({ restored: 'foreign' });
+  (await guardResume(ws, listing, env(), foreign.host)).clearDead();
+  expect(foreign.cleared).toEqual([]);
+  expect(foreign.closed).toEqual([]);
 });
 
 // -- below the cases --------------------------------------------------------------
@@ -394,16 +467,20 @@ function rex(
     restored?: Restored;
     usable?: boolean;
     survey?: SurveyedWindow[];
+    /** What `adopt` answers: the binding to keep, or a refusal. */
+    adopt?: RexBinding | 'refused';
   } = {},
 ) {
   const placed: PlaceRequest[] = [];
   const closed: string[] = [];
+  const cleared: string[] = [];
   const handed: RecordedRuns[] = [];
   const surveyed: SurveyRequest[] = [];
   let asked = 0;
   const stub = {
     placed,
     closed,
+    cleared,
     handed,
     surveyed,
     get asked() {
@@ -452,6 +529,17 @@ function rex(
         return options.program ?? { outcome: 'unreported' };
       },
       whereToWatch: (group: string) => `in the Rex app, session '${group}'`,
+      adopt(): AdoptResult {
+        const answer = options.adopt;
+        if (answer === undefined || answer === 'refused') {
+          return { outcome: 'refused', reason: 'not the conversation' };
+        }
+        return { outcome: 'adopt', binding: answer };
+      },
+      clearRestored(window: string) {
+        cleared.push(window);
+        return { outcome: 'closed' as const };
+      },
       survey(request: SurveyRequest) {
         surveyed.push(request);
         return { outcome: 'answered' as const, groups: ['grp'], windows: options.survey ?? [] };

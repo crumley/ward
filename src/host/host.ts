@@ -146,7 +146,19 @@ export interface Placement {
  */
 export interface RecordedRuns {
   readonly group: GroupStamp;
-  readonly runs: readonly { readonly epoch: string; readonly binding: RexBinding }[];
+  /**
+   * Every launch that kept a binding, oldest first. `adopted` marks a run the
+   * host brought back after its own restart and Ward adopted
+   * (design/0131-rex-host-restore-and-reboot/): it stands as a job of the
+   * shell the host put in the block, not as the block's first process. When
+   * several launches bind one block (an adoption binds the block its launch
+   * did), the latest is the one that speaks for it.
+   */
+  readonly runs: readonly {
+    readonly epoch: string;
+    readonly binding: RexBinding;
+    readonly adopted?: boolean;
+  }[];
   /**
    * The harness's own id for the session's conversation (the record's handle
    * without its harness prefix), when the record has one: what a run the host
@@ -160,12 +172,24 @@ export interface RecordedRuns {
  * What a bound window holds after the host restarted under it
  * (design/0121-rex-host-replanned/, _Adoption_; read since
  * design/0125-rex-host-real-workspace/): `run`, the recorded conversation the
- * host started again by itself; `shell`, a login shell the host put where the
- * run was, idle at its prompt; `foreign`, anything else — a shell someone is
- * using, or another program. Reported, never acted on: adopting the first and
- * closing the second are design 0121's step 7, after the intent's rulings.
+ * host started again by itself, which a verb acting on the session adopts;
+ * `shell`, a login shell the host put where the run was, idle at its prompt,
+ * which a verb acting on the session may close; `foreign`, anything else — a
+ * shell someone is using, or another program — reported and never ended by
+ * Ward (design/0131-rex-host-restore-and-reboot/).
  */
 export type Restored = 'run' | 'shell' | 'foreign';
+
+/**
+ * What a host answers when asked to adopt the run it brought back
+ * (design/0131-rex-host-restore-and-reboot/): the binding the record keeps
+ * from now on — the same block, under the server's present life — or why the
+ * block does not hold the session's conversation.
+ */
+export type AdoptResult =
+  | { readonly outcome: 'adopt'; readonly binding: RexBinding }
+  | { readonly outcome: 'refused'; readonly reason: string }
+  | { readonly outcome: 'unknown'; readonly reason: string };
 
 /** One window found carrying a session tag. */
 export interface FoundWindow {
@@ -578,6 +602,22 @@ export interface PlacementHost {
    * a host that tags its windows answers `inventory` instead.
    */
   survey?(request: SurveyRequest): Survey;
+  /**
+   * The run a host whose windows outlive its own restart brought back in a
+   * block `recorded` binds, read again now and confirmed as the session's
+   * conversation, with the binding that adopts it
+   * (design/0131-rex-host-restore-and-reboot/). Absent on a host that never
+   * brings a run back.
+   */
+  adopt?(window: string, session: string, recorded: RecordedRuns): AdoptResult;
+  /**
+   * Close a block `recorded` binds only while it holds the host's own idle
+   * placeholder — a shell the host put where the run was, with no job of its
+   * own — read again now (design/0131-rex-host-restore-and-reboot/). Anything
+   * else in it is refused, never ended. A verb about to place the session
+   * again calls it; hygiene never does.
+   */
+  clearRestored?(window: string, session: string, recorded: RecordedRuns): CloseResult;
 }
 
 /** What a survey is asked about: one workspace, and the blocks its records bind. */

@@ -14,8 +14,8 @@ import { taskCloseJson } from '../../src/cli/json.ts';
 import { taskCloseShape } from '../../src/cli/schema.ts';
 import { mungeCwd } from '../../src/harness/claude.ts';
 import { piSessionDir } from '../../src/harness/pi.ts';
-import type { FoundWindow, PlacementHost, ProgramState } from '../../src/host/host.ts';
-import type { SessionRecord } from '../../src/store/types.ts';
+import type { AdoptResult, FoundWindow, PlacementHost, ProgramState } from '../../src/host/host.ts';
+import type { RexBinding, SessionRecord } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
 import { openProject } from '../../src/workspace/projects.ts';
@@ -305,11 +305,16 @@ test('a task’s own sessions close as before, with no busy check; only floor on
 
 // -- Rex: restart's Rex reading (design/0128-rex-host-restart/) ---------------------
 
-test.each<[string, ProgramState, Partial<FoundWindow>, boolean, string | undefined]>([
+const ADOPTED: RexBinding = { block: '@1', hostId: 'host-a', instanceId: 'life-2' };
+
+test.each<
+  [string, ProgramState, Partial<FoundWindow>, AdoptResult | undefined, boolean, string | undefined]
+>([
   [
     'reports itself working: refused, the word does not pass it',
     { outcome: 'reported', state: 'working' },
     {},
+    undefined,
     true,
     'it reports itself working',
   ],
@@ -317,24 +322,49 @@ test.each<[string, ProgramState, Partial<FoundWindow>, boolean, string | undefin
     'reports itself idle: its exit line typed, its window ended, no word needed',
     { outcome: 'reported', state: 'idle' },
     {},
+    undefined,
+    false,
+    undefined,
+  ],
+  // design/0131-rex-host-restore-and-reboot/: a run Rex brought back is the
+  // session's live run by its evidence, ended by its exit line as any run.
+  [
+    'was brought back by Rex after its server restarted, and is idle: ended as any run',
+    { outcome: 'reported', state: 'idle' },
+    { restored: 'run' },
+    { outcome: 'adopt', binding: ADOPTED },
     false,
     undefined,
   ],
   [
-    'was brought back by Rex after its server restarted: refused, the word does not pass it',
+    'was brought back by Rex, and reports itself working: refused as any run',
+    { outcome: 'reported', state: 'working' },
+    { restored: 'run' },
+    { outcome: 'adopt', binding: ADOPTED },
+    true,
+    'it reports itself working',
+  ],
+  [
+    'was brought back by Rex, but Rex no longer reads it as the conversation: refused, nothing typed',
     { outcome: 'reported', state: 'idle' },
     { restored: 'run' },
+    { outcome: 'refused', reason: 'another program runs in block @1' },
     true,
-    'brought this run back by itself',
+    "could not be confirmed as this session's (another program runs in block @1)",
   ],
-])('a Rex-hosted run that %s', async (_, program, window, assumeIdle, refused) => {
+])('a Rex-hosted run that %s', async (_, program, window, adopt, assumeIdle, refused) => {
   const { task, working } = await floorWorking('rex');
   const base = fakeHost({
     windows: [{ ...own(working), ...window }],
     screens: { [working.id]: screenOf('idle') },
     onTyped: 'exit',
   });
-  const rex = { ...base, kind: 'rex', programState: () => program } as unknown as PlacementHost;
+  const rex = {
+    ...base,
+    kind: 'rex',
+    programState: () => program,
+    ...(adopt === undefined ? {} : { adopt: () => adopt }),
+  } as unknown as PlacementHost;
 
   const closing = closeTask(ws, task, 'abandoned', { host: rex, assumeIdle });
 
@@ -347,6 +377,16 @@ test.each<[string, ProgramState, Partial<FoundWindow>, boolean, string | undefin
   }
   await closing;
   expect(base.typed.map((t) => t.text)).toEqual(['/exit ']);
+  // Typed into the run Rex brought back as its adopted run, for this ending
+  // alone: the record keeps no adoption, since the close is the record.
+  expect(base.typed[0]?.recorded?.runs.at(-1)).toEqual(
+    adopt === undefined
+      ? undefined
+      : { epoch: own(working).tags.epoch, binding: ADOPTED, adopted: true },
+  );
+  expect((await findSession(ws, working.id)).record.events?.some((e) => e.by === 'host')).toBe(
+    false,
+  );
   expect(base.closed).toEqual(['@1']);
   expect((await findSession(ws, working.id)).record.state).toBe('closed');
 });

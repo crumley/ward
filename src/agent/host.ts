@@ -36,6 +36,8 @@ import {
   keepBinding,
   type OpenSessionListing,
   readAllSessions,
+  recordAdoption,
+  requireOpenSession,
 } from '../workspace/sessions.ts';
 import { readNaming, refreshNames } from './naming.ts';
 import { isAttending, placementFloor } from './placement.ts';
@@ -186,10 +188,16 @@ export function recordedRuns(
   workspace: string,
   floor: number,
 ): RecordedRuns {
-  const runs: { epoch: string; binding: RexBinding }[] = [];
+  const runs: { epoch: string; binding: RexBinding; adopted?: boolean }[] = [];
   for (const event of record.events ?? []) {
     if ((event.event === 'opened' || event.event === 'resumed') && event.binding !== undefined) {
-      runs.push({ epoch: event.at, binding: event.binding });
+      runs.push({
+        epoch: event.at,
+        binding: event.binding,
+        // A run the host brought back and Ward adopted
+        // (design/0131-rex-host-restore-and-reboot/).
+        ...(event.by === 'host' ? { adopted: true } : {}),
+      });
     }
   }
   const handle = record.handle;
@@ -503,8 +511,87 @@ export async function guardResume(
         },
       };
     case 'gone':
+      // A shell the host left idle where the run was is its placeholder in
+      // Ward's own window: cleared once the new run stands, as a dead window
+      // is (design/0131-rex-host-restore-and-reboot/). Anything else in the
+      // window is left standing, and doctor names it.
+      if (own !== undefined && own.restored === 'shell' && using.clearRestored !== undefined) {
+        const clear = using.clearRestored.bind(using);
+        return { clearDead: () => void clear(own.window, id, runs) };
+      }
       return nothing;
   }
+}
+
+// -- adoption ------------------------------------------------------------------
+
+/** A run the host brought back after its own restart, now the record's. */
+export interface Adopted {
+  readonly record: SessionRecord;
+  readonly kind: HostKind;
+  readonly floor: number;
+  readonly group?: string;
+  /** The run's id in the host — its block, on Rex. */
+  readonly window: string;
+}
+
+/**
+ * Adopt the run a host brought back by itself after its own restart
+ * (design/0131-rex-host-restore-and-reboot/): when the session's window holds
+ * its conversation, confirmed by the block the record binds and the
+ * conversation id on the run's own command line, record it as the session's
+ * run (a `resumed` event `by: host`) and start nothing. Undefined when there
+ * is nothing to adopt — a host that never brings runs back, a run Ward placed
+ * in this life of the host, a shell, another program, or no window. The host
+ * is read once to decide and again under the store lock before anything is
+ * written; a host that cannot answer under the lock refuses.
+ */
+export async function adoptRestored(
+  root: string,
+  id: string,
+  env: Env = process.env,
+  host?: PlacementHost,
+): Promise<Adopted | undefined> {
+  const open = await requireOpenSession(root, id);
+  const kind = hostedBy(open.record);
+  if (kind === undefined || open.record.state !== 'open') return undefined;
+  const using = hostForKind(kind, host, env);
+  if (using.adopt === undefined || !using.check().usable) return undefined;
+  const adopt = using.adopt.bind(using);
+  const look = async (listing: OpenSessionListing) => {
+    const floor = placementFloor(listing, await readAllSessions(root));
+    const workspace = await workspaceId(root);
+    const runs = recordedRuns(listing.record, workspace, floor);
+    const { live, own } = classify(listing.record, using.find(id, runs), workspace, floor, kind);
+    return { floor, runs, live, own };
+  };
+  const first = await look(open);
+  if (first.own === undefined || first.live.state !== 'live' || first.own.restored !== 'run') {
+    return undefined;
+  }
+  let adopted: Omit<Adopted, 'record'> | undefined;
+  const record = await recordAdoption(root, id, kind, async (listing) => {
+    const now = await look(listing);
+    if (now.own === undefined || now.live.state !== 'live' || now.own.restored !== 'run') {
+      return undefined;
+    }
+    const answer = adopt(now.own.window, id, now.runs);
+    if (answer.outcome === 'unknown') {
+      throw new WardError(
+        `cannot tell whether session ${id}'s window still holds the run ${kind} brought back ` +
+          `(${answer.reason}) — nothing was recorded; check the host, then try again`,
+      );
+    }
+    if (answer.outcome === 'refused') return undefined;
+    adopted = {
+      kind,
+      floor: now.floor,
+      ...(now.live.group === undefined ? {} : { group: now.live.group }),
+      window: now.own.window,
+    };
+    return answer.binding;
+  });
+  return record === undefined || adopted === undefined ? undefined : { record, ...adopted };
 }
 
 /** "join it instead of resuming: CMD", or where to watch it where no command joins. */

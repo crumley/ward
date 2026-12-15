@@ -4,7 +4,8 @@
 > close refusal for a block Rex restored says what the block holds; and doctor says once when this
 > machine cannot list its processes.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-14
+> **Status:** built — awaiting review · **Started:** 2026-12-14 · **Partly superseded:** the close
+> refusal for a restored run or shell, by [0131](../0131-rex-host-restore-and-reboot/README.md)
 
 Three surfaces built in [0125](../0125-rex-host-real-workspace/README.md) and
 [0126](../0126-close-refuses-running-process/README.md) say less than the truth, or say it in a form

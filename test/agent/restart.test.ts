@@ -29,9 +29,12 @@ import {
 import { claudeBusy, claudeInputLine, mungeCwd } from '../../src/harness/claude.ts';
 import { piAdapter, piInputLine, piSessionDir } from '../../src/harness/pi.ts';
 import {
+  type AdoptResult,
+  type FindResult,
   type FoundWindow,
   lacks,
   type ProgramState,
+  type RecordedRuns,
   type Relaunched,
   type RelaunchRequest,
 } from '../../src/host/host.ts';
@@ -1136,11 +1139,13 @@ test('rex: an idle run is typed its exit with the record’s binding, and starte
 });
 
 test.each<[string, (s: SessionRecord) => Partial<FakeHostOptions>, RestartStep, string]>([
+  // design/0131-rex-host-restore-and-reboot/: assessed as any run; the
+  // restart adopts it first (below).
   [
     'a run Rex brought back by itself after its server restarted',
     (s) => ({ windows: [{ ...own(s), restored: 'run' }] }),
-    'unsupported',
-    'rex brought this run back by itself',
+    'restart',
+    'rex brought it back after its server restarted, and the restart adopts it first',
   ],
   [
     'the caller stands in its block: Rex has no helper to hand it to',
@@ -1158,16 +1163,97 @@ test.each<[string, (s: SessionRecord) => Partial<FakeHostOptions>, RestartStep, 
   expect([fake.typed, fake.relaunched]).toEqual([[], []]);
 });
 
-test('sweep: a Rex-hosted session is left to its own restart, counted as before and named in text', async () => {
+test('rex: a run Rex brought back is adopted first, then restarted as any run', async () => {
   const session = await rexHosted();
   fabricateTranscript(session);
-  const plan = await planRestartAll(ws, { host: fakeHost({}) });
-  expect(plan.sessions).toEqual([]);
-  expect([plan.notHosted, plan.otherHosts]).toEqual([1, [{ id: session.id, kind: 'rex' }]]);
-  // `--json` keeps its shape: the Rex run is counted in notHosted.
-  expect(Object.keys(sessionRestartAllJson(plan, [], false))).toEqual(
-    Object.keys(sessionRestartAllShape.shape).filter((key) => key !== 'floor'),
+  const adoptedAs: RexBinding = { ...BINDING, instanceId: 'life-2' };
+  const fake = rexFake(session, { screens: { [session.id]: screenOf('idle') }, onTyped: 'exit' });
+  // As Rex reads it: the record's latest run; the block placed before the
+  // server restarted holds the conversation Rex brought back until adopted.
+  const host = {
+    ...fake,
+    find(sid: string, recorded?: RecordedRuns): FindResult {
+      const run = recorded?.runs.at(-1);
+      const found = fake.find(sid);
+      if (run === undefined || found.outcome !== 'answered') return found;
+      return {
+        outcome: 'answered',
+        windows: found.windows.map((w) => ({
+          ...w,
+          window: run.binding.block,
+          tags: { session: sid, epoch: run.epoch },
+          ...(run.binding.block === BINDING.block && run.adopted !== true
+            ? { restored: 'run' as const }
+            : {}),
+        })),
+      };
+    },
+    adopt: (): AdoptResult => ({ outcome: 'adopt', binding: adoptedAs }),
+  };
+
+  const row = await restartSession(ws, session.id, { host });
+
+  expect(row).toMatchObject({ outcome: 'restarted', host: 'rex', step: 'restart' });
+  const after = (await findSession(ws, session.id)).record;
+  expect(after.events?.map((e) => [e.event, e.binding, e.by])).toEqual([
+    ['opened', BINDING, undefined],
+    ['resumed', adoptedAs, 'host'],
+    ['resumed', NEW_BLOCK, undefined],
+  ]);
+  // The exit was typed into the adopted run, the record handing over the adoption.
+  expect(fake.typed.map((t) => t.recorded?.runs.at(-1))).toEqual([
+    { epoch: after.events?.[1]?.at ?? '', binding: adoptedAs, adopted: true },
+  ]);
+  expect(gitOrThrow(ws, 'log', '-3', '--format=%s').stdout).toContain(
+    `Record that rex brought session ${session.id} back`,
   );
+});
+
+test('sweep: a Rex-hosted session is a row of its own, assessed and restarted in Rex', async () => {
+  const tmuxRun = await hosted({});
+  const session = await rexHosted();
+  fabricateTranscript(tmuxRun);
+  fabricateTranscript(session);
+  const rex = rexFake(session, { screens: { [session.id]: screenOf('idle') }, onTyped: 'exit' });
+  const tmux = fakeHost({
+    windows: [own(tmuxRun, 0, '@2')],
+    screens: { [tmuxRun.id]: screenOf('idle') },
+    onTyped: 'exit',
+  });
+  const plan = await planRestartAll(ws, { host: tmux, hosts: [rex] });
+  expect(plan.kind).toBe('tmux');
+  expect(plan.notHosted).toBe(0);
+  expect(plan.sessions.map((s) => [s.record.id, s.host, s.step, s.signal])).toEqual([
+    [tmuxRun.id, 'tmux', 'restart', 'screen'],
+    [session.id, 'rex', 'restart', 'program-status'],
+  ]);
+  const json = sessionRestartAllShape.parse(sessionRestartAllJson(plan, plan.sessions, false));
+  expect(json.sessions.map((s) => s.host)).toEqual(['tmux', 'rex']);
+  // Enacted, each row is restarted in its own host.
+  const rows = await enactRestartAll(ws, plan, { host: tmux, hosts: [rex] });
+  expect(rows.map((r) => [r.host, r.outcome])).toEqual([
+    ['tmux', 'restarted'],
+    ['rex', 'restarted'],
+  ]);
+  expect(rex.relaunched.map((r) => r.window)).toEqual(['@1']);
+  expect(tmux.relaunched.map((r) => r.window)).toEqual(['@2']);
+});
+
+test('sweep: rex not usable here makes its rows unknown, and tmux is planned as before', async () => {
+  const tmuxRun = await hosted({});
+  const session = await rexHosted();
+  fabricateTranscript(tmuxRun);
+  const rex = rexFake(session, { unusable: 'no Rex server is running' });
+  const tmux = fakeHost({
+    windows: [own(tmuxRun, 0, '@2')],
+    screens: { [tmuxRun.id]: screenOf('idle') },
+  });
+  const plan = await planRestartAll(ws, { host: tmux, hosts: [rex] });
+  expect(plan.sessions.map((s) => [s.host, s.step])).toEqual([
+    ['tmux', 'restart'],
+    ['rex', 'unknown'],
+  ]);
+  expect(plan.sessions[1]?.detail).toContain('no Rex server is running');
 });
 
 // -- the verb's refusals --------------------------------------------------------------

@@ -31,14 +31,25 @@ export interface PrivateRex {
   stop(): Promise<void>;
 }
 
-export async function startPrivateRex(): Promise<PrivateRex> {
+export interface PrivateRexOptions {
+  /**
+   * Directories put ahead of the server's PATH, which every terminal and every
+   * program Rex brings back after a restart inherits: Rex starts a restored
+   * program by its bare name through the login shell
+   * (design/0131-rex-host-restore-and-reboot/, measured), so a stand-in must be
+   * found there.
+   */
+  readonly path?: readonly string[];
+}
+
+export async function startPrivateRex(options: PrivateRexOptions = {}): Promise<PrivateRex> {
   if (REX === null) throw new Error('rex is not installed');
   const rex = REX;
   const dir = realpathSync(mkdtempSync('/tmp/wrx-'));
   mkdirSync(join(dir, 'home'));
   writeFileSync(join(dir, 'empty.lua'), '');
   const env = {
-    PATH: '/usr/bin:/bin',
+    PATH: [...(options.path ?? []), '/usr/bin', '/bin'].join(':'),
     HOME: join(dir, 'home'),
     SHELL: '/bin/sh',
     LANG: 'en_US.UTF-8',

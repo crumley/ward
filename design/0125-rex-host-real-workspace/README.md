@@ -5,7 +5,8 @@
 > whether its Rex server answers and is new enough, what Ward cannot yet do on Rex, and every
 > Rex-hosted session and stray Ward window with the command that would end it, ending none.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-13
+> **Status:** built — awaiting review · **Started:** 2026-12-13 · **Partly superseded:** that
+> nothing acts on what a restart left, by [0131](../0131-rex-host-restore-and-reboot/README.md)
 
 [0121](../0121-rex-host-replanned/README.md)'s _Order of work_ makes this step 5: the Rex host as a
 machine switched to `agent.host: rex` meets it. Step 1

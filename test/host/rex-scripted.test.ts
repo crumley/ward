@@ -15,6 +15,7 @@ import type { RecordedRuns, Restored } from '../../src/host/host.ts';
 import {
   believedState,
   blockInspectArgv,
+  closeBlockArgv,
   closeWindowArgv,
   exitOf,
   MINIMUM_API_REVISION,
@@ -27,6 +28,7 @@ import {
   rexHost,
   screenOf,
   sessionsArgv,
+  splitArgv,
   whoamiArgv,
 } from '../../src/host/rex.ts';
 import type { RexBinding } from '../../src/store/types.ts';
@@ -148,9 +150,12 @@ describe('faults', () => {
   });
 
   // After a restart of the server the block holds what Rex brought back
-  // (measured on Rex 1.0.1, design/0125-rex-host-real-workspace/): read and
-  // reported, never closed — adoption and the restored-shell close are 0121's
-  // step 7.
+  // (measured on Rex 1.0.1, design/0125-rex-host-real-workspace/). Since
+  // design/0131-rex-host-restore-and-reboot/: the conversation is adopted by a
+  // verb acting on the session, and the session's close ends its window; Rex's
+  // idle shell is cleared by a verb about to place the run again, and closed by
+  // the session's close; another program is never ended. Nothing is typed into
+  // any of them before adoption.
   test.each<[string, object, string | undefined, Restored]>([
     [
       'an idle login shell: Rex put it where the run was',
@@ -160,32 +165,59 @@ describe('faults', () => {
     ],
     [
       'the conversation, started again by Rex as a job of the shell',
-      restoredProc(500, 501, 'bash'),
-      `/bin/sh /x/claude --resume ${CONVERSATION} --name n`,
+      restoredProc(500, 501, 'claude'),
+      `claude --resume ${CONVERSATION} --name n`,
       'run',
     ],
     ['another program in the shell', restoredProc(500, 501, 'vim'), 'vim notes.md', 'foreign'],
   ])('after a restart, %s', (_, proc, line, restored) => {
     const before = { ...recordOf({ instanceId: 'instance-before' }), conversation: CONVERSATION };
+    const place = ok({ session_id: 'session:S1', block: { window_id: WINDOW } });
+    const gone = { exitCode: 3, stdout: '', stderr: 'Error: not found', timedOut: false };
     const host = rexHost(
       {},
       {
         runner: scripted([
+          // find
           [whoamiArgv(), ok(WHO)],
-          [blockInspectArgv(BLOCK), ok({ session_id: 'session:S1', block: { window_id: WINDOW } })],
+          [blockInspectArgv(BLOCK), place],
           [processArgv(BLOCK), ok(proc)],
           [sessionsArgv(), ok({ sessions: [{ session_id: 'session:S1', label: 'ws-f1-alpha' }] })],
+          // programState
           [processArgv(BLOCK), ok(proc)],
           ...(restored === 'run'
             ? [
                 [
                   programStatusArgv(BLOCK),
-                  ok({ records: [{ state: 'working', owner: { pid: 501, name: 'bash' } }] }),
+                  ok({ records: [{ state: 'working', owner: { pid: 501, name: 'claude' } }] }),
                 ] as const,
               ]
             : []),
+          // typeLine: refused, reading what it holds
           [processArgv(BLOCK), ok(proc)],
+          // adopt
           [processArgv(BLOCK), ok(proc)],
+          // clearRestored
+          [processArgv(BLOCK), ok(proc)],
+          ...(restored === 'shell'
+            ? [
+                [blockInspectArgv(BLOCK), place] as const,
+                [closeWindowArgv('session:S1', WINDOW), ok({})] as const,
+              ]
+            : restored === 'foreign'
+              ? // read again for the refusal's words
+                [[processArgv(BLOCK), ok(proc)] as const]
+              : []),
+          // close
+          ...(restored === 'shell'
+            ? [[processArgv(BLOCK), gone] as const]
+            : restored === 'run'
+              ? [
+                  [processArgv(BLOCK), ok(proc)] as const,
+                  [blockInspectArgv(BLOCK), place] as const,
+                  [closeWindowArgv('session:S1', WINDOW), ok({})] as const,
+                ]
+              : [[processArgv(BLOCK), ok(proc)] as const, [processArgv(BLOCK), ok(proc)] as const]),
         ]),
         commandLine: () => line,
       },
@@ -208,17 +240,7 @@ describe('faults', () => {
         ? { outcome: 'reported', state: 'working' }
         : { outcome: 'unreported', reason: 'the window no longer holds the run' },
     );
-    // The close leaves it standing, and says what it holds now.
-    const closed = host.close(BLOCK, SESSION, before);
-    expect(closed.outcome).toBe('refused');
-    if (closed.outcome === 'refused') {
-      expect(closed.reason).toContain('has been through a restart of the Rex server');
-      expect(closed.reason).toContain(REFUSAL_SAYS[restored]);
-      for (const other of Object.values(REFUSAL_SAYS).filter((s) => s !== REFUSAL_SAYS[restored])) {
-        expect(closed.reason).not.toContain(other);
-      }
-    }
-    // Nothing is typed into it either, and the refusal says the same of it.
+    // Nothing is typed into it before adoption, and the refusal says what it holds.
     const typed = host.typeLine?.({
       window: BLOCK,
       session: SESSION,
@@ -231,6 +253,164 @@ describe('faults', () => {
       reason: expect.stringContaining(REFUSAL_SAYS[restored]),
     });
     if (typed?.outcome === 'withheld') expect(typed.reason).toEndWith('Ward types nothing into it');
+    // Adopted only when it holds the conversation: the same block, this server's life.
+    expect(host.adopt?.(BLOCK, SESSION, before)).toEqual(
+      restored === 'run'
+        ? { outcome: 'adopt', binding: { block: BLOCK, hostId: HOST_ID, instanceId: INSTANCE } }
+        : { outcome: 'refused', reason: expect.stringContaining(ADOPT_REFUSAL_SAYS[restored]) },
+    );
+    // Cleared only when it is Rex's idle shell.
+    const cleared = host.clearRestored?.(BLOCK, SESSION, before);
+    if (restored === 'shell') expect(cleared).toEqual({ outcome: 'closed' });
+    else {
+      expect(cleared).toEqual({
+        outcome: 'refused',
+        reason: expect.stringContaining(
+          restored === 'run'
+            ? "holds this session's conversation again, not an idle shell"
+            : REFUSAL_SAYS[restored],
+        ),
+      });
+    }
+    // The session's close ends the conversation's window, finds the shell's
+    // already gone, and leaves another program standing, saying so.
+    const closed = host.close(BLOCK, SESSION, before);
+    if (restored === 'run') expect(closed).toEqual({ outcome: 'closed' });
+    else if (restored === 'shell') expect(closed).toEqual({ outcome: 'absent' });
+    else {
+      expect(closed.outcome).toBe('refused');
+      if (closed.outcome === 'refused') {
+        expect(closed.reason).toContain('has been through a restart of the Rex server');
+        expect(closed.reason).toContain(REFUSAL_SAYS.foreign);
+        expect(closed.reason).not.toContain(REFUSAL_SAYS.run);
+        expect(closed.reason).not.toContain(REFUSAL_SAYS.shell);
+      }
+    }
+  });
+
+  // An adopted run (design/0131-rex-host-restore-and-reboot/) is a job of
+  // Rex's shell under the server's present life: live while that job is the
+  // conversation, ended (how unknown) once Rex's shell is idle again, typed
+  // into only while it is the run, and started again beside that shell.
+  test.each<[string, object, string | undefined, object]>([
+    [
+      'the conversation still runs: a live run, as any',
+      restoredProc(500, 501, 'claude'),
+      `claude --resume ${CONVERSATION}`,
+      { dead: false },
+    ],
+    [
+      'it ended and Rex’s shell is idle again: ended, its status not kept',
+      restoredProc(500, 500),
+      undefined,
+      { dead: true, restored: 'shell' },
+    ],
+    [
+      'someone runs something in that shell: another program',
+      restoredProc(500, 502, 'vim'),
+      'vim x',
+      { dead: false, restored: 'foreign' },
+    ],
+  ])('an adopted run: %s', (_, proc, line, expected) => {
+    const adopted: RecordedRuns = {
+      group: { workspace: 'ws-1', floor: 1 },
+      runs: [
+        {
+          epoch: '2026-12-09T00:00:00.000Z',
+          binding: { block: BLOCK, hostId: HOST_ID, instanceId: 'instance-before' },
+        },
+        {
+          epoch: EPOCH,
+          binding: { block: BLOCK, hostId: HOST_ID, instanceId: INSTANCE },
+          adopted: true,
+        },
+      ],
+      conversation: CONVERSATION,
+    };
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [blockInspectArgv(BLOCK), ok({ session_id: 'session:S1', block: { window_id: WINDOW } })],
+          [processArgv(BLOCK), ok(proc)],
+          [sessionsArgv(), ok({ sessions: [{ session_id: 'session:S1', label: 'ws-f1-alpha' }] })],
+        ]),
+        commandLine: () => line,
+      },
+    );
+    // One window for the block, under the adoption's epoch.
+    expect(host.find(SESSION, adopted) as unknown).toEqual({
+      outcome: 'answered',
+      windows: [
+        {
+          window: BLOCK,
+          groups: [{ name: 'ws-f1-alpha', stamp: adopted.group }],
+          tags: { session: SESSION, epoch: EPOCH },
+          ...expected,
+        },
+      ],
+    });
+  });
+
+  test('an adopted run is typed into only while it is the conversation, and started again beside Rex’s idle shell once it ends', () => {
+    const adopted: RecordedRuns = {
+      group: { workspace: 'ws-1', floor: 1 },
+      runs: [
+        {
+          epoch: EPOCH,
+          binding: { block: BLOCK, hostId: HOST_ID, instanceId: INSTANCE },
+          adopted: true,
+        },
+      ],
+      conversation: CONVERSATION,
+    };
+    const someoneElse = restoredProc(500, 502, 'vim');
+    const idleShell = restoredProc(500, 500);
+    const command = ['claude', '--resume', CONVERSATION];
+    const run = { cwd: '/w', env: { WARD_AGENT: SESSION } };
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [processArgv(BLOCK), ok(someoneElse)],
+          [processArgv(BLOCK), ok(idleShell)],
+          [splitArgv(BLOCK, run, command), ok({ block_ids: ['block:B2'] })],
+          [closeBlockArgv(BLOCK), ok({})],
+        ]),
+        commandLine: () => 'vim x',
+      },
+    );
+    expect(
+      host.typeLine({
+        window: BLOCK,
+        session: SESSION,
+        text: '/exit ',
+        inputLine: () => null,
+        recorded: adopted,
+      }),
+    ).toEqual({
+      outcome: 'withheld',
+      reason:
+        "its terminal's foreground is vim (pid 502), not the run Rex brought back and Ward adopted",
+    });
+    // Ended: Rex's shell is idle again, with no exit to read; the run starts
+    // again in a new block of the window, as any restart's does.
+    expect(
+      host.relaunch({
+        window: BLOCK,
+        session: SESSION,
+        tags: { session: SESSION, epoch: EPOCH },
+        label: 'f1 x',
+        ...run,
+        command,
+        recorded: adopted,
+      }),
+    ).toEqual({
+      window: 'block:B2',
+      binding: { block: 'block:B2', hostId: HOST_ID, instanceId: INSTANCE },
+    });
   });
 
   test('after a restart, a block whose process cannot be read is left standing, saying why', () => {
@@ -240,6 +420,8 @@ describe('faults', () => {
       {
         runner: scripted([
           [whoamiArgv(), ok(WHO)],
+          // Read to decide, then again for the refusal's words.
+          [processArgv(BLOCK), { exitCode: 1, stdout: '', stderr: 'Error: boom', timedOut: false }],
           [processArgv(BLOCK), { exitCode: 1, stdout: '', stderr: 'Error: boom', timedOut: false }],
         ]),
       },
@@ -436,6 +618,12 @@ const REFUSAL_SAYS: Record<Restored, string> = {
   run: "Rex brought this session's conversation back in it",
   shell: 'holds a shell Rex started where the run was, not the run',
   foreign: 'another program runs in it now, not the run',
+};
+
+/** What an adoption refusal says a restored block holds. */
+const ADOPT_REFUSAL_SAYS: Record<Exclude<Restored, 'run'>, string> = {
+  shell: 'holds a shell Rex started where the run was, not the run',
+  foreign: "another program runs in block block:B1, not this session's conversation",
 };
 
 /** A block after a restart: a login shell as its child, and what is in front. */
