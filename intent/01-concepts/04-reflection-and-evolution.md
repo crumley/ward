@@ -217,14 +217,18 @@ prime directive's cost (§1, §12), charged on every start, for words that no lo
   the cost grows quietly — with a different measure, because what accumulates here is text to read
   rather than work to learn from.
 - **The size is each floor's; the clock is the workspace's.** The size a floor's notes may reach is
-  a workspace default that a floor may override, kept in the record as the reflection cadence is
-  (_Reflection that is due_, above); how long since the last dream is one setting for the whole
-  workspace. _Why the size is per floor:_ a floor's notes are what every session there pays to load,
-  and floors earn different amounts — a busy, intricate floor holds more that is true and said
-  nowhere else than a floor of occasional errands. One size for every floor has to be set for the
-  floor that needs the most, and then lets every other floor grow to it unremarked: the pressure is
-  lost exactly where keeping it was cheap. _Why the clock is not:_ a dream reads every floor in one
-  pass (above), so when one is due is a question about the workspace, not about any one floor.
+  a workspace default that a floor may raise or lower but never turn off, kept in the record as the
+  reflection cadence is (_Reflection that is due_, above); how long since the last dream is one
+  setting for the whole workspace. _Why the size is per floor:_ a floor's notes are what every
+  session there pays to load, and floors earn different amounts — a busy, intricate floor holds more
+  that is true and said nowhere else than a floor of occasional errands. One size for every floor
+  has to be set for the floor that needs the most, and then lets every other floor grow to it
+  unremarked: the pressure is lost exactly where keeping it was cheap. _Why the clock is not:_ a
+  dream reads every floor in one pass (above), so when one is due is a question about the workspace,
+  not about any one floor. _Why a floor cannot turn the size off:_ every floor's notes are loaded by
+  every session there, so every floor's notes always feel the size's pressure; the workspace's clock
+  is not a substitute, since it measures time since the last dream and says nothing about one
+  floor's notes outgrowing what its sessions should pay to load.
 - **What it lands is found at once.** Searching the record answers from the record as it stands, so
   notes a dream rewrote are what the next search finds, with no step of the dream's own. _Why it
   matters:_ a tidied note that search still answered with its retired wording would undo the tidy
@@ -260,8 +264,8 @@ customizations are folded in deliberately, never overwritten (§14).
   turns off, kept in the record rather than per machine, derived rather than stored.
 - **Dream** — what it reads and changes, why it spans every floor where reflection is per floor,
   that it never moves a reflection cursor, that it lands only through the human's merge, its own due
-  reminder (a size each floor may override, one clock for the workspace), and that what it lands is
-  found by search at once.
+  reminder (a size each floor may raise or lower but never turn off, one clock for the workspace),
+  and that what it lands is found by search at once.
 - **The map-reduce shape** (chunk → distill → roll up) and the **reflection cursor** that keeps it
   incremental.
 - **That reflection is asynchronous and produces proposals**, not silent edits — with adoption

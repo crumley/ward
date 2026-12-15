@@ -243,6 +243,10 @@ done:
    holds nothing unmerged, and a `sandbox`'s scratch was declared disposable at creation
    (`00-domain-model.md`, Anchor). Tearing down a worktree that still holds unmerged _deliverable_
    work — the abandoned close — is the §18 case and takes explicit authority (Task states, below).
+   Nor is any anchor torn down while a process is still running in it: the close refuses, naming
+   what runs there, and Ward never stops the process itself. _Why:_ a run whose files vanish under
+   it fails for reasons that are not its own, and which runs may be stopped is the human's to
+   decide.
 6. **Close the sessions working it.** The close also closes every session working the task: the
    task's own sessions, and a project-scope session that has taken the task up as the one it is
    working — never the project's standing session, the one its attending works from, which was
