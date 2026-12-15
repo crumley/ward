@@ -1010,6 +1010,7 @@ export function taskBriefJson(report: BriefReport): TaskBriefShape {
     createdAt: report.record.createdAt,
     ...(report.record.session === undefined ? {} : { session: report.record.session }),
     replaced: report.replaced,
+    ...(report.appended === undefined ? {} : { appended: report.appended }),
   };
 }
 

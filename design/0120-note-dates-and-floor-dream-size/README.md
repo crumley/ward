@@ -4,7 +4,9 @@
 > date means for a reflection or a dream that rewrites notes, and each floor may set (or turn off)
 > the size its notes may reach before a dream is due, at format level 9.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-13
+> **Status:** built — awaiting review; partly superseded by
+> [`0130-floor-size-and-brief-append/`](../0130-floor-size-and-brief-append/README.md) (a floor's
+> size may no longer be turned off) · **Started:** 2026-12-13
 
 The first dream ([0114](../0114-dream/README.md)) showed two gaps. Notes are `- YYYY-MM-DD — text`,
 and `ward project note` stamps the day a note is appended, but nothing said what the date becomes

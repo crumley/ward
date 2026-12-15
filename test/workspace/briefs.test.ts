@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { taskBriefShape, taskShowShape } from '../../src/cli/schema.ts';
 import { readDocument } from '../../src/store/document.ts';
 import { briefRecordType } from '../../src/store/types.ts';
-import { readBrief, recordBrief } from '../../src/workspace/briefs.ts';
+import { appendBrief, readBrief, recordBrief } from '../../src/workspace/briefs.ts';
 import { runDoctor } from '../../src/workspace/doctor.ts';
 import { git, gitOrThrow } from '../../src/workspace/git.ts';
 import { openProject } from '../../src/workspace/projects.ts';
@@ -128,6 +128,114 @@ test('the CLI reads the brief from stdin with -, and refuses a missing file', as
   const missing = await callWard(['task', 'brief', 'f1t1', 'nowhere.md'], ws);
   expect(missing.exitCode).toBe(1);
   expect(missing.stderr).toContain("no file at 'nowhere.md'");
+}, 60_000);
+
+// -- task brief --append (design 0130) ----------------------------------------
+
+test('--append adds a dated, signed section and keeps the brief as it stood, byte for byte', async () => {
+  const author = await openSession(ws, 'f1t1', 'write it', {});
+  await recordBrief(ws, 'f1t1', '# The handoff\n\nBuild it.\n', author.id);
+  const path = `${taskDir}/brief.md`;
+  const before = readFileSync(join(ws, path), 'utf8');
+  const adder = await openSession(ws, 'f1t1', 'add to it', {});
+  const commits = commitCount(ws);
+  const now = new Date('2026-12-14T22:30:00.000Z');
+  const report = await appendBrief(ws, 'f1t1', '## A later ruling\n\nAlso this.\n', adder.id, now);
+  const on = now.toISOString().slice(0, 10);
+  const heading = `Added ${on} by session ${adder.id}`;
+  expect(report).toMatchObject({
+    address: 'f1t1',
+    path,
+    replaced: false,
+    appended: { heading, on, session: adder.id },
+  });
+  // The original author and date are what the report carries, as the file does.
+  expect(report.record.session).toBe(author.id);
+
+  const after = readFileSync(join(ws, path), 'utf8');
+  expect(after).toBe(`${before}\n## ${heading}\n\n## A later ruling\n\nAlso this.\n`);
+  expect(commitCount(ws)).toBe(commits + 1);
+  expect(committedNames(ws)).toEqual([path]);
+  expect(lastSubject(ws)).toStartWith('Add to the brief for task f1t1');
+  const stored = await readDocument(ws, briefRecordType(taskDir));
+  expect(stored.data.session).toBe(author.id);
+
+  // A second addition lands after the first; a caller with no recorded session is not named.
+  await appendBrief(ws, 'f1t1', 'And this.\n', undefined, now);
+  expect(readFileSync(join(ws, path), 'utf8')).toBe(`${after}\n## Added ${on}\n\nAnd this.\n`);
+  // A plain replace is unchanged: it rewrites the brief whole, additions included.
+  await recordBrief(ws, 'f1t1', 'Fresh.\n', undefined);
+  expect((await readDocument(ws, briefRecordType(taskDir))).body).toBe('Fresh.\n');
+});
+
+const appendRefusals: readonly { name: string; file?: string; text: string; message: string }[] = [
+  {
+    name: 'a task with no brief, naming the plain form',
+    text: 'more\n',
+    message: 'task f1t1 has no brief to add to — record one: ward task brief f1t1 FILE',
+  },
+  {
+    name: 'an untyped brief, naming the re-record',
+    file: '# Brief — hand-written\n',
+    text: 'more\n',
+    message:
+      "task f1t1's brief is not a typed brief, so nothing is added to it — re-record it whole first: ward task brief f1t1 FILE",
+  },
+  {
+    name: 'an invalid brief',
+    file: '---\ntype: brief\n---\n\nno for, no date\n',
+    text: 'more\n',
+    message: "task f1t1's brief is not a typed brief",
+  },
+  {
+    name: 'an empty file',
+    file: '---\ntype: brief\nfor: f1t1\ncreatedAt: 2026-11-09T00:00:00.000Z\n---\n\nBuild it.\n',
+    text: '\n',
+    message: 'a brief needs a body',
+  },
+];
+for (const { name, file, text, message } of appendRefusals) {
+  test(`--append refuses ${name}, writing nothing`, async () => {
+    const path = join(ws, taskDir, 'brief.md');
+    if (file !== undefined) {
+      writeFileSync(path, file);
+      gitOrThrow(ws, 'add', path);
+      gitOrThrow(ws, 'commit', '-m', 'a brief');
+    }
+    const commits = commitCount(ws);
+    await expect(appendBrief(ws, 'f1t1', text, undefined)).rejects.toThrow(message);
+    expect(commitCount(ws)).toBe(commits);
+    expect(file === undefined ? existsSync(path) : readFileSync(path, 'utf8')).toBe(file ?? false);
+  });
+}
+
+test('the CLI appends from stdin with -, and reports the section in --json', async () => {
+  await recordBrief(ws, 'f1t1', '# The handoff\n', undefined);
+  const piped = Bun.spawnSync(['bun', cliPath, 'task', 'brief', 'f1t1', '-', '--append'], {
+    cwd: ws,
+    stdin: new TextEncoder().encode('From a pipe.\n'),
+    env: cliEnv(),
+    timeout: 30_000,
+  });
+  expect(piped.stderr.toString()).toBe('');
+  expect(piped.exitCode).toBe(0);
+  expect(piped.stdout.toString()).toMatch(/^added 'Added \d{4}-\d{2}-\d{2}' to the brief for f1t1/);
+  expect(readFileSync(join(ws, taskDir, 'brief.md'), 'utf8')).toEndWith('\n\nFrom a pipe.\n');
+
+  const file = join(ws, 'more.md');
+  writeFileSync(file, 'More.\n');
+  const json = await callWard(['task', 'brief', 'f1t1', file, '--append', '--json'], ws);
+  expect([json.stderr, json.exitCode]).toEqual(['', 0]);
+  const doc = taskBriefShape.parse(JSON.parse(json.stdout));
+  expect(doc).toMatchObject({ address: 'f1t1', for: 'f1t1', replaced: false });
+  expect(doc.appended?.heading).toBe(`Added ${doc.appended?.on}`);
+
+  const none = await callWard(['task', 'brief', 'f1t1', file, '--append'], ws);
+  expect(none.exitCode).toBe(0);
+  await openTask(ws, 'other', { floor: 1 });
+  const refused = await callWard(['task', 'brief', 'f1t2', file, '--append'], ws);
+  expect([refused.exitCode, refused.stdout]).toEqual([1, '']);
+  expect(refused.stderr).toContain('record one: ward task brief f1t2 FILE');
 }, 60_000);
 
 // -- task show: where the brief is, and how it reads (design 0057) -----------

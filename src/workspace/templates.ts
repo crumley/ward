@@ -383,7 +383,9 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   record tree, so they are written through \`ward\` like everything else there. Give the words alone:
   Ward dates the note, and refuses a text that opens with a date of its own. Write a task's brief
   with \`ward task brief ADDRESS FILE\` (\`-\` reads stdin), never by hand — it is a record, typed and
-  committed like the rest.
+  committed like the rest. To add to a brief without rewriting it, pass \`--append\`: FILE goes at
+  its end under a heading Ward writes with the day and your session, and what was there stays as it
+  was, its author included.
 - **Hand work to another floor with a hand-off.** \`ward task dispatch SLUG --to FLOOR --brief
   FILE\` opens the task on that floor with its brief and records who sent it, in one commit. Ward
   then types one line, opening \`[ward] hand-off\`, into that floor's attending when its run is

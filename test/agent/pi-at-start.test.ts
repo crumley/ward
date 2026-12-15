@@ -57,26 +57,47 @@ test('a statement already on the branch is not posted again, unless a compaction
 });
 
 test('the command is bounded: its output on exit 0, nothing on a failure, nothing past the bound', async () => {
-  expect(await runBounded('printf "one\\ntwo\\n\\n"', scratch, 2000)).toBe('one\ntwo');
-  expect(await runBounded('echo partial; exit 3', scratch, 2000)).toBe('');
-  expect(await runBounded('no-such-command-for-ward-tests', scratch, 2000)).toBe('');
-  expect(await runBounded('echo to-stderr >&2', scratch, 2000)).toBe('');
-  expect(await runBounded('pwd', scratch, 2000)).toEndWith(scratch.split('/').pop() ?? '');
+  // What a command that ends says does not depend on the bound, so these run
+  // with one that never falls (NO_BOUND): how long a shell takes to start on a
+  // loaded machine cannot turn an answer into the bound's ''. They run side by
+  // side, so the case waits for the slowest start, not the sum of them.
+  const answers = await Promise.all([
+    runBounded('printf "one\\ntwo\\n\\n"', scratch, NO_BOUND),
+    runBounded('echo partial; exit 3', scratch, NO_BOUND),
+    runBounded('no-such-command-for-ward-tests', scratch, NO_BOUND),
+    runBounded('echo to-stderr >&2', scratch, NO_BOUND),
+    runBounded('pwd', scratch, NO_BOUND),
+  ]);
+  expect(answers.slice(0, 4)).toEqual(['one\ntwo', '', '', '']);
+  expect(answers[4]).toEndWith(scratch.split('/').pop() ?? '');
 
   // Past the bound the whole command line is ended, not only its shell. The
   // command runs far longer than the bound (a 30 s sleep against 100 ms), so
   // only the bound can answer it: nothing races it. The inner process is what
   // ending the shell alone would leave running, orphaned, so it must be gone
   // as well. When the bound fell before it started, nothing was left to orphan.
+  // The pid is written aside and renamed into place, so the file is there only
+  // whole: a bound that fell between the redirection's truncate and the echo
+  // left an empty file, read as pid 0, which signals this test's own process
+  // group and so reads as alive forever.
   const inner = join(scratch, 'inner.pid');
-  const waiting = `sh -c 'echo $$ > ${inner}; exec sleep 30' & wait`;
+  const waiting = `sh -c 'echo $$ > ${inner}.part && mv ${inner}.part ${inner}; exec sleep 30' & wait`;
   expect(await runBounded(waiting, scratch, 100)).toBe('');
   if (existsSync(inner)) {
     const pid = Number(readFileSync(inner, 'utf8'));
+    expect(pid).toBeGreaterThan(1);
     await until(() => !alive(pid));
     expect(alive(pid)).toBe(false);
   }
-});
+  // No wall-clock margin decides the outcome; this timeout only ends a case that
+  // hangs, and is generous because a loaded machine starts shells slowly.
+}, 30_000);
+
+/**
+ * A bound that never falls within a test: the largest delay a timer takes
+ * (2^31 - 1 ms, about 24.8 days). One past it, a timer fires at once.
+ */
+const NO_BOUND = 2 ** 31 - 1;
 
 const STANDING = { customType: STATEMENT_TYPE, content: 'standing', display: true };
 
@@ -160,8 +181,13 @@ interface FakePi {
   fire(event: string): unknown;
 }
 
+/**
+ * Wait for `done`, with no deadline of its own: what may take long on a loaded
+ * machine is left to the case's timeout, so a slow start fails as a timeout
+ * rather than as a wrong answer, and a fast one never waits for a margin.
+ */
 async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(10);
+  while (!done()) await Bun.sleep(10);
 }
 
 /** Whether a process is there to signal: reaped and gone is false. */

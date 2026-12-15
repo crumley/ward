@@ -105,7 +105,7 @@ import {
   releaseRepository,
   requireRegistered,
 } from '../workspace/affinity.ts';
-import { recordBrief } from '../workspace/briefs.ts';
+import { appendBrief, recordBrief } from '../workspace/briefs.ts';
 import {
   type CadenceSource,
   parseCadenceChange,
@@ -130,6 +130,7 @@ import {
   DREAM_KEYS,
   type DreamPacket,
   dreamPacket,
+  floorSizeOffRefusal,
   openDream,
   recordDream,
   setDreamCadence,
@@ -354,6 +355,16 @@ let pc: ReturnType<typeof picocolors.createColors> = picocolors;
 function jsonFlag() {
   return option('--json', {
     description: message`Emit the result as JSON on stdout (a stable, documented shape).`,
+  });
+}
+
+/**
+ * `task brief --append` (design/0130-floor-size-and-brief-append/), shared by
+ * both arities as `--unlink` is by `task pr`'s.
+ */
+function briefAppendFlag() {
+  return option('--append', {
+    description: message`Add FILE at the end of the brief as a new section, under a heading with the day and the session adding it; the brief as it stood is kept byte for byte.`,
   });
 }
 
@@ -975,12 +986,12 @@ const dream = command(
         action: constant('dream-cadence'),
         floor: optional(
           option('--floor', floorNumber('any'), {
-            description: message`Show or set this floor's own size, which overrides the workspace's for it; the clock stays the workspace's.`,
+            description: message`Show or set this floor's own size, which raises or lowers the workspace's for it; the clock stays the workspace's.`,
           }),
         ),
         bytes: optional(
           option('--bytes', string({ metavar: 'N|off|default' }), {
-            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so the level below applies (the workspace's for a floor, else Ward's).`,
+            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off for every floor (a floor may raise or lower its size, never turn it off); default drops the setting so the level below applies (the workspace's for a floor, else Ward's).`,
           }),
         ),
         days: optional(
@@ -989,7 +1000,7 @@ const dream = command(
           }),
         ),
         off: option('--off', {
-          description: message`Turn the reminder off: both rules off — with --floor, that floor's size rule.`,
+          description: message`Turn the reminder off: both rules off, for the whole workspace (refused with --floor).`,
         }),
         json: jsonFlag(),
       }),
@@ -1120,17 +1131,19 @@ const task = command(
         object({
           action: constant('task-brief'),
           file: argument(string({ metavar: 'FILE' })),
+          append: briefAppendFlag(),
           json: jsonFlag(),
         }),
         object({
           action: constant('task-brief'),
           code: argument(taskIdentity('ADDRESS')),
           file: argument(string({ metavar: 'FILE' })),
+          append: briefAppendFlag(),
           json: jsonFlag(),
         }),
       ),
       {
-        brief: message`Record a task's brief from FILE (- for stdin), replacing any brief it had.`,
+        brief: message`Record a task's brief from FILE (- for stdin), replacing any brief it had; --append adds FILE as a dated section at its end instead.`,
       },
     ),
     // The hand-off (design/0067-floor-dispatch/): `task open` with a
@@ -1962,11 +1975,15 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         }
         case 'dream-cadence': {
+          // A floor may raise or lower its size, never turn it off
+          // (design/0130-floor-size-and-brief-append/): --off with a floor is
+          // refused whatever stands beside it.
+          if (result.off && result.floor !== undefined) {
+            throw floorSizeOffRefusal(result.floor, '--off');
+          }
           if (result.off && (result.bytes !== undefined || result.days !== undefined)) {
             throw new WardError(
-              result.floor === undefined
-                ? '--off sets both rules off — name it alone, or set --bytes and --days'
-                : "--off sets the floor's size rule off — name it alone, or set --bytes",
+              '--off sets both rules off — name it alone, or set --bytes and --days',
             );
           }
           const bytes = result.off
@@ -1974,12 +1991,11 @@ async function answer(invoked: Invocation): Promise<void> {
             : result.bytes === undefined
               ? undefined
               : parseCadenceChange('--bytes', result.bytes);
-          const days =
-            result.off && result.floor === undefined
-              ? 'off'
-              : result.days === undefined
-                ? undefined
-                : parseCadenceChange('--days', result.days);
+          const days = result.off
+            ? 'off'
+            : result.days === undefined
+              ? undefined
+              : parseCadenceChange('--days', result.days);
           const writes = bytes !== undefined || days !== undefined;
           const root = writes ? await requireMutableWorkspace() : await requireWorkspace();
           const report = await setDreamCadence(
@@ -2010,6 +2026,15 @@ async function answer(invoked: Invocation): Promise<void> {
                 report.floor === undefined
                   ? '\nthe reminder is off: nothing says the notes are due'
                   : `\nthe reminder is off for floor ${report.floor}: nothing says its notes are due`,
+              ),
+            );
+          }
+          if (report.floor !== undefined && report.recorded.bytes === 'off') {
+            console.log(
+              pc.dim(
+                `\nfloor ${report.floor}'s record turns its size off, which a floor may not do: ` +
+                  "it is held to the workspace's size — clear it: " +
+                  `ward dream cadence --floor ${report.floor} --bytes default`,
               ),
             );
           }
@@ -2146,13 +2171,24 @@ async function answer(invoked: Invocation): Promise<void> {
           const target = await resolveTaskTarget(code, 'ward task brief ADDRESS FILE', result.json);
           const text =
             result.file === '-' ? await invocation().readStdin() : await readBriefFile(result.file);
-          const report = await recordBrief(target.root, target.code, text, declaredSession());
+          const report = await (result.append ? appendBrief : recordBrief)(
+            target.root,
+            target.code,
+            text,
+            declaredSession(),
+          );
           if (result.json) {
             printJson(taskBriefJson(report));
             break;
           }
+          const done =
+            report.appended === undefined
+              ? report.replaced
+                ? 'replaced'
+                : 'recorded'
+              : `added '${report.appended.heading}' to`;
           console.log(
-            `${pc.green(report.replaced ? 'replaced' : 'recorded')} the brief for ` +
+            `${pc.green(done)} the brief for ` +
               `${pc.bold(report.address)} ${pc.dim(`(${report.path})`)}`,
           );
           break;

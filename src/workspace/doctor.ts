@@ -75,7 +75,7 @@ import { CADENCE_FORMAT_LEVEL, cadenceClause } from './cadence.ts';
 import { checkoutLabel, resolveCheckout, unboundMessage } from './checkouts.ts';
 import { type CommandKind, unknownPlaceholders } from './commands.ts';
 import { type WaitingFloor, waitedFor, waitingHandOffs } from './dispatch.ts';
-import { type DreamDue, dreamDue } from './dream.ts';
+import { type DreamDue, dreamDue, floorsSizedOff } from './dream.ts';
 import { identityClashes } from './floor-identity.ts';
 import { carriesManifest, floorManifestPaths } from './floor-manifest.ts';
 import { orphanFloorDirs, staleViews, strayOutsideLinks } from './floor-move.ts';
@@ -888,6 +888,7 @@ async function workspaceChecks(
   findings.push(...(await handOffFindings(root)));
   findings.push(...(await reflectionDueFindings(root, now)));
   findings.push(...(await dreamDueFindings(root, now)));
+  findings.push(...(await floorSizeOffFindings(root)));
 
   // The agent configuration, resolved from the record just validated above
   // and the global config already read — never from a second read of either.
@@ -1056,6 +1057,37 @@ async function dreamDueFindings(root: string, now: Date): Promise<Finding[]> {
       check: 'dream due',
       severity: 'warn',
       message: `the notes are due a dream: ${reasons.join('; ')} — read what there is with ward dream packet, then: ${due.command}`,
+    },
+  ];
+}
+
+/**
+ * Floors whose record still turns their dream size off
+ * (design/0130-floor-size-and-brief-append/): a floor may raise or lower its
+ * size but never turn it off, so such a record is read as the workspace's
+ * size. One line for all of them, a warning with the command that clears
+ * each: the record says something Ward no longer does.
+ */
+async function floorSizeOffFindings(root: string): Promise<Finding[]> {
+  let floors: number[];
+  try {
+    floors = await floorsSizedOff(root);
+  } catch {
+    return []; // a record that will not read is its own finding elsewhere
+  }
+  if (floors.length === 0) return [];
+  const named = floors.map((floor) => `floor ${floor}`).join(', ');
+  const clear = floors
+    .map((floor) => `ward dream cadence --floor ${floor} --bytes default`)
+    .join('; ');
+  return [
+    {
+      check: 'dream size',
+      severity: 'warn',
+      message:
+        `${named} ${floors.length === 1 ? 'has its' : 'have their'} dream size recorded as off, ` +
+        "which a floor may no longer do — held to the workspace's size instead; clear it: " +
+        clear,
     },
   ];
 }

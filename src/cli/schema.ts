@@ -1349,7 +1349,9 @@ export type WorktreeCreateShape = z.infer<typeof worktreeCreateShape>;
 
 /**
  * `task brief` (design/0056-worktree-context-bridge/): the brief as recorded
- * — its front matter, where it lives, and whether it replaced one.
+ * — its front matter, where it lives, and whether it replaced one. With
+ * `--append` (0130) the front matter is the brief's own, kept as it was, and
+ * `appended` names the section added.
  */
 export const taskBriefShape = z.strictObject({
   task: z.string(),
@@ -1362,6 +1364,17 @@ export const taskBriefShape = z.strictObject({
   /** The recorded session that wrote it — present exactly when the caller declared one. */
   session: z.string().optional(),
   replaced: z.boolean(),
+  /** The section `--append` added at the end — present exactly when the text was appended (0130). */
+  appended: z
+    .strictObject({
+      /** The heading Ward wrote above the added text. */
+      heading: z.string(),
+      /** The UTC day it was added. */
+      on: z.string(),
+      /** The recorded session that added it — present exactly when the caller declared one. */
+      session: z.string().optional(),
+    })
+    .optional(),
 });
 export type TaskBriefShape = z.infer<typeof taskBriefShape>;
 
