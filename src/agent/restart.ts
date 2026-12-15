@@ -1006,9 +1006,19 @@ export async function assessOpenSessions(
   listings: readonly OpenSessionListing[],
   options: RestartOptions = {},
 ): Promise<RestartRow[]> {
-  const ctx = await contextOf(root, options);
+  // Each in the host its record names (design/0128-rex-host-restart/), one
+  // context per host.
+  const contexts = new Map<HostKind, Context>();
   const rows: RestartRow[] = [];
-  for (const listing of listings) rows.push(rowOf(await assess(ctx, listing)));
+  for (const listing of listings) {
+    const kind = hostedBy(listing.record) ?? KIND;
+    let ctx = contexts.get(kind);
+    if (ctx === undefined) {
+      ctx = await contextOf(root, options, kind);
+      contexts.set(kind, ctx);
+    }
+    rows.push(rowOf(await assess(ctx, listing)));
+  }
   return rows;
 }
 
@@ -1026,12 +1036,12 @@ export async function endIdleRun(
   id: string,
   options: RestartOptions = {},
 ): Promise<void> {
-  const ctx = await contextOf(root, options);
+  const ctx = await contextFor(root, id, options);
   const env = options.env ?? process.env;
   const exitWait = positive(env, 'WARD_RESTART_EXIT_WAIT_MS', EXIT_WAIT_MS);
   const now = await assess(ctx, await requireOpenSession(root, id));
   if (now.step !== 'restart' || now.own === undefined) {
     throw new RestartRefused(now.step, now.detail);
   }
-  await shutdown(ctx.host, now, exitWait, () => {});
+  await shutdown(ctx.host, now, runsOf(ctx, now.record, now.floor), exitWait, () => {});
 }

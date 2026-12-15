@@ -6,8 +6,8 @@
 // 1. FINDING — the open floor (project-scope) sessions whose current task is
 //    the one closing, never the floor's attending.
 // 2. PLANNING — read-only, before anything mutates: how each one's run stands,
-//    by restart's own reading (design/0091, 0102) for a tmux-hosted run and by
-//    the run's own program status for a Rex-hosted one. A run mid-turn, at a
+//    by restart's own reading (designs 0091, 0102, and 0128 for a Rex-hosted
+//    run: its own program status, then its screen). A run mid-turn, at a
 //    question, holding background work, or one Ward cannot read (unless the
 //    operator said `--assume-idle`) refuses the whole close, naming every one.
 // 3. ENDING — under the close's store lock, before its first write: each live,
@@ -17,7 +17,7 @@
 import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
-import type { PlacementHost, SessionHost } from '../host/host.ts';
+import { type HostKind, type PlacementHost, restarting, type SessionHost } from '../host/host.ts';
 import { sessionScopeOf } from '../store/types.ts';
 import { taskAddress } from '../workspace/address.ts';
 import type { FoundTask } from '../workspace/scan.ts';
@@ -31,7 +31,7 @@ import {
   readAllSessions,
   workingTaskOf,
 } from '../workspace/sessions.ts';
-import { hostedBy, hostForKind, liveStateOf } from './host.ts';
+import { hostedBy, hostForKind } from './host.ts';
 import { isAttending } from './placement.ts';
 import { assessOpenSessions, endIdleRun, RestartRefused, type RestartRow } from './restart.ts';
 import { resumeRunOf } from './run.ts';
@@ -131,7 +131,7 @@ export async function planWorking(
     if (assumeIdle) close(listing, ending, `${why}; idle on your word`, true);
     else refuse(listing, why, true);
   };
-  const tmuxRuns: OpenSessionListing[] = [];
+  const hostedRuns: OpenSessionListing[] = [];
   for (const listing of listings) {
     const { record } = listing;
     const mine =
@@ -165,51 +165,35 @@ export async function planWorking(
       );
       continue;
     }
-    if (kind === 'tmux') {
-      tmuxRuns.push(listing);
-      continue;
-    }
-    const live = await liveStateOf(root, listing, env, options.host);
-    if (live === undefined || live.state === 'exited' || live.state === 'gone') {
-      close(listing, 'none', `not running in ${kind}`);
-      continue;
-    }
-    if (live.state === 'unknown') {
-      refuse(listing, `could not tell whether it is running in ${kind} (${live.reason})`, false);
-      continue;
-    }
-    const program = live.program;
-    if (
-      program?.outcome === 'reported' &&
-      (program.state === 'working' || program.state === 'blocked')
-    ) {
-      refuse(listing, `it reports itself ${program.state}`, false);
-      continue;
-    }
-    unreadable(
-      listing,
-      'window',
-      `this build cannot read a draft or background work in a ${kind} run`,
-    );
+    hostedRuns.push(listing);
   }
-  if (tmuxRuns.length > 0) {
-    const host = hostForKind('tmux', options.host, env);
-    if (!host.check().usable) {
-      // No server here: nothing Ward placed can be running on this machine.
-      for (const listing of tmuxRuns) close(listing, 'none', 'no tmux here, so not running');
-    } else {
-      const rows = await assessOpenSessions(root, tmuxRuns, {
-        host: host as SessionHost,
-        env,
-        assumeIdle,
-      });
-      for (const [index, row] of rows.entries()) {
-        const listing = tmuxRuns[index] as OpenSessionListing;
-        settle(listing, row);
-      }
+  // Every hosted run by restart's own reading, in the host its record names
+  // (design/0128-rex-host-restart/): its own report where the host keeps one,
+  // its screen, and — as its exit line is typed — a draft.
+  const usable = new Map<string, boolean>();
+  const readable: OpenSessionListing[] = [];
+  for (const listing of hostedRuns) {
+    const kind = hostedBy(listing.record) as HostKind;
+    if (!usable.has(kind)) usable.set(kind, hostForKind(kind, options.host, env).check().usable);
+    // No server here: nothing Ward placed there can be running on this machine.
+    if (usable.get(kind) === true) readable.push(listing);
+    else close(listing, 'none', `no ${kind} here, so not running`);
+  }
+  if (readable.length > 0) {
+    const rows = await assessOpenSessions(root, readable, {
+      ...(options.host === undefined ? {} : { host: options.host as SessionHost }),
+      env,
+      assumeIdle,
+    });
+    for (const [index, row] of rows.entries()) {
+      settle(readable[index] as OpenSessionListing, row);
     }
   }
   return { closing, refused };
+
+  function callerWindow(kind: HostKind): string | undefined {
+    return restarting(hostForKind(kind, options.host, env))?.callerWindow(env);
+  }
 
   function settle(listing: OpenSessionListing, row: RestartRow): void {
     switch (row.step) {
@@ -231,6 +215,29 @@ export async function planWorking(
         unreadable(listing, 'none', row.detail);
         return;
       case 'unsupported': {
+        // A run the host brought back by itself after its own restart is not
+        // the run Ward placed, and a restart leaves it (design/0125): so does
+        // the close, whatever the operator says.
+        if (row.live.restored !== undefined) {
+          refuse(
+            listing,
+            `${row.live.kind} brought this run back by itself after its server restarted, and Ward does not end such a run — end it in its window, then close the task again`,
+            false,
+          );
+          return;
+        }
+        // The caller stands in its window (a host with no helper says so here).
+        if (
+          callerWindow(row.live.kind) !== undefined &&
+          callerWindow(row.live.kind) === row.live.window
+        ) {
+          refuse(
+            listing,
+            'this close is running in its window, so its run is in the middle of a turn — close the task from another window',
+            false,
+          );
+          return;
+        }
         const adapter = adapterForHandle(listing.record.handle);
         const name = adapter?.name ?? `handle '${listing.record.handle ?? ''}'`;
         if (adapter?.exitLine === undefined || adapter.inputLine === undefined) {
@@ -249,7 +256,9 @@ export async function planWorking(
         );
         return;
       case 'busy':
-        refuse(listing, 'in the middle of a turn', false);
+        // Restart's own clause ("in the middle of a turn", "it reports itself
+        // working"), without the advice it adds for a restart.
+        refuse(listing, row.detail.split(' — ')[0] ?? 'in the middle of a turn', false);
         return;
       case 'no-prompt':
         refuse(listing, 'its screen shows a question or a dialog waiting on its human', false);

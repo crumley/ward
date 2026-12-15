@@ -303,36 +303,52 @@ test('a task’s own sessions close as before, with no busy check; only floor on
   expect(closedWithTask((await findSession(ws, own.id)).record)).toBeUndefined();
 });
 
-// -- Rex: the run's own word ----------------------------------------------------------
+// -- Rex: restart's Rex reading (design/0128-rex-host-restart/) ---------------------
 
-test.each<[string, ProgramState, boolean, string | undefined]>([
-  ['reports itself working: refused', { outcome: 'reported', state: 'working' }, true, 'working'],
+test.each<[string, ProgramState, Partial<FoundWindow>, boolean, string | undefined]>([
   [
-    'reports itself idle: refused, a draft unseen',
-    { outcome: 'reported', state: 'idle' },
-    false,
-    'cannot read a draft or background work in a rex run',
+    'reports itself working: refused, the word does not pass it',
+    { outcome: 'reported', state: 'working' },
+    {},
+    true,
+    'it reports itself working',
   ],
   [
-    'reports itself idle, on the operator’s word: closed',
+    'reports itself idle: its exit line typed, its window ended, no word needed',
     { outcome: 'reported', state: 'idle' },
-    true,
+    {},
+    false,
     undefined,
   ],
-])('a Rex-hosted run that %s', async (_, program, assumeIdle, refused) => {
+  [
+    'was brought back by Rex after its server restarted: refused, the word does not pass it',
+    { outcome: 'reported', state: 'idle' },
+    { restored: 'run' },
+    true,
+    'brought this run back by itself',
+  ],
+])('a Rex-hosted run that %s', async (_, program, window, assumeIdle, refused) => {
   const { task, working } = await floorWorking('rex');
-  const base = fakeHost({ windows: [own(working, 1)] });
+  const base = fakeHost({
+    windows: [{ ...own(working), ...window }],
+    screens: { [working.id]: screenOf('idle') },
+    onTyped: 'exit',
+  });
   const rex = { ...base, kind: 'rex', programState: () => program } as unknown as PlacementHost;
 
   const closing = closeTask(ws, task, 'abandoned', { host: rex, assumeIdle });
 
   if (refused !== undefined) {
     await expect(closing).rejects.toThrow(refused);
+    await expect(closing).rejects.not.toThrow('--assume-idle');
+    expect(base.typed).toEqual([]);
     expect(base.closed).toEqual([]);
     return;
   }
   await closing;
+  expect(base.typed.map((t) => t.text)).toEqual(['/exit ']);
   expect(base.closed).toEqual(['@1']);
+  expect((await findSession(ws, working.id)).record.state).toBe('closed');
 });
 
 // -- picking the conversation up ----------------------------------------------------

@@ -45,16 +45,19 @@ each session it closed, the one command that picks its conversation up again.
     closed as before, record only, with no idle check.
   - **The reading**, made under the close's store lock before its first write, for every such
     session at once:
-    - A tmux-hosted run is read by restart's own assessment (`assessOpenSessions` in
-      `src/agent/restart.ts`, the function a restart uses, called for several listings): live and
-      idle closes it; mid-turn, a question or dialog on its screen, background work on its screen,
-      the caller standing in its window, and a host that cannot answer refuse. A run whose harness
-      this build cannot read or end (a pi run, an unknown harness) refuses unless `--assume-idle`. A
-      run with no window, or a dead one, closes with no refusal. A run whose harness wrote no
-      history closes with its window ended (nothing to resume, and nothing a close would lose).
-    - A Rex-hosted run is read by its own program status (OSC 7501, through `liveStateOf`):
-      `working` or `blocked` refuses; any other state refuses unless `--assume-idle`, because this
-      build reads no draft or background work in a Rex run. Exited or gone closes.
+    - A hosted run, in tmux or in Rex, is read by restart's own assessment (`assessOpenSessions` in
+      `src/agent/restart.ts`, the function a restart uses, called for several listings, each in the
+      host its record names, [0128](../0128-rex-host-restart/README.md)): the run's own program
+      status where the host keeps one, else its screen. Live and idle closes it; mid-turn, a
+      question or dialog on its screen, background work on its screen, the caller standing in its
+      window, and a host that cannot answer refuse. A run whose harness this build cannot read or
+      end (a pi run, an unknown harness) refuses unless `--assume-idle`. A run with no window, or a
+      dead one, closes with no refusal. A run whose harness wrote no history closes with its window
+      ended (nothing to resume, and nothing a close would lose).
+    - A Rex run that reports itself `working` or `blocked` refuses, with or without the word; one
+      that reports itself idle closes with no word, as a tmux run read idle does. A run Rex brought
+      back by itself after its server restarted is refused, with or without the word, as a restart
+      refuses it ([0125](../0125-rex-host-real-workspace/README.md)): it is not the run Ward placed.
     - A run in the foreground, or recorded on another machine, refuses unless `--assume-idle`: Ward
       can neither read it nor end it. With the word, the record alone is closed.
     - A close asked from inside a working session's own run (its declared session, or its harness
@@ -100,10 +103,10 @@ each session it closed, the one command that picks its conversation up again.
     (`ward session resume ID` runs it again, and the refusal says so), and two floor sessions
     working one task with a draft appearing between the reading and the typing is rare. Starting the
     first run again in place is what a restart's relaunch does, and can be added if it is not.
-  - **A draft and background work in a Rex run.** Safe to defer because a Rex run that is idle is
-    refused unless the operator has looked, so nothing is cut off unread; the Rex restart reading
-    (pull request 229's slice) is what would let the close read them, and the close takes it up by
-    calling the same assessment.
+  - **Background work in a Rex run that reports itself idle.** Restart's reading takes the run's own
+    idle report without reading its screen, so background work shows only if the exit line raises
+    the harness's question, which is then cancelled and refuses the close. Safe to defer because
+    that is the reading a Rex restart already stands on, and the close changes with it.
   - **Closing from inside the working session.** A floor session that closes its own task is
     refused, and is told to close from another window. Safe to defer because nothing is lost by the
     refusal; handing the close to a helper that waits for the turn to end, as an inside restart
@@ -115,16 +118,22 @@ each session it closed, the one command that picks its conversation up again.
      with nothing typed and the record as found, or closed with the exit line typed, the window
      ended after the commit, the `closed` event naming the task and the resume command reported; the
      attending never closed; several at once refused naming every one; a late draft refused naming
-     the run already ended; the caller's own run refused; a Rex run by its program status; the
-     pick-up's successor, its one commit, its refusals; the `--json` shape.
+     the run already ended; the caller's own run refused; a Rex run by restart's Rex reading
+     (working, idle, brought back by Rex); the pick-up's successor, its one commit, its refusals;
+     the `--json` shape.
   2. `bun test test/host/tmux-restart-live.test.ts -t "task close"` (the pinned tmux first on PATH):
      on a real tmux with a stand-in harness, a busy working session refuses the close; once idle the
      close ends it by its exit line and leaves the attending's window alone; the printed
      `ward session resume ID` opens a successor in floor 1's host resuming the same run. A draft
      refuses the close and is still on the line after.
-  3. `bun test test/cli/session-task.test.ts`: a recorded (foreground) floor session working the
+  3. `bun test --preload ./test/live-tier.ts test/cli/rex-restart-live.test.ts` (needs `rex`;
+     skipped in CI): on a private Rex server with a stand-in reporting OSC 7501, a floor session
+     reporting itself working refuses the close; once idle the close ends it by its exit line with
+     no `--assume-idle`, and `ward session resume ID` resumes the same conversation in a successor;
+     a draft refuses the close and stays on its line.
+  4. `bun test test/cli/session-task.test.ts`: a recorded (foreground) floor session working the
      task refuses the close until `--assume-idle`, then is closed with the task named.
-  4. `mise run check` exits 0.
+  5. `mise run check` exits 0.
 
 ## Design
 
@@ -140,9 +149,9 @@ each session it closed, the one command that picks its conversation up again.
     added to `src/agent/restart.ts` beside the functions they call, and a `background` row now
     carries the work it names (`work`), so the close can say it without restart's own advice.
     Considered: a shared reading module both verbs call. Attractive as the cleaner boundary; it lost
-    because the reading is being extended to Rex in a parallel change, and moving it now would
-    conflict with that change for no behaviour gained. Cost: the close's messages are composed from
-    restart's steps rather than its sentences.
+    because the export already gives the close every host restart reads, Rex included, for no
+    movement of code. Cost: the close's messages are composed from restart's steps rather than its
+    sentences.
   - **A pick-up is a successor, as a move.** Considered: reopening the closed record, which breaks
     _closed stays closed_; printing the harness's own resume line, which leaves the resumed run with
     no session; and printing a two-step `session open --handle` then `session resume`, which leaves
