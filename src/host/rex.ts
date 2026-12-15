@@ -69,6 +69,7 @@ import type {
   TypeRequest,
   TypeResult,
 } from './host.ts';
+import { spokenProgram } from './spoken-program.ts';
 import { squash, TYPEABLE } from './tmux.ts';
 
 type Env = Record<string, string | undefined>;
@@ -715,12 +716,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
     }
     if (run.binding.instanceId !== who.instance) {
-      return {
-        outcome: 'withheld',
-        reason:
-          `block ${block} has been through a restart of the Rex server since Ward placed the ` +
-          'run, so what it holds is not that run',
-      };
+      return { outcome: 'withheld', reason: restoredRefusal(block, recorded, 'type') };
     }
     const read = blockProcess(block);
     if (read.outcome !== 'read') return read;
@@ -779,10 +775,52 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     return { seen, waited };
   };
 
+  /**
+   * Why a block that has been through a restart of the server is left alone —
+   * neither closed nor typed into: what it holds now, read and said
+   * truthfully (the run Rex brought back, a shell Rex put there, or another
+   * program). Adopting the one and closing the other are design 0121's step 7.
+   */
+  const restoredRefusal = (
+    window: string,
+    recorded: RecordedRuns | undefined,
+    act: 'close' | 'type' = 'close',
+  ): string => {
+    const block = `block ${window}`;
+    const since = `${block} has been through a restart of the Rex server since Ward placed it`;
+    const endIt = ' (ward doctor names the command that ends it)';
+    const typing = act === 'type' ? ' — Ward types nothing into it' : undefined;
+    const read = blockProcess(window);
+    if (read.outcome !== 'read') {
+      const why = read.outcome === 'absent' ? 'Rex no longer holds it' : read.reason;
+      const left = typing ?? ' — Ward leaves it standing';
+      return `${since}, and what it holds now could not be read (${why})${left}`;
+    }
+    switch (holding(read.process, recorded)) {
+      case 'run':
+        return (
+          `${since}, and Rex brought this session's conversation back in it by itself; Ward has ` +
+          'not adopted that run' +
+          (typing ?? ', so it leaves it running rather than end the conversation')
+        );
+      case 'shell':
+        return (
+          `${since}, and holds a shell Rex started where the run was, not the run` +
+          (typing ??
+            `; Ward does not yet end a window Rex restored, so it leaves it standing${endIt}`)
+        );
+      case 'foreign':
+        return (
+          `${since}, and another program runs in it now, not the run` +
+          (typing ?? ` — ending it would end that${endIt}`)
+        );
+    }
+  };
+
   /** The command a human runs to end one window of this server. */
   const closeCommand = (rexSession: string, window: string): string =>
     [
-      program,
+      spokenProgram('rex', program, env),
       ...(server === undefined ? [] : ['-S', server]),
       ...closeWindowArgv(rexSession, window),
     ]
@@ -927,13 +965,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
       }
       if (run.binding.instanceId !== who.instance) {
-        return {
-          outcome: 'refused',
-          reason:
-            `block ${window} has been through a restart of the Rex server since Ward placed the ` +
-            'run, so what it holds now is what Rex brought back, not that run — ending it would ' +
-            'end that',
-        };
+        return { outcome: 'refused', reason: restoredRefusal(window, recorded) };
       }
       const where = blockPlace(window);
       if (where.outcome === 'unknown') return { outcome: 'unknown', reason: where.reason };

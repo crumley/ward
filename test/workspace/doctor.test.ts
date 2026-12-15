@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Finding, runDoctor } from '../../src/workspace/doctor.ts';
+import { probeProcessTable, readProcessTable } from '../../src/workspace/occupants.ts';
 import {
   applyGitTestEnv,
   callWardEnv,
@@ -171,6 +172,54 @@ test('standing project — absent (the pre-0018 shape): info carrying the update
     message: expect.stringContaining('ward workspace upgrade'),
   });
   expect(report.healthy).toBe(true); // report-only: absence is a bridge, not a failure
+});
+
+// -- processes (design/0127-doctor-and-wording-followups/) ------------------
+// A close checks for processes standing in a worktree it removes, and says at
+// each close when it cannot. Doctor says it once: ok naming how the table is
+// read, or warn with the very reason a close would print — never an error.
+
+test('processes — a machine that lists its processes reads ok, naming how', async () => {
+  const probe = probeProcessTable(process.env);
+  expect(probe).toHaveProperty('read');
+  const report = await runDoctor(scratch);
+  const found = report.machine.filter((f) => f.check === 'processes');
+  expect(found).toEqual([
+    {
+      check: 'processes',
+      severity: 'ok',
+      message: expect.stringContaining('read' in probe ? probe.read : '?'),
+    },
+  ]);
+});
+
+test('processes — one that cannot is warned once, with the reason a close would give', async () => {
+  const saved = { lsof: process.env.WARD_LSOF, proc: process.env.WARD_PROC_ROOT };
+  process.env.WARD_LSOF = join(scratch, 'no-lsof');
+  process.env.WARD_PROC_ROOT = join(scratch, 'no-proc');
+  try {
+    const table = readProcessTable(process.env);
+    const reason = 'unavailable' in table ? table.unavailable : '';
+    expect(reason).not.toBe('');
+    expect(probeProcessTable(process.env)).toEqual({ unavailable: reason });
+    const report = await runDoctor(scratch);
+    expect(report.machine.filter((f) => f.check === 'processes')).toEqual([
+      {
+        check: 'processes',
+        severity: 'warn',
+        message: expect.stringContaining(`cannot list its processes (${reason})`),
+      },
+    ]);
+    expect(report.healthy).toBe(true);
+  } finally {
+    for (const [key, value] of [
+      ['WARD_LSOF', saved.lsof],
+      ['WARD_PROC_ROOT', saved.proc],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 // -- setup ----------------------------------------------------------------

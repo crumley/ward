@@ -88,6 +88,7 @@ import {
   LEGACY_WORKTREES_DIR,
   LEGACY_WORKTREES_IGNORE,
 } from './layout.ts';
+import { probeProcessTable } from './occupants.ts';
 import { findStandingProject, GROUND_FLOOR, readProjects } from './projects.ts';
 import { dueClause, type ReflectionDue, reflectionsDue } from './reflection.ts';
 import { listRepositoryNames, remoteKey } from './repos.ts';
@@ -265,6 +266,7 @@ async function machineChecks(
   findings.push(await qmdFinding());
 
   findings.push(pickerFinding());
+  findings.push(processTableFinding());
   findings.push(...(await shellFindings()));
   findings.push(globalConfigFinding(config));
   findings.push(await workspaceRegistryFinding());
@@ -358,6 +360,36 @@ function pickerFinding(): Finding {
           '(without it, wrcd/wwcd list the candidates and ask you to name one)',
       }
     : { check, severity: 'ok', message: 'fzf available — the shell layer can pick interactively' };
+}
+
+/**
+ * Whether this machine can list its processes
+ * (design/0127-doctor-and-wording-followups/). A task close checks that no
+ * process stands in a worktree it removes (design/0126-close-refuses-running-process/),
+ * and where the table cannot be read it proceeds unchecked and says so at
+ * every close. Doctor says it once, with the reason, so the degraded gate is
+ * known before a close meets it (§20). `warn`, never `error`: closes still
+ * work, without that one check.
+ */
+export function processTableFinding(env: NodeJS.ProcessEnv = process.env): Finding {
+  const check = 'processes';
+  const probe = probeProcessTable(env);
+  return 'unavailable' in probe
+    ? {
+        check,
+        severity: 'warn',
+        message:
+          `this machine cannot list its processes (${probe.unavailable}) — ward task close ` +
+          'cannot check for a process running in a worktree it removes, and proceeds unchecked, ' +
+          'saying so at each close',
+      }
+    : {
+        check,
+        severity: 'ok',
+        message:
+          `processes listed ${probe.read} — ward task close checks for a process running in a ` +
+          'worktree before it removes it',
+      };
 }
 
 /**
