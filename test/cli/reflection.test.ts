@@ -428,6 +428,136 @@ test('deliveries: named and checked at record, added on revision, kept on re-rec
   });
 });
 
+// -- deliveries after the merge (0133) ----------------------------------------
+
+test('after the merge: a delivery is added to the landed reflection on the main line, add-only, and refused where it has no place', async () => {
+  await floorWithHistory();
+  writeFileSync(join(scratch, 'summary.md'), 'Carry the gate rule out.\n');
+  const summary = join(scratch, 'summary.md');
+  const refusedHere = async (argv: string[], says: string): Promise<void> => {
+    const head = gitOrThrow(ws, 'rev-parse', 'HEAD').stdout;
+    const refused = await callWard([...argv, '--json'], ws);
+    expect([argv.join(' '), refused.stdout, refused.exitCode]).toEqual([argv.join(' '), '', 1]);
+    expect(refused.stderr).toContain(says);
+    expect(gitOrThrow(ws, 'rev-parse', 'HEAD').stdout).toBe(head);
+    expect(gitOrThrow(ws, 'status', '--porcelain').stdout).toBe('');
+  };
+
+  // No reflection has landed on the floor: there is nothing to add to.
+  await refusedHere(
+    ['reflection', 'record', '1', '--delivers', 'f1t3'],
+    'floor 1 has no merged reflection to add a delivery to',
+  );
+  // Open and not merged: the deliveries belong on its branch, with the
+  // first recording, which the existing form makes.
+  expect((await callWard(['reflection', 'open', '1'], ws)).exitCode).toBe(0);
+  await refusedHere(
+    ['reflection', 'record', '1', '--delivers', 'f1t3'],
+    "floor 1's reflection is open and not yet merged, so its deliveries are named on its branch",
+  );
+  expect(existsSync(join(ws, COPY, RECORD))).toBe(false);
+  expect(
+    (await callWard(['reflection', 'record', '1', summary, '--delivers', 'f1t3'], ws)).exitCode,
+  ).toBe(0);
+  expect((await callWard(['workspace', 'merge', BRANCH], ws)).exitCode).toBe(0);
+
+  // Merged, its task not yet closed: a lesson became a task afterwards.
+  await openTask(ws, 'gate-rule', { floor: 1 });
+  const landed = async () => await readDocument(ws, reflectionRecordType('projects/1-demo', 1));
+  const before = await landed();
+  const copyHead = gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout;
+  const mainHead = gitOrThrow(ws, 'rev-parse', 'HEAD').stdout.trim();
+  const added = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', '--delivers', 'f1t4', '--json']),
+  );
+  expect(added).toMatchObject({
+    outcome: 'delivered',
+    landed: true,
+    number: 1,
+    task: 'f0t1',
+    branch: workspaceMainLine(ws),
+    path: RECORD,
+    changed: [],
+    remaining: [],
+  });
+  expect(added.alreadyNamed).toBeUndefined();
+  expect(added.deliveries.map((delivery) => [delivery.address, delivery.state])).toEqual([
+    ['f1t3', 'active'],
+    ['f1t4', 'active'],
+  ]);
+  // One journal commit on the main line, changing the deliveries alone.
+  expect(gitOrThrow(ws, 'rev-parse', 'HEAD~1').stdout.trim()).toBe(mainHead);
+  expect(added.commit).toBe(gitOrThrow(ws, 'rev-parse', '--short', 'HEAD').stdout.trim());
+  expect(gitOrThrow(ws, 'log', '-1', '--format=%s').stdout).toStartWith(
+    'Name a delivery of reflection 1 of floor 1 (ward ',
+  );
+  expect(gitOrThrow(ws, 'diff', '--name-only', 'HEAD~1', 'HEAD').stdout.trim()).toBe(RECORD);
+  expect(gitOrThrow(ws, 'status', '--porcelain').stdout).toBe('');
+  expect(await landed()).toEqual({
+    ...before,
+    data: {
+      ...before.data,
+      deliveries: [
+        { task: 'projects/1-demo/tasks/t3-still-open' },
+        { task: 'projects/1-demo/tasks/t4-gate-rule' },
+      ],
+    },
+  });
+  // The branch is left as it was, and the task still closes on it.
+  expect(gitOrThrow(join(ws, COPY), 'rev-parse', 'HEAD').stdout).toBe(copyHead);
+  expect((await callWard(['task', 'close', 'f0t1'], ws)).exitCode).toBe(0);
+
+  // Closed too: naming only tasks already listed adds nothing, and says so.
+  const head = gitOrThrow(ws, 'rev-parse', 'HEAD').stdout;
+  const idle = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', '--delivers', 'f1t4', '--delivers', 'f1t3', '--json']),
+  );
+  expect([idle.outcome, idle.alreadyNamed]).toEqual(['unchanged', ['f1t4', 'f1t3']]);
+  expect(gitOrThrow(ws, 'rev-parse', 'HEAD').stdout).toBe(head);
+  const plain = await callWard(['reflection', 'record', '1', '--delivers', 'f1t3'], ws);
+  expect([plain.stderr, plain.exitCode]).toEqual(['', 0]);
+  expect(plain.stdout).toContain('unchanged reflection 1 of floor 1');
+  expect(plain.stdout).toContain('already named, nothing added for: f1t3');
+
+  // A repeat beside a new task: the new one goes on the end, nothing moves.
+  await openTask(ws, 'test-isolation', { floor: 1 });
+  const mixed = await callWard(
+    ['reflection', 'record', '1', '--delivers', 'f1t3', '--delivers', 'f1t5'],
+    ws,
+  );
+  expect([mixed.stderr, mixed.exitCode]).toEqual(['', 0]);
+  expect(mixed.stdout).toContain('delivered — added to landed reflection 1 of floor 1');
+  expect(mixed.stdout).toContain('already named, nothing added for: f1t3');
+  expect((await landed()).data.deliveries?.map((delivery) => delivery.task)).toEqual([
+    'projects/1-demo/tasks/t3-still-open',
+    'projects/1-demo/tasks/t4-gate-rule',
+    'projects/1-demo/tasks/t5-test-isolation',
+  ]);
+  await refusedHere(['reflection', 'record', '1', '--delivers', 'f1t9'], 'no task at f1t9');
+  expect((await packet()).since?.deliveries.map((delivery) => delivery.address)).toEqual([
+    'f1t3',
+    'f1t4',
+    'f1t5',
+  ]);
+
+  // The next reflection open and recorded on its branch: the existing form
+  // applies there, and the landed record is left alone.
+  await closeTask(ws, 'f1t4', 'delivered');
+  const second = reflectionOpenShape.parse(await json(['reflection', 'open', '1', '--json']));
+  expect((await callWard(['reflection', 'record', '1', summary], ws)).exitCode).toBe(0);
+  const settled = await landed();
+  const revised = reflectionRecordShape.parse(
+    await json(['reflection', 'record', '1', '--delivers', 'f1t5', '--json']),
+  );
+  expect([revised.outcome, revised.number, revised.landed]).toEqual(['revised', 2, undefined]);
+  expect(await landed()).toEqual(settled);
+  expect(
+    (
+      await readDocument(join(ws, second.path), reflectionRecordType('projects/1-demo', 2))
+    ).data.deliveries?.map((delivery) => delivery.task),
+  ).toEqual(['projects/1-demo/tasks/t5-test-isolation']);
+});
+
 // -- deliveries on another floor (0116) ---------------------------------------
 
 test("a ground-floor reflection delivers to another floor's tasks, and its record follows them through rename, renumber and move", async () => {

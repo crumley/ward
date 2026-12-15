@@ -548,8 +548,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '7e2616a2a7495ffba512d565f5b40afb96428a00163b583519af3273eb370b15',
         era: 'design 0130 (task brief --append)',
       },
-      // Current since design 0132: a floor host in Rex — attach brings the
-      // run's tab to the front in the Rex app, observe prints its screen.
+      // design 0132 — a floor host in Rex: attach brings the run's tab to the
+      // front in the Rex app, observe prints its screen.
+      {
+        sha256: 'c3008793ed03ce1c6cbe2a5c75da4403426f2286304d044ecab3b19f3e5ea2ea',
+        era: 'design 0132 (a floor host in Rex)',
+      },
+      // Current since design 0133: a task opened after a reflection merged
+      // is added to it with ward reflection record FLOOR --delivers ADDRESS.
     ],
   },
 ];

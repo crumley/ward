@@ -174,6 +174,7 @@ import {
   type ReflectionDue,
   type ReflectionHint,
   type ReflectionPacket,
+  type ReflectionRecordReport,
   recordReflection,
   reflectionHint,
   reflectionPacket,
@@ -897,13 +898,13 @@ const reflection = command(
         file: optional(argument(string({ metavar: 'FILE' }))),
         delivers: multiple(
           option('--delivers', taskIdentity('ADDRESS'), {
-            description: message`A task on the reflected floor that carries one of its lessons into a repository; repeat for each. Added to what this reflection already names.`,
+            description: message`A task, on any floor, that carries one of the reflection's lessons into a repository; repeat for each. Added to what the reflection already names: with no FILE and the reflection merged, to the floor's latest landed reflection, on the main line.`,
           }),
         ),
         json: jsonFlag(),
       }),
       {
-        brief: message`Record a floor's reflection from the summary in FILE (- for stdin) and commit it, with the notes changes, on its branch; with no FILE, commit a revision of the notes under the record as written.`,
+        brief: message`Record a floor's reflection from the summary in FILE (- for stdin) and commit it, with the notes changes, on its branch; with no FILE, commit a revision of the notes under the record as written, or, once it has merged, add --delivers tasks to it.`,
       },
     ),
     // The cadence (design/0113-reflection-due/): when a floor is due a
@@ -1936,6 +1937,10 @@ async function answer(invoked: Invocation): Promise<void> {
             printJson(reflectionRecordJson(report));
             break;
           }
+          if (report.landed === true) {
+            renderLandedDelivery(report);
+            break;
+          }
           console.log(
             `${pc.green(report.outcome)} reflection ${report.number} of floor ` +
               `${pc.bold(String(report.floor))} — ${report.slug} ` +
@@ -1951,6 +1956,7 @@ async function answer(invoked: Invocation): Promise<void> {
               (report.changed.length === 0
                 ? '\n  proposes no change to the notes'
                 : `\n  proposes changes to ${report.changed.join(', ')}`) +
+              alreadyNamedLine(report.alreadyNamed) +
               report.deliveries
                 .map((delivery) => `\n  delivers ${renderDelivery(delivery)}`)
                 .join(''),
@@ -4073,6 +4079,28 @@ async function readSummaryFile(path: string): Promise<string> {
     throw new WardError(`no file at '${path}' — pass the summary as a file, or - for stdin`);
   }
   return file.text();
+}
+
+/**
+ * A delivery added to a landed reflection (design/0133-reflection-delivers-after-merge/):
+ * the record on the main line, and its deliveries as they stand now.
+ */
+function renderLandedDelivery(report: ReflectionRecordReport): void {
+  console.log(
+    (report.outcome === 'unchanged'
+      ? `${pc.yellow('unchanged')} reflection ${report.number} of floor `
+      : `${pc.green('delivered')} — added to landed reflection ${report.number} of floor `) +
+      `${pc.bold(String(report.floor))} — ${report.slug} ` +
+      pc.dim(`(${report.path}, commit ${report.commit} on ${report.branch})`) +
+      alreadyNamedLine(report.alreadyNamed) +
+      report.deliveries.map((delivery) => `\n  delivers ${renderDelivery(delivery)}`).join(''),
+  );
+}
+
+/** The tasks a recording named that the record already listed: said, never added twice. */
+function alreadyNamedLine(addresses: readonly string[] | undefined): string {
+  if (addresses === undefined || addresses.length === 0) return '';
+  return `\n  already named, nothing added for: ${addresses.join(', ')}`;
 }
 
 function renderReflectionActs(acts: readonly ReflectionAct[]): void {
