@@ -130,6 +130,7 @@ import {
   DREAM_KEYS,
   type DreamPacket,
   dreamPacket,
+  floorSizeOffRefusal,
   openDream,
   recordDream,
   setDreamCadence,
@@ -975,12 +976,12 @@ const dream = command(
         action: constant('dream-cadence'),
         floor: optional(
           option('--floor', floorNumber('any'), {
-            description: message`Show or set this floor's own size, which overrides the workspace's for it; the clock stays the workspace's.`,
+            description: message`Show or set this floor's own size, which raises or lowers the workspace's for it; the clock stays the workspace's.`,
           }),
         ),
         bytes: optional(
           option('--bytes', string({ metavar: 'N|off|default' }), {
-            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so the level below applies (the workspace's for a floor, else Ward's).`,
+            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off for every floor (a floor may raise or lower its size, never turn it off); default drops the setting so the level below applies (the workspace's for a floor, else Ward's).`,
           }),
         ),
         days: optional(
@@ -989,7 +990,7 @@ const dream = command(
           }),
         ),
         off: option('--off', {
-          description: message`Turn the reminder off: both rules off — with --floor, that floor's size rule.`,
+          description: message`Turn the reminder off: both rules off, for the whole workspace (refused with --floor).`,
         }),
         json: jsonFlag(),
       }),
@@ -1962,11 +1963,15 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         }
         case 'dream-cadence': {
+          // A floor may raise or lower its size, never turn it off
+          // (design/0130-floor-size-and-brief-append/): --off with a floor is
+          // refused whatever stands beside it.
+          if (result.off && result.floor !== undefined) {
+            throw floorSizeOffRefusal(result.floor, '--off');
+          }
           if (result.off && (result.bytes !== undefined || result.days !== undefined)) {
             throw new WardError(
-              result.floor === undefined
-                ? '--off sets both rules off — name it alone, or set --bytes and --days'
-                : "--off sets the floor's size rule off — name it alone, or set --bytes",
+              '--off sets both rules off — name it alone, or set --bytes and --days',
             );
           }
           const bytes = result.off
@@ -1974,12 +1979,11 @@ async function answer(invoked: Invocation): Promise<void> {
             : result.bytes === undefined
               ? undefined
               : parseCadenceChange('--bytes', result.bytes);
-          const days =
-            result.off && result.floor === undefined
-              ? 'off'
-              : result.days === undefined
-                ? undefined
-                : parseCadenceChange('--days', result.days);
+          const days = result.off
+            ? 'off'
+            : result.days === undefined
+              ? undefined
+              : parseCadenceChange('--days', result.days);
           const writes = bytes !== undefined || days !== undefined;
           const root = writes ? await requireMutableWorkspace() : await requireWorkspace();
           const report = await setDreamCadence(
@@ -2010,6 +2014,15 @@ async function answer(invoked: Invocation): Promise<void> {
                 report.floor === undefined
                   ? '\nthe reminder is off: nothing says the notes are due'
                   : `\nthe reminder is off for floor ${report.floor}: nothing says its notes are due`,
+              ),
+            );
+          }
+          if (report.floor !== undefined && report.recorded.bytes === 'off') {
+            console.log(
+              pc.dim(
+                `\nfloor ${report.floor}'s record turns its size off, which a floor may not do: ` +
+                  "it is held to the workspace's size — clear it: " +
+                  `ward dream cadence --floor ${report.floor} --bytes default`,
               ),
             );
           }
