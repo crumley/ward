@@ -76,11 +76,16 @@ test('the command is bounded: its output on exit 0, nothing on a failure, nothin
   // only the bound can answer it: nothing races it. The inner process is what
   // ending the shell alone would leave running, orphaned, so it must be gone
   // as well. When the bound fell before it started, nothing was left to orphan.
+  // The pid is written aside and renamed into place, so the file is there only
+  // whole: a bound that fell between the redirection's truncate and the echo
+  // left an empty file, read as pid 0, which signals this test's own process
+  // group and so reads as alive forever.
   const inner = join(scratch, 'inner.pid');
-  const waiting = `sh -c 'echo $$ > ${inner}; exec sleep 30' & wait`;
+  const waiting = `sh -c 'echo $$ > ${inner}.part && mv ${inner}.part ${inner}; exec sleep 30' & wait`;
   expect(await runBounded(waiting, scratch, 100)).toBe('');
   if (existsSync(inner)) {
     const pid = Number(readFileSync(inner, 'utf8'));
+    expect(pid).toBeGreaterThan(1);
     await until(() => !alive(pid));
     expect(alive(pid)).toBe(false);
   }
