@@ -28,7 +28,7 @@ race from its past-the-bound half; this entry removes the wall clock from the an
 - [`intent/01-concepts/04-reflection-and-evolution.md`](../../intent/01-concepts/04-reflection-and-evolution.md)
   — _Dream_, the bullet _The size is each floor's; the clock is the workspace's_: a floor's size is
   a workspace default it may raise or lower, and the refusal is what keeps it from being turned off.
-  Built on that bullet as amended to say "never turn off", with its reason.
+  The bullet says a floor may raise or lower its size but never turn it off, and gives the reason.
 - [`intent/01-concepts/00-domain-model.md`](../../intent/01-concepts/00-domain-model.md) — _Briefs_:
   a brief carries who created it and why. An addition no longer overwrites that, and it carries its
   own day and session.
