@@ -19,10 +19,9 @@ whoever added it and leaves no mark of which text came later, which loses exactl
 brief type exists to carry. This entry adds an appending form that keeps the brief as it stood.
 
 The third change is a test. The bounded-command case in `test/agent/pi-at-start.test.ts` gave each
-answering command 2 s, and under several concurrent gates the first shell took longer than that to
-start, so a correct answer came back as the bound's empty string.
-[#210](https://github.com/crumley/ward/pull/210) had already removed the race from its
-past-the-bound half; this entry removes the wall clock from the answering half.
+answering command 2 s, and under several concurrent gates the first command's answer came back as
+the bound's empty string. [#210](https://github.com/crumley/ward/pull/210) had already removed the
+race from its past-the-bound half; this entry removes the wall clock from the answering half.
 
 ## Serves intent
 
@@ -79,6 +78,13 @@ past-the-bound half; this entry removes the wall clock from the answering half.
     through a fake pi still run the command under `AT_START_TIMEOUT_MS`. Safe to defer because that
     bound is the shipped behaviour under test, it is 2.5 times the old 2 s, and no failure of those
     cases has been seen; making it injectable changes the extension's interface for a test.
+  - **A child exit the test runtime never reports.** Looped beside full gates, the case still timed
+    out in a few runs in a hundred: one answering command's child was gone from the process table,
+    yet Bun's `node:child_process` had delivered neither its `exit` nor its stdout's end, so no
+    bound-free wait can finish. The extension runs under pi's Node, not Bun, and there its own bound
+    answers such a loss with nothing shown. Safe to defer because it is a defect of the test runtime
+    rather than of the command or the bound, and it now fails as a timeout naming the case rather
+    than as a wrong answer; retrying a lost child in the test would hide it.
 - **Acceptance:**
   1. `bun test test/cli/dream-floor-size.test.ts`: every spelling of a floor's off is refused with
      the record unchanged; the workspace's off still works; a floor recorded off is held to the
@@ -127,6 +133,11 @@ past-the-bound half; this entry removes the wall clock from the answering half.
     command that ends says, which no bound decides, so they pass the largest delay a timer takes
     (2^31 - 1 ms; one past it fires at once). The case's 30 s timeout is not a margin on the answer:
     it only ends a hang, and a slow machine then fails as a timeout, never as a wrong answer.
+  - **The inner pid is written whole.** The past-the-bound half read the inner process's pid from a
+    file the inner shell writes. A bound that fell between the redirection's truncate and the `echo`
+    left the file empty, read as pid 0, and signalling pid 0 reaches the test's own process group,
+    so the process read as alive forever. The shell now writes the pid aside and renames it into
+    place, and the case asserts the pid it read is a real one.
 - **Layout:** the floor-size rule lives in `src/workspace/dream.ts` beside the resolution it changes
   (`resolveDreamCadence`, `floorSizeOffRefusal`, `floorsSizedOff`), and doctor only asks it.
   `appendBrief` sits beside `recordBrief` in `src/workspace/briefs.ts`, sharing `briefBody` and
