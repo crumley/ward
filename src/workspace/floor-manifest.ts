@@ -109,8 +109,14 @@ export const FLOOR_AGENTS_MD_HISTORY: readonly DefaultVersion[] = [
     sha256: '3cc4f0f4cbe475c41cc54b430a2e6be20cdc2d7d995f2926f0c30ca8860ca703',
     era: 'design 0116 (cross-floor deliveries)',
   },
-  // Current since the merge rule was relaxed: a reflection or dream lands when
-  // it is merged, by the human or on their explicit direction.
+  // The merge rule relaxed: a reflection or dream lands when it is merged, by
+  // the human or on their explicit direction.
+  {
+    sha256: '70b81b1257e39be285857a979ff134a10eb174930aba93f7cd3dc6dd8df572a3',
+    era: 'merge on explicit direction',
+  },
+  // Current since design 0120: a bullet's date is when its words were last
+  // written.
 ];
 
 /**

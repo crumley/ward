@@ -17,8 +17,15 @@
 // it can never be read as a clean bill.
 import pkg from '../../package.json' with { type: 'json' };
 import { runIdentityVars } from '../harness/index.ts';
-import type { InventoryGroup, InventoryWindow, SessionHost } from '../host/host.ts';
-import type { HostedKind, SessionRecord } from '../store/types.ts';
+import {
+  type FullHostKind,
+  type InventoryGroup,
+  type InventoryWindow,
+  remedy,
+  type SessionHost,
+} from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
+import type { SessionRecord } from '../store/types.ts';
 import type { Finding } from '../workspace/doctor.ts';
 import { readProjects, renumberedFloors } from '../workspace/projects.ts';
 import { type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
@@ -48,10 +55,19 @@ export async function hostFindings(
   env: Env = process.env,
   given?: SessionHost,
 ): Promise<Finding[]> {
-  const kind: HostedKind = 'tmux';
+  // The host doctor takes inventory of: the one whole-workspace passes use.
+  const kind: FullHostKind = DEFAULT_DETACHED_KIND;
   const host = given ?? hostOf(kind, env);
   const check = host.check();
   const wanted = configured.provenance !== 'absent' && configured.value === kind;
+  // A machine that places its runs in another host (design/0125-rex-host-real-workspace/)
+  // still reads tmux here: runs placed under tmux before, and the sweeps.
+  const elsewhere =
+    configured.provenance !== 'absent' &&
+    configured.value !== kind &&
+    configured.value !== 'foreground'
+      ? configured.value
+      : undefined;
   if (!check.usable) {
     return [
       {
@@ -60,8 +76,11 @@ export async function hostFindings(
         message: wanted
           ? `${kind} is not usable (${check.reason}) — agent.host is ${kind}, so every launch ` +
             'runs in the foreground instead and ends with its terminal; install tmux 3.2 or later'
-          : `${kind} is not usable (${check.reason}) — sessions run in the foreground; ` +
-            '--detach needs tmux 3.2 or later',
+          : elsewhere !== undefined
+            ? `${kind} is not usable (${check.reason}) — this machine places runs in ` +
+              `${elsewhere} (agent.host), so nothing new needs ${kind}`
+            : `${kind} is not usable (${check.reason}) — sessions run in the foreground; ` +
+              '--detach needs tmux 3.2 or later',
       },
     ];
   }
@@ -69,7 +88,12 @@ export async function hostFindings(
     {
       check: CAPABILITY,
       severity: 'ok',
-      message: `${check.version} — detached hosting available (ward session open --detach)`,
+      message:
+        elsewhere === undefined
+          ? `${check.version} — detached hosting available (ward session open --detach)`
+          : `${check.version} — this machine places new runs in ${elsewhere} (agent.host); ` +
+            `${kind} still holds the runs placed in it, and the restart and resume sweeps ` +
+            `read ${kind} alone`,
     },
   ];
   findings.push(...environmentFindings(host));
@@ -96,15 +120,15 @@ function environmentFindings(host: SessionHost): Finding[] {
   const identity = new Set(runIdentityVars());
   const carried = inherited.names.filter((name) => identity.has(name));
   if (carried.length === 0) return [];
-  const remedy = carried.map((name) => host.forgetEnvCommand(name)).join('; ');
+  const forget = carried.map((name) => remedy(host, 'forgetEnvCommand', name)).join('; ');
   return [
     {
       check: ENVIRONMENT,
       severity: 'warn',
       message:
-        `the tmux server's global environment carries ${carried.join(', ')} — it was started ` +
+        `the ${host.kind} server's global environment carries ${carried.join(', ')} — it was started ` +
         "from inside an agent's run, and every hosted run inherits that run's identity. " +
-        `Remove them (running windows keep theirs): ${remedy}`,
+        `Remove them (running windows keep theirs): ${forget}`,
     },
   ];
 }
@@ -118,7 +142,7 @@ function inventoryFindings(
   host: SessionHost,
   workspace: string,
   sessions: readonly OpenSessionListing[],
-  kind: HostedKind,
+  kind: FullHostKind,
   renumbered: ReadonlyMap<number, number>,
 ): Finding[] {
   const inventory = host.inventory();
@@ -244,7 +268,7 @@ function inventoryFindings(
           `session ${record.id}'s window ${window.window} is also linked into ` +
           `${beyond.join(', ')} (an older Ward linked the coordinator into every floor host) — ` +
           'the links go when its run ends; to take them out now: ' +
-          beyond.map((name) => host.unlinkCommand(window.window, name)).join('; '),
+          beyond.map((name) => remedy(host, 'unlinkCommand', window.window, name)).join('; '),
       });
     }
   }
@@ -325,7 +349,7 @@ function hostShapeFindings(
       message:
         `floor ${floor} has ${hosts.length} hosts (${sorted.map((g) => g.name).join(', ')}) — ` +
         `new windows go to the oldest, ${oldest?.name}. Move what matters there, then end ` +
-        `the others: ${rest.map((g) => host.endGroupCommand(g.name)).join('; ')}`,
+        `the others: ${rest.map((g) => remedy(host, 'endGroupCommand', g.name)).join('; ')}`,
     });
   }
   // A host left holding only links to windows that live in another host — an
@@ -345,7 +369,7 @@ function hostShapeFindings(
         message:
           `${group.name} holds nothing of floor ${floor}'s own — only links to windows that ` +
           'live in another host, so tmux keeps it. If you are done with it, ' +
-          `${host.endGroupCommand(group.name)} only unlinks them`,
+          `${remedy(host, 'endGroupCommand', group.name)} only unlinks them`,
       });
     }
   }
@@ -356,7 +380,7 @@ function hostShapeFindings(
       severity: 'info',
       message:
         `${group.name} is a leftover view with no client — ending it only unlinks what it ` +
-        `shows: ${host.endGroupCommand(group.name)}`,
+        `shows: ${remedy(host, 'endGroupCommand', group.name)}`,
     });
   }
   const foreign = groups.filter(
@@ -406,7 +430,7 @@ function hostShapeFindings(
  * and `wsa N` opens one — the remedy is right only because no session there
  * could be the attending. Per machine, as an attending is.
  */
-function attendingFindings(sessions: readonly OpenSessionListing[], kind: HostedKind): Finding[] {
+function attendingFindings(sessions: readonly OpenSessionListing[], kind: FullHostKind): Finding[] {
   const lacking = new Map<number, string[]>();
   for (const listing of sessions) {
     const { record } = listing;
@@ -434,7 +458,7 @@ function attendingFindings(sessions: readonly OpenSessionListing[], kind: Hosted
 function unexplained(
   record: SessionRecord | undefined,
   window: InventoryWindow,
-  kind: HostedKind,
+  kind: FullHostKind,
 ): string | undefined {
   if (record === undefined) return 'no record of that session here';
   if (record.state !== 'open') return 'its session is closed';

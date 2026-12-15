@@ -14,12 +14,29 @@ import pkg from '../../package.json' with { type: 'json' };
 import { WardError } from '../errors.ts';
 import { clearRestartNotice } from '../global/restart-notice.ts';
 import { harnessCommand } from '../harness/adapter.ts';
-import { withoutRunIdentity } from '../harness/index.ts';
-import type { CloseResult, FoundWindow, SessionHost } from '../host/host.ts';
-import { hostFor } from '../host/index.ts';
-import type { HostedKind, SessionEvent, SessionRecord } from '../store/types.ts';
+import { adapterForHandle, withoutRunIdentity } from '../harness/index.ts';
+import {
+  type CloseResult,
+  type FoundWindow,
+  type FullHostKind,
+  fullHost,
+  type HostKind,
+  type PlacementHost,
+  type ProgramState,
+  type RecordedRuns,
+  type Restored,
+  type SessionHost,
+} from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND, hostFor } from '../host/index.ts';
+import { readFormat } from '../store/format.ts';
+import type { RexBinding, SessionEvent, SessionRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
-import { closeSession, type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
+import {
+  closeSession,
+  keepBinding,
+  type OpenSessionListing,
+  readAllSessions,
+} from '../workspace/sessions.ts';
 import { readNaming, refreshNames } from './naming.ts';
 import { isAttending, placementFloor } from './placement.ts';
 import type { AgentHost, Resolved } from './settings.ts';
@@ -34,8 +51,48 @@ type Env = Record<string, string | undefined>;
  * private sockets onto every hosted run that follows (found by the premise
  * check, design/0031-detached-session-hosting/ build log).
  */
-export function hostOf(kind: HostedKind, env: Env = process.env): SessionHost {
+export function hostOf(kind: FullHostKind, env?: Env): SessionHost;
+export function hostOf(kind: HostKind, env?: Env): PlacementHost;
+export function hostOf(kind: HostKind, env: Env = process.env): PlacementHost {
   return hostFor(kind, withoutRunIdentity(env));
+}
+
+/**
+ * The host to ask about a run of `kind`: the one a caller handed in when it
+ * is that kind, else the kind's own. A caller holding the tmux host for a
+ * whole pass (a floor move) must never look for a Rex-placed run in tmux.
+ */
+export function hostForKind(
+  kind: HostKind,
+  given: PlacementHost | undefined,
+  env: Env = process.env,
+): PlacementHost {
+  return given !== undefined && given.kind === kind ? given : hostOf(kind, env);
+}
+
+/**
+ * The format level at which a launch event may name Rex and keep its binding
+ * (design/0124-rex-host-in-the-record/). Below it nothing is placed in Rex:
+ * the record could not say where the run went, and an older Ward sharing the
+ * workspace could not read it if it did.
+ */
+export const REX_FORMAT_LEVEL = 10;
+
+/**
+ * Why a workspace cannot hold a run of `kind` yet, or undefined when it can:
+ * Rex needs the workspace at {@link REX_FORMAT_LEVEL}, with the upgrade as the
+ * remedy. Asked before anything is recorded or placed.
+ */
+export function unrecordable(root: string, kind: HostKind): string | undefined {
+  if (kind !== 'rex') return undefined;
+  const recorded = readFormat(root);
+  const level = recorded.state === 'level' ? recorded.level : Number.POSITIVE_INFINITY;
+  if (level >= REX_FORMAT_LEVEL) return undefined;
+  return (
+    `a run hosted in rex is named in the session's record, which needs workspace format ` +
+    `${REX_FORMAT_LEVEL}, and this workspace is at format ${level} — raise it with: ` +
+    'ward workspace upgrade'
+  );
 }
 
 /** The two ways a caller states where a run goes, beside the configuration. */
@@ -44,7 +101,7 @@ export type HostFlag = 'detach' | 'foreground';
 /** What a launch will be hosted by: the foreground, or a detached host made ready. */
 export type HostChoice =
   | { readonly kind: 'foreground'; readonly notice?: string }
-  | { readonly kind: HostedKind; readonly host: SessionHost; readonly workspace: string };
+  | { readonly kind: HostKind; readonly host: PlacementHost; readonly workspace: string };
 
 /**
  * Select the host for one launch (design/0031-detached-session-hosting/,
@@ -62,14 +119,14 @@ export async function chooseHost(
   flag: HostFlag | undefined,
   configured: Resolved<AgentHost>,
   env: Env = process.env,
-  given?: SessionHost,
+  given?: PlacementHost,
 ): Promise<HostChoice> {
   if (flag === 'foreground') return { kind: 'foreground' };
   const wanted = configured.provenance === 'absent' ? 'foreground' : configured.value;
   if (flag === undefined && wanted === 'foreground') return { kind: 'foreground' };
-  const kind: HostedKind = wanted === 'foreground' ? 'tmux' : wanted;
+  const kind: HostKind = wanted === 'foreground' ? DEFAULT_DETACHED_KIND : wanted;
   const host = given ?? hostOf(kind, env);
-  const problem = await unready(root, host);
+  const problem = unrecordable(root, kind) ?? (await unready(root, host));
   if (problem === undefined) return { kind, host, workspace: await workspaceId(root) };
   if (flag === 'detach') {
     throw new WardError(
@@ -85,7 +142,7 @@ export async function chooseHost(
   };
 }
 
-async function unready(root: string, host: SessionHost): Promise<string | undefined> {
+async function unready(root: string, host: PlacementHost): Promise<string | undefined> {
   const check = host.check();
   if (!check.usable) return check.reason;
   try {
@@ -108,9 +165,41 @@ export function latestLaunch(record: SessionRecord): SessionEvent | undefined {
     .find((event) => event.event === 'opened' || event.event === 'resumed');
 }
 
-/** The host the latest launch was placed in — undefined when it ran in the foreground. */
-export function hostedBy(record: SessionRecord): HostedKind | undefined {
+/**
+ * The host the latest launch was placed in — undefined when it ran in the
+ * foreground. The launch event says so, for every host
+ * (design/0124-rex-host-in-the-record/): a launch the first Rex slice placed
+ * (design/0118-rex-host-first-slice/), which named its host only in one
+ * machine's Ward state, reads as a foreground run.
+ */
+export function hostedBy(record: SessionRecord): HostKind | undefined {
   return latestLaunch(record)?.host;
+}
+
+/**
+ * What the record says of a session's runs, for a host whose windows carry no
+ * tags (design/0124-rex-host-in-the-record/): every launch that kept a binding,
+ * by its epoch, on this workspace's group for the session's placement floor.
+ */
+export function recordedRuns(
+  record: SessionRecord,
+  workspace: string,
+  floor: number,
+): RecordedRuns {
+  const runs: { epoch: string; binding: RexBinding }[] = [];
+  for (const event of record.events ?? []) {
+    if ((event.event === 'opened' || event.event === 'resumed') && event.binding !== undefined) {
+      runs.push({ epoch: event.at, binding: event.binding });
+    }
+  }
+  const handle = record.handle;
+  const conversation =
+    handle === undefined ? null : (adapterForHandle(handle)?.nativeId(handle) ?? null);
+  return {
+    group: { workspace, floor },
+    runs,
+    ...(runs.length === 0 || conversation === null ? {} : { conversation }),
+  };
 }
 
 // -- placement -----------------------------------------------------------------
@@ -120,8 +209,17 @@ export interface PlacedRun {
   readonly group: string;
   readonly window: string;
   readonly createdGroup: boolean;
-  /** The command a human runs to join the floor's host. */
-  readonly join: string;
+  /** The command a human runs to join the floor's host — absent where no command joins it. */
+  readonly join?: string;
+  /** Where a human finds the run when no command joins it (design/0118-rex-host-first-slice/). */
+  readonly watch?: string;
+  /**
+   * The session as it stands once placed: its launch event completed with the
+   * host's binding where the host tags nothing (design/0124-rex-host-in-the-record/),
+   * else the listing the placement was handed. Absent only where a caller
+   * reports a run it did not place.
+   */
+  readonly listing?: OpenSessionListing;
 }
 
 export interface RunToPlace {
@@ -137,7 +235,7 @@ export interface RunToPlace {
  */
 export async function placeLaunch(
   root: string,
-  choice: Extract<HostChoice, { host: SessionHost }>,
+  choice: Extract<HostChoice, { host: PlacementHost }>,
   launched: OpenSessionListing,
   run: RunToPlace,
   env: Env = process.env,
@@ -150,7 +248,8 @@ export async function placeLaunch(
   // an older name is renamed before the window lands in it, so the join
   // command reported below names the host as it is now called.
   const naming = await readNaming(root, all);
-  await refreshNames(root, choice.host, choice.workspace, choice.kind, naming);
+  const full = fullHost(choice.host);
+  if (full !== undefined) await refreshNames(root, full, choice.workspace, full.kind, naming);
   const placement = choice.host.place({
     group: { workspace: choice.workspace, floor },
     naming: naming.group(floor),
@@ -164,13 +263,31 @@ export async function placeLaunch(
     // (design/0089-floor-attending/); every other window goes after the last.
     ...(isAttending(launched.record, all) ? { first: true } : {}),
   });
+  // A host whose windows carry no tags hands back what the record must keep
+  // to find the run again: the launch event is completed with it here, still
+  // under the lock that recorded the launch.
+  const listing =
+    placement.binding === undefined
+      ? launched
+      : await keepBinding(root, launched, placement.binding);
   return {
     floor,
     group: placement.group,
     window: placement.window,
     createdGroup: placement.createdGroup,
-    join: choice.host.joinCommand(placement.group),
+    ...joinOf(choice.host, placement.group),
+    listing,
   };
+}
+
+/** How a human reaches a group: the command that joins it, or where to look. */
+export function joinOf(
+  host: PlacementHost,
+  group: string,
+): { readonly join?: string; readonly watch?: string } {
+  if (host.joinCommand !== undefined) return { join: host.joinCommand(group) };
+  if (host.whereToWatch !== undefined) return { watch: host.whereToWatch(group) };
+  return {};
 }
 
 // -- the live half, read -------------------------------------------------------
@@ -184,7 +301,7 @@ export async function placeLaunch(
  * host that was ended under the run — a reboot, a `kill-window`.
  */
 export interface LiveState {
-  readonly kind: HostedKind;
+  readonly kind: HostKind;
   readonly state: 'live' | 'exited' | 'gone' | 'unknown';
   /** The placement floor, derived from the records. */
   readonly floor: number;
@@ -200,6 +317,20 @@ export interface LiveState {
   readonly reason?: string;
   /** Windows wearing this session's tag that are NOT its own (another epoch or workspace). */
   readonly strangers: readonly string[];
+  /**
+   * What a live run says of itself (design/0118-rex-host-first-slice/) —
+   * present only from a host that keeps such a report, and only while the run
+   * is live; a report the host kept but that is not the run's own word reads
+   * `unreported`, with why.
+   */
+  readonly program?: ProgramState;
+  /**
+   * What the run's window holds after its host restarted under it
+   * (design/0125-rex-host-real-workspace/): the run the host brought back
+   * reads `live`, a shell the host put there or anything else reads `gone` —
+   * reported, never acted on.
+   */
+  readonly restored?: Restored;
 }
 
 /**
@@ -209,10 +340,10 @@ export interface LiveState {
  */
 export function classify(
   record: SessionRecord,
-  answer: ReturnType<SessionHost['find']>,
+  answer: ReturnType<PlacementHost['find']>,
   workspace: string,
   floor: number,
-  kind: HostedKind,
+  kind: HostKind,
 ): { live: LiveState; own?: FoundWindow } {
   if (answer.outcome === 'unknown') {
     return { live: { kind, state: 'unknown', floor, reason: answer.reason, strangers: [] } };
@@ -239,16 +370,18 @@ export function classify(
     own.groups.find(
       (group) => group.stamp?.workspace === workspace && group.stamp.floor === floor,
     ) ?? own.groups.find((group) => group.stamp?.workspace === workspace);
+  const stands = own.restored === 'shell' || own.restored === 'foreign' ? 'gone' : undefined;
   return {
     own,
     live: {
       kind,
-      state: own.dead ? 'exited' : 'live',
+      state: stands ?? (own.dead ? 'exited' : 'live'),
       floor,
       ...(home === undefined ? {} : { group: home.name }),
       window: own.window,
       ...(own.exitStatus === undefined ? {} : { exitStatus: own.exitStatus }),
       ...(own.exitSignal === undefined ? {} : { exitSignal: own.exitSignal }),
+      ...(own.restored === undefined ? {} : { restored: own.restored }),
       strangers,
     },
   };
@@ -263,7 +396,7 @@ export async function liveStateOf(
   root: string,
   listing: OpenSessionListing,
   env: Env = process.env,
-  host?: SessionHost,
+  host?: PlacementHost,
 ): Promise<LiveState | undefined> {
   const kind = hostedBy(listing.record);
   if (kind === undefined || listing.record.state !== 'open') return undefined;
@@ -275,8 +408,20 @@ export async function liveStateOf(
     const reason = error instanceof Error ? error.message : String(error);
     return { kind, state: 'unknown', floor, reason, strangers: [] };
   }
-  const using = host ?? hostOf(kind, env);
-  return classify(listing.record, using.find(listing.record.id), workspace, floor, kind).live;
+  const using = hostForKind(kind, host, env);
+  const runs = recordedRuns(listing.record, workspace, floor);
+  const { live } = classify(
+    listing.record,
+    using.find(listing.record.id, runs),
+    workspace,
+    floor,
+    kind,
+  );
+  // The run's own word, where the host keeps it: asked only of a live run.
+  if (live.state !== 'live' || live.window === undefined || using.programState === undefined) {
+    return live;
+  }
+  return { ...live, program: using.programState(live.window, listing.record.id, runs) };
 }
 
 /** "exited 3" / "killed by SIGKILL" — how a kept, dead pane's run ended, for a human. */
@@ -319,18 +464,25 @@ export async function guardResume(
   root: string,
   open: OpenSessionListing,
   env: Env = process.env,
-  host?: SessionHost,
+  host?: PlacementHost,
 ): Promise<ResumeGate> {
   const nothing: ResumeGate = { clearDead: () => {} };
   const kind = hostedBy(open.record);
   if (kind === undefined) return nothing;
-  const using = host ?? hostOf(kind, env);
+  const using = hostForKind(kind, host, env);
   // No usable host here means no server Ward could have placed into is
   // reachable from this machine: there is nothing live to collide with.
   if (!using.check().usable) return nothing;
   const floor = placementFloor(open, await readAllSessions(root));
   const workspace = await workspaceId(root);
-  const { live, own } = classify(open.record, using.find(open.record.id), workspace, floor, kind);
+  const runs = recordedRuns(open.record, workspace, floor);
+  const { live, own } = classify(
+    open.record,
+    using.find(open.record.id, runs),
+    workspace,
+    floor,
+    kind,
+  );
   const id = open.record.id;
   switch (live.state) {
     case 'unknown':
@@ -341,14 +493,13 @@ export async function guardResume(
     case 'live':
       throw new WardError(
         `session ${id} is still running in ${kind} host ${live.group ?? '?'} ` +
-          `(window ${live.window ?? '?'}) — join it instead of resuming: ` +
-          using.joinCommand(live.group ?? ''),
+          `(window ${live.window ?? '?'}) — ${joinClause(using, live.group ?? '')}`,
       );
     case 'exited':
       return {
         cause: `previous run ${describeExit(live)}`,
         clearDead: () => {
-          if (own !== undefined) using.close(own.window, id);
+          if (own !== undefined) using.close(own.window, id, runs);
         },
       };
     case 'gone':
@@ -356,10 +507,17 @@ export async function guardResume(
   }
 }
 
+/** "join it instead of resuming: CMD", or where to watch it where no command joins. */
+function joinClause(host: PlacementHost, group: string): string {
+  const { join, watch } = joinOf(host, group);
+  if (join !== undefined) return `join it instead of resuming: ${join}`;
+  return `it is not resumed over a live run${watch === undefined ? '' : `; watch it ${watch}`}`;
+}
+
 // -- close's teardown ----------------------------------------------------------
 
 export interface Teardown {
-  readonly kind: HostedKind;
+  readonly kind: HostKind;
   readonly outcome: 'closed' | 'absent' | 'refused' | 'unknown';
   readonly window?: string;
   readonly detail: string;
@@ -375,11 +533,11 @@ export async function teardownSession(
   root: string,
   closed: OpenSessionListing,
   env: Env = process.env,
-  host?: SessionHost,
+  host?: PlacementHost,
 ): Promise<Teardown | undefined> {
   const kind = hostedBy(closed.record);
   if (kind === undefined) return undefined;
-  const using = host ?? hostOf(kind, env);
+  const using = hostForKind(kind, host, env);
   const check = using.check();
   if (!check.usable) {
     return {
@@ -396,9 +554,10 @@ export async function teardownSession(
     return { kind, outcome: 'unknown', detail: reason };
   }
   const floor = placementFloor(closed, await readAllSessions(root));
+  const runs = recordedRuns(closed.record, workspace, floor);
   const { live, own } = classify(
     closed.record,
-    using.find(closed.record.id),
+    using.find(closed.record.id, runs),
     workspace,
     floor,
     kind,
@@ -413,7 +572,7 @@ export async function teardownSession(
   if (own === undefined) {
     return { kind, outcome: 'absent', detail: `no window was running${strangers}` };
   }
-  const result: CloseResult = using.close(own.window, closed.record.id);
+  const result: CloseResult = using.close(own.window, closed.record.id, runs);
   const detail =
     result.outcome === 'closed'
       ? `ended window ${own.window}${strangers}`

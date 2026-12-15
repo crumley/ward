@@ -39,6 +39,7 @@ import { describeScope, readAllSessions, readOpenSessions } from '../workspace/s
 import { resolveWorkspaceMainLine } from '../workspace/steward.ts';
 import { invocation } from './invocation.ts';
 import { jsonVerbShapes } from './schema.ts';
+import { type TaskArg, taskArg, taskArgText } from './task-args.ts';
 
 /** One completion candidate: the word the shell inserts, plus the cue beside it. */
 interface Candidate {
@@ -118,8 +119,8 @@ function inWorkspace(
  * description: the human recognizes `f3t6` by what it is for, which is the
  * whole point of the cue (§8, human audience).
  */
-export function taskIdentity(metavar: 'ADDRESS' | 'TASK'): ValueParser<'async', string> {
-  return suggesting(
+export function taskIdentity(metavar: 'ADDRESS' | 'TASK'): ValueParser<'async', TaskArg> {
+  const suggester = suggesting(
     metavar,
     inWorkspace(async (root) => {
       const everyone = await readTasks(root);
@@ -133,6 +134,20 @@ export function taskIdentity(metavar: 'ADDRESS' | 'TASK'): ValueParser<'async', 
         }));
     }),
   );
+  // What it accepts is the string's, unchanged; a bare room is only MARKED
+  // (design/0123-bare-rooms-and-replacing-unresumable/), for the check after parsing
+  // that refuses it to a declared agent (src/cli/task-args.ts).
+  return {
+    mode: 'async',
+    metavar: suggester.metavar,
+    placeholder: suggester.placeholder,
+    parse: async (input) => {
+      const parsed = await suggester.parse(input);
+      return parsed.success ? { success: true, value: taskArg(parsed.value) } : parsed;
+    },
+    format: (value) => taskArgText(value),
+    ...(suggester.suggest === undefined ? {} : { suggest: suggester.suggest }),
+  };
 }
 
 /**

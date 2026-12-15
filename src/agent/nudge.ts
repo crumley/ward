@@ -18,11 +18,11 @@
 
 import { readMachine } from '../global/machine.ts';
 import { adapterForHandle } from '../harness/index.ts';
-import type { SessionHost } from '../host/host.ts';
+import { fullHost, type SessionHost } from '../host/host.ts';
 import type { DispatchRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import { type OpenSessionListing, readAllSessions } from '../workspace/sessions.ts';
-import { classify, describeExit, hostedBy, hostOf } from './host.ts';
+import { classify, describeExit, hostedBy, hostForKind } from './host.ts';
 import { attendingOf, placementFloor } from './placement.ts';
 
 type Env = Record<string, string | undefined>;
@@ -178,7 +178,16 @@ async function nudgeOne(
       detail: `Ward does not type notices into its harness (${adapter.name})`,
     };
   }
-  const host = given ?? hostOf(kind, env);
+  // Typing is the full host's: a run in a host that cannot type into it is
+  // said to be unreachable by what that host lacks
+  // (design/0122-rex-host-seam-narrowed/), never typed at.
+  const host = fullHost(hostForKind(kind, given, env));
+  if (host === undefined) {
+    return {
+      outcome: 'unreachable',
+      detail: `its run is in ${kind}, which Ward does not type into in this build`,
+    };
+  }
   const check = host.check();
   if (!check.usable) return { outcome: 'unreachable', detail: `no ${kind} here (${check.reason})` };
   const workspace = await workspaceId(root);

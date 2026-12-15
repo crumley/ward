@@ -63,6 +63,17 @@ where they are:
   pi adapter or its extension, or `ward search`. qmd-real aims every call at a scratch index and
   never at qmd's default one, and its cases carry a long timeout, because real qmd under a loaded
   machine outruns Bun's default 5 s.
+- **Three live files need a real Rex**, and skip themselves where `rex` is not installed (CI):
+  [`host/rex-conformance-live.test.ts`](host/rex-conformance-live.test.ts), which proves the
+  committed Rex transcripts that [`host/rex-scripted.test.ts`](host/rex-scripted.test.ts) plays back
+  in the fast tier; [`cli/rex-session-live.test.ts`](cli/rex-session-live.test.ts), the hosted
+  session through the CLI (design [0118](../design/0118-rex-host-first-slice/README.md); doctor and
+  a server restart since [0125](../design/0125-rex-host-real-workspace/README.md)); and
+  [`cli/rex-restart-live.test.ts`](cli/rex-restart-live.test.ts), `ward session restart` on a
+  Rex-hosted run (design [0128](../design/0128-rex-host-restart/README.md)). Each starts a private
+  server of its own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's:
+  run them when you touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the
+  conversation changes on purpose.
 
 ## Probing a real harness
 
@@ -79,12 +90,28 @@ tmux server (design entries [0091](../design/0091-session-restart/README.md) and
 - **Capture fixture screens from a neutral directory** (such as `/tmp/probe/work`), and search them
   for your user name before committing. The banner prints the working directory, and this repository
   is public.
+- **A trial workspace run by hand** redirects every global Ward reads: `WARD_CONFIG_DIR` and
+  `WARD_STATE_DIR`, `WARD_TMUX_SOCKET` (and `WARD_REX_SERVER` on a machine with Rex), and the
+  `CLAUDE_CONFIG_DIR` its harness is given, or status reads that history as gone. Leave one out and
+  the trial reads the real registry, or places windows on the real tmux or Rex server.
+- **A private Rex server by hand** follows [`host/private-rex.ts`](host/private-rex.ts): start it
+  under `env -i` with a short `HOME`, socket and state directory in one `mktemp -d` under `/tmp`
+  (the server's environment reaches every terminal, and a long socket path fails), quote the
+  binary's path (it sits in an app bundle whose path has spaces), make every call with
+  `-S unix://…/rex.sock --autostart=false`, and stop it by SIGTERM to its pid, waiting for the pid
+  to go: `rex server stop -S` looks for the default server's runtime file.
 
 ## Writing a case that stays isolated
 
 - **Get a workspace from [`prepared.ts`](prepared.ts)** — `preparedWorkspace(path)`, and a seeded
   bare remote from `preparedRemote(path, {branch, files})`. Keep `createWorkspace` for cases where
-  creation is the subject. A test workspace's main line is `master`: ask `workspaceMainLine(ws)`.
+  creation is the subject. A test workspace's main line is `master`: ask `workspaceMainLine(ws)`. It
+  has floor 0 only; a case that needs another floor opens it.
+- **In a CLI test, assert `stderr` is empty before the exit code**, so a failing case prints the
+  reason it failed rather than only a number.
+- **Wait on a run's state, not its wording.** `ward session show` prints "not running" for a run
+  whose state is `gone`, never "gone": poll `live.state` under `--json`, as `goneSoon` and
+  `exitedSoon` in [`host/tmux-live.test.ts`](host/tmux-live.test.ts) do.
 - **Isolate global state per case.** A case that configures repository commands, or blanks
   `WARD_MACHINE`, points `WARD_CONFIG_DIR` and `WARD_STATE_DIR` at its own directories in
   `beforeEach`; otherwise the first verb pins a machine name into the shared state. Call

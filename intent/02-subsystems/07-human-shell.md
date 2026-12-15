@@ -73,13 +73,17 @@ principle (§8) and feeds the compounding loop
   typed. The case that establishes it: when a **foreground run the human just exited** returns the
   terminal, the shell may ask them one thing about it — whether that session is done
   ([`../01-concepts/02-sessions-and-lifecycle.md`](../01-concepts/02-sessions-and-lifecycle.md),
-  where the answer is the human's close and never Ward's). The other two constraints hold literally
-  and unchanged: a **deterministic default**, the question **pre-answerable** so any invocation can
-  settle it in advance, and nothing ever asked of an agent caller or of one whose streams are not
-  terminals. _Why presence counts:_ what the entry rule protects against is a prompt springing from
-  a missing argument, which makes the same invocation blocking for one caller and failing for
-  another; a foreground run the human started and left is not ambiguous about who is there, and it
-  is the one moment their answer costs them nothing to give.
+  where the answer is the human's close and never Ward's). A second: when a **resume or attach the
+  human typed at a terminal is refused** because the session has nothing to resume, the shell may
+  ask whether to close it and open a fresh one in its place. That answer is also the human's close,
+  never Ward's, and since a missing history may be a lost conversation, its default keeps the
+  session. The other two constraints hold literally and unchanged: a **deterministic default**, the
+  question **pre-answerable** so any invocation can settle it in advance, and nothing ever asked of
+  an agent caller or of one whose streams are not terminals. _Why presence counts:_ what the entry
+  rule protects against is a prompt springing from a missing argument, which makes the same
+  invocation blocking for one caller and failing for another; a foreground run the human started and
+  left is not ambiguous about who is there, and it is the one moment their answer costs them nothing
+  to give.
 
   **Ward prefers the full address when it speaks.** Where a noun has both a full address and a
   shorter accepted form, what Ward **prints** is the full one, and it **accepts the shorthand while
@@ -222,12 +226,12 @@ principle (§8) and feeds the compounding loop
   ([`04-model-selection.md`](04-model-selection.md)) — project, task, room/session — are **not yet
   built**, so a harness, model, or thinking-depth choice presently holds for a whole workspace and
   cannot yet be made for one task. The ladder's promise stands; this line keeps it honest until
-  resolution is widened. One setting already reaches the project rung: a **floor's reflection
-  cadence** is a workspace-local default that a floor's own record may override, and it is never set
-  on the global axis, because it is a fact about the floor that every machine sharing the workspace
-  must agree on
+  resolution is widened. Two settings reach the project rung: a **floor's reflection cadence** and
+  the **size a floor's notes may reach before a dream is due** are each a workspace-local default
+  that a floor's own record may override, and neither is ever set on the global axis, because each
+  is a fact about the floor that every machine sharing the workspace must agree on
   ([`../01-concepts/04-reflection-and-evolution.md`](../01-concepts/04-reflection-and-evolution.md),
-  _Reflection that is due_).
+  _Reflection that is due_ and _Dream_).
 - **A guided setup, runnable at any time.** Ward offers a **guided, interactive setup** that walks
   the human through inspecting and changing that configuration — the **global** axis always, the
   **workspace-local** axis additionally when invoked inside a workspace — and the workspace choices

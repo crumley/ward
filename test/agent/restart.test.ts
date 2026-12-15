@@ -28,13 +28,20 @@ import {
 } from '../../src/global/restart-notice.ts';
 import { claudeBusy, claudeInputLine, mungeCwd } from '../../src/harness/claude.ts';
 import { piAdapter, piInputLine, piSessionDir } from '../../src/harness/pi.ts';
-import type { FoundWindow } from '../../src/host/host.ts';
-import type { SessionRecord } from '../../src/store/types.ts';
+import {
+  type FoundWindow,
+  lacks,
+  type ProgramState,
+  type Relaunched,
+  type RelaunchRequest,
+} from '../../src/host/host.ts';
+import type { RexBinding, SessionRecord } from '../../src/store/types.ts';
 import { gitOrThrow } from '../../src/workspace/git.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
 import { openProject } from '../../src/workspace/projects.ts';
 import {
   findSession,
+  keepBinding,
   openFloorSession,
   openWorkspaceSession,
 } from '../../src/workspace/sessions.ts';
@@ -436,6 +443,40 @@ test('self: handed to a host-owned helper with the caller’s Ward environment, 
   expect(head()).toBe(before);
 });
 
+test('self: the helper is handed none of the variables its host places a caller by, and only those', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('mid-turn') },
+    caller: '@1',
+  });
+  const host = { ...fake, callerVariables: ['HOST_WHERE'] };
+
+  await scheduleSelfRestart(ws, session.id, {
+    host,
+    env: { ...process.env, HOST_WHERE: 'here', TMUX: '/tmp/x,1,0' },
+  });
+
+  const [job] = fake.detached;
+  expect([job?.env.HOST_WHERE, job?.env.TMUX]).toEqual([undefined, '/tmp/x,1,0']);
+});
+
+test('restart: a host that cannot hold and relaunch a window is refused by what it lacks, untouched', async () => {
+  const session = await hosted({});
+  fabricateTranscript(session);
+  const { hold: _hold, ...lacking } = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('idle') },
+  });
+  const before = head();
+  await expect(restartSession(ws, session.id, { host: lacking })).rejects.toThrow(
+    `cannot restart: ${lacks(lacking, 'relaunching')}`,
+  );
+  expect(lacking.typed).toEqual([]);
+  expect(head()).toBe(before);
+});
+
 test('self: refused when the caller does not stand in the window', async () => {
   const session = await hosted({});
   fabricateTranscript(session);
@@ -591,7 +632,7 @@ interface AssumedCase extends StepCase {
 }
 
 const ASSUMED: AssumedCase[] = [
-  // What the word passes: no idle reader, and a busy reading.
+  // What the word passes: no idle reader, and only that (design/0119).
   {
     name: 'a pi run at its idle prompt',
     handle: 'pi:',
@@ -608,23 +649,6 @@ const ASSUMED: AssumedCase[] = [
     step: 'restart',
     idle: 'assumed',
     says: "idle assumed on the operator's word",
-  },
-  {
-    name: 'a Claude Code run its screen reads mid-turn',
-    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('mid-turn') } }),
-    step: 'restart',
-    idle: 'assumed',
-    signal: 'screen',
-    says: 'though its screen shows a turn in progress',
-  },
-  {
-    name: 'a run that reports itself working',
-    reports: 'working',
-    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('idle') } }),
-    step: 'restart',
-    idle: 'assumed',
-    signal: 'program-status',
-    says: 'though it reports itself working',
   },
   // A run Ward reads idle needs no word: its idle stays measured.
   {
@@ -644,7 +668,40 @@ const ASSUMED: AssumedCase[] = [
     signal: 'program-status',
     says: 'it reports itself idle',
   },
-  // What the word does not pass: everything that is not the idle check.
+  // What the word does not pass: a measured busy (design/0119), by either technique…
+  {
+    name: 'a Claude Code run its screen reads mid-turn',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('mid-turn') } }),
+    step: 'busy',
+    signal: 'screen',
+    says: 'measured busy, which --assume-idle does not pass',
+  },
+  {
+    name: 'a run that reports itself working',
+    reports: 'working',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('idle') } }),
+    step: 'busy',
+    signal: 'program-status',
+    says: 'it reports itself working — measured busy',
+  },
+  {
+    name: 'a pi run that reports itself working',
+    handle: 'pi:',
+    reports: 'working',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: piScreen('idle') } }),
+    step: 'busy',
+    signal: 'program-status',
+    says: 'measured busy, which --assume-idle does not pass',
+  },
+  {
+    name: 'a run reporting itself blocked on a question',
+    reports: 'blocked',
+    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('permission-question') } }),
+    signal: 'program-status',
+    step: 'busy',
+    says: 'it reports itself blocked — measured busy',
+  },
+  // …and everything that is not the idle check.
   {
     name: 'a pi selector open (an unrecognized screen)',
     handle: 'pi:',
@@ -655,14 +712,6 @@ const ASSUMED: AssumedCase[] = [
   },
   {
     name: 'a Claude Code permission question',
-    host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('permission-question') } }),
-    signal: 'screen',
-    step: 'no-prompt',
-    says: 'shows no input line',
-  },
-  {
-    name: 'a run reporting itself blocked on a question',
-    reports: 'blocked',
     host: (s) => ({ windows: [own(s)], screens: { [s.id]: screenOf('permission-question') } }),
     signal: 'screen',
     step: 'no-prompt',
@@ -789,7 +838,7 @@ test('restart --assume-idle: a pi run is held, sent /quit with no busy check, an
   expect(fake.relaunched[0]?.command).toContain(history);
 });
 
-test('restart --assume-idle: a Claude Code run read busy is typed to with no busy check', async () => {
+test('restart --assume-idle: a Claude Code run read busy is refused, untouched, recording nothing', async () => {
   const session = await hosted({});
   fabricateHistory(session);
   const fake = fakeHost({
@@ -797,11 +846,30 @@ test('restart --assume-idle: a Claude Code run read busy is typed to with no bus
     screens: { [session.id]: screenOf('mid-turn') },
     onTyped: 'exit',
   });
+  const before = head();
+
+  await expect(
+    restartSession(ws, session.id, { host: fake, assumeIdle: true }),
+  ).rejects.toMatchObject({ step: 'busy' });
+
+  expect([fake.holds, fake.typed, fake.relaunched]).toEqual([[], [], []]);
+  expect(await events(session.id)).toEqual(['opened']);
+  expect(head()).toBe(before);
+});
+
+test('restart --assume-idle: a run Ward reads idle is typed to with its busy check, as without the word', async () => {
+  const session = await hosted({});
+  fabricateHistory(session);
+  const fake = fakeHost({
+    windows: [own(session)],
+    screens: { [session.id]: screenOf('idle') },
+    onTyped: 'exit',
+  });
 
   const row = await restartSession(ws, session.id, { host: fake, assumeIdle: true });
 
-  expect(row).toMatchObject({ outcome: 'restarted', idle: 'assumed', signal: 'screen' });
-  expect(fake.typed[0]?.ready).toBeUndefined();
+  expect(row).toMatchObject({ outcome: 'restarted', idle: 'measured', signal: 'screen' });
+  expect(fake.typed[0]?.ready).toBeDefined();
 });
 
 test.each<[string, FakeHostOptions['typing'], RestartStep]>([
@@ -925,7 +993,7 @@ test('helper --assume-idle: the caller’s own turn is still waited out, and a w
   );
 });
 
-test('helper --assume-idle: once the turn ends, the restart goes on the word', async () => {
+test('helper --assume-idle: once the turn ends, the restart is measured, with its busy check', async () => {
   const session = await hosted({});
   fabricateHistory(session);
   const screens: Record<string, string> = { [session.id]: screenOf('mid-turn') };
@@ -938,10 +1006,10 @@ test('helper --assume-idle: once the turn ends, the restart goes on the word', a
   const row = await restartAfterTurn(ws, session.id, { host: fake, env, assumeIdle: true });
 
   expect(row).toMatchObject({ outcome: 'restarted', idle: 'measured' });
-  expect(fake.typed[0]?.ready).toBeUndefined();
+  expect(fake.typed[0]?.ready).toBeDefined();
 });
 
-test('sweep --assume-idle: pi runs are restarted on the word, one refusal never stops the rest', async () => {
+test('sweep --assume-idle: pi runs are restarted on the word, a busy run is refused, one refusal never stops the rest', async () => {
   await openProject(ws, 'alpha');
   const coordinator = await openWorkspaceSession(ws, 'coordinate', launch('c'));
   const piIdle = await openFloorSession(ws, 1, 'pi idle', { handle: piHandleNext(), host: 'tmux' });
@@ -954,7 +1022,8 @@ test('sweep --assume-idle: pi runs are restarted on the word, one refusal never 
     host: 'tmux',
   });
   const piLast = await openFloorSession(ws, 1, 'pi last', { handle: piHandleNext(), host: 'tmux' });
-  for (const s of [coordinator, piIdle, piDialog, piDraft, piLast]) fabricateHistory(s);
+  const claudeBusy = await openFloorSession(ws, 1, 'claude busy', launch('b'));
+  for (const s of [coordinator, piIdle, piDialog, piDraft, piLast, claudeBusy]) fabricateHistory(s);
   const fake = fakeHost({
     windows: [
       own(coordinator, 0, '@1'),
@@ -962,6 +1031,7 @@ test('sweep --assume-idle: pi runs are restarted on the word, one refusal never 
       own(piDialog, 1, '@3'),
       own(piDraft, 1, '@4'),
       own(piLast, 1, '@5'),
+      own(claudeBusy, 1, '@6'),
     ],
     screens: {
       [coordinator.id]: screenOf('idle'),
@@ -969,6 +1039,7 @@ test('sweep --assume-idle: pi runs are restarted on the word, one refusal never 
       [piDialog.id]: piScreen('settings-dialog'),
       [piDraft.id]: piScreen('idle'),
       [piLast.id]: piScreen('idle'),
+      [claudeBusy.id]: screenOf('mid-turn'),
     },
     onTyped: 'exit',
   });
@@ -986,6 +1057,7 @@ test('sweep --assume-idle: pi runs are restarted on the word, one refusal never 
     'unsupported',
     'unsupported',
     'unsupported',
+    'busy',
   ]);
 
   const plan = await planRestartAll(ws, { host: fake, assumeIdle: true });
@@ -996,6 +1068,7 @@ test('sweep --assume-idle: pi runs are restarted on the word, one refusal never 
     [piDialog.id, 'no-prompt', undefined],
     [piDraft.id, 'restart', 'assumed'],
     [piLast.id, 'restart', 'assumed'],
+    [claudeBusy.id, 'busy', undefined],
   ]);
   const json = sessionRestartAllJson(plan, plan.sessions, false);
   expect(sessionRestartAllShape.parse(json)).toMatchObject({ assumeIdle: true });
@@ -1009,9 +1082,92 @@ test('sweep --assume-idle: pi runs are restarted on the word, one refusal never 
     ['no-prompt', undefined],
     ['refused', 'draft'],
     ['restarted', undefined],
+    ['busy', undefined],
   ]);
   expect(fake.relaunched.map((r) => r.window)).toEqual(['@1', '@2', '@5']);
+  expect(fake.typed.map((t) => t.window)).not.toContain('@6');
   expect(leftUndone(rows)).toBe(true);
+});
+
+// -- the run's own word first, and Rex (design/0128-rex-host-restart/) ------------------
+
+test.each<[string, 'idle' | 'working' | 'blocked', RestartStep, string]>([
+  // The reordered gate (0121): a host's report stands in for an adapter with no idle reader.
+  ['reports idle', 'idle', 'restart', 'idle (it reports itself idle)'],
+  ['reports working', 'working', 'busy', 'it reports itself working'],
+  ['reports blocked on a question', 'blocked', 'busy', 'it reports itself blocked'],
+])('assess, no --assume-idle: a pi run whose host %s → %s', async (_, state, step, says) => {
+  const session = await hosted({ handle: piHandleNext() });
+  fabricateHistory(session);
+  const fake = fakeHost({ windows: [own(session)], screens: { [session.id]: piScreen('idle') } });
+  fake.programState = () => ({ outcome: 'reported', state });
+
+  const row = await assessSession(ws, session.id, { host: fake });
+
+  expect([row.step, row.signal]).toEqual([step, 'program-status']);
+  expect(row.detail).toContain(says);
+  expect(row.idle).toBe(step === 'restart' ? 'measured' : undefined);
+});
+
+test('rex: an idle run is typed its exit with the record’s binding, and started again in a new block of its window', async () => {
+  const session = await rexHosted();
+  fabricateTranscript(session);
+  const fake = rexFake(session, { screens: { [session.id]: screenOf('idle') }, onTyped: 'exit' });
+
+  const row = await restartSession(ws, session.id, { host: fake });
+
+  expect(row).toMatchObject({
+    outcome: 'restarted',
+    signal: 'program-status',
+    placed: { group: 'host-0', window: NEW_BLOCK.block, inPlace: true },
+  });
+  // The line goes only into a block the record binds, so Rex is handed the binding.
+  expect(fake.typed.map((t) => [t.text, t.recorded?.runs.map((r) => r.binding)])).toEqual([
+    ['/exit ', [BINDING]],
+  ]);
+  expect(fake.relaunched[0]?.recorded?.runs.map((r) => r.binding)).toEqual([BINDING]);
+  // The `resumed` event names Rex and keeps the new block's binding, committed.
+  const after = (await findSession(ws, session.id)).record;
+  expect(after.events?.map((e) => [e.event, e.host, e.binding])).toEqual([
+    ['opened', 'rex', BINDING],
+    ['resumed', 'rex', NEW_BLOCK],
+  ]);
+  expect(gitOrThrow(ws, 'status', '--porcelain').stdout).toBe('');
+});
+
+test.each<[string, (s: SessionRecord) => Partial<FakeHostOptions>, RestartStep, string]>([
+  [
+    'a run Rex brought back by itself after its server restarted',
+    (s) => ({ windows: [{ ...own(s), restored: 'run' }] }),
+    'unsupported',
+    'rex brought this run back by itself',
+  ],
+  [
+    'the caller stands in its block: Rex has no helper to hand it to',
+    () => ({ caller: '@1' }),
+    'unsupported',
+    'rex has no helper Ward can hand a restart from inside to',
+  ],
+])('rex: %s → %s, nothing typed', async (_, extra, step, says) => {
+  const session = await rexHosted();
+  fabricateTranscript(session);
+  const fake = rexFake(session, { screens: { [session.id]: screenOf('idle') }, ...extra(session) });
+  const row = await assessSession(ws, session.id, { host: fake });
+  expect(row.step).toBe(step);
+  expect(row.detail).toContain(says);
+  expect([fake.typed, fake.relaunched]).toEqual([[], []]);
+});
+
+test('sweep: a Rex-hosted session is left to its own restart, counted as before and named in text', async () => {
+  const session = await rexHosted();
+  fabricateTranscript(session);
+  const plan = await planRestartAll(ws, { host: fakeHost({}) });
+  expect(plan.sessions).toEqual([]);
+  expect([plan.notHosted, plan.otherHosts]).toEqual([1, [{ id: session.id, kind: 'rex' }]]);
+  // `--json` keeps its shape: the Rex run is counted in notHosted.
+  expect(Object.keys(sessionRestartAllJson(plan, [], false))).toEqual(
+    Object.keys(sessionRestartAllShape.shape).filter((key) => key !== 'floor'),
+  );
 });
 
 // -- the verb's refusals --------------------------------------------------------------
@@ -1078,6 +1234,37 @@ async function hosted(options: { handle?: string | undefined; ranOn?: string | u
   } finally {
     process.env.WARD_MACHINE = 'test';
   }
+}
+
+const BINDING: RexBinding = { block: '@1', hostId: 'host-a', instanceId: 'life-1' };
+const NEW_BLOCK: RexBinding = { block: 'block:new', hostId: 'host-a', instanceId: 'life-1' };
+
+/** A session whose run was placed in Rex: the launch names Rex and keeps its binding (0124). */
+async function rexHosted(): Promise<SessionRecord> {
+  handles += 1;
+  const opened = await openWorkspaceSession(ws, 'in rex', {
+    handle: `claude:rex-${handles}`,
+    host: 'rex',
+  });
+  const listing = await findSession(ws, opened.id);
+  return (await keepBinding(ws, listing, BINDING)).record;
+}
+
+/**
+ * The fake as Rex: its own kind, a report of idle, no helper for a restart
+ * from inside, and a relaunch that hands back the new block's binding.
+ */
+function rexFake(session: SessionRecord, options: FakeHostOptions) {
+  const { runDetached: _helper, ...fake } = fakeHost({ windows: [own(session)], ...options });
+  return {
+    ...fake,
+    kind: 'rex' as const,
+    programState: (): ProgramState => ({ outcome: 'reported', state: 'idle' }),
+    relaunch(request: RelaunchRequest): Relaunched {
+      fake.relaunch(request);
+      return { window: NEW_BLOCK.block, binding: NEW_BLOCK };
+    },
+  };
 }
 
 function own(record: SessionRecord, floor = 0, window = '@1'): FoundWindow {

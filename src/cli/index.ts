@@ -12,7 +12,7 @@ import { run } from '@optique/run';
 import picocolors from 'picocolors';
 import pkg from '../../package.json' with { type: 'json' };
 import { recordRunAfterClear } from '../agent/after-clear.ts';
-import { attachSession, type Ended, observeSession } from '../agent/attach.ts';
+import { attachSession, type Ended, type Joined, observeSession } from '../agent/attach.ts';
 import {
   closeHostedSession,
   describeExit,
@@ -45,7 +45,14 @@ import {
   type ResumePlan,
   tally,
 } from '../agent/resume-all.ts';
-import { type HostedRun, launchSession, locateSession, resumeSession } from '../agent/run.ts';
+import {
+  type HostedRun,
+  type LaunchedSession,
+  launchSession,
+  locateSession,
+  resumeSession,
+  UnresumableError,
+} from '../agent/run.ts';
 import { WardError } from '../errors.ts';
 import { type PrForgeState, probeForge } from '../forge/gh.ts';
 import { readConfig } from '../global/config.ts';
@@ -63,6 +70,8 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
+import { fullHost, type ProgramState, restarting } from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
   type AdoptionReport,
@@ -78,7 +87,12 @@ import { CANDIDATE_KINDS, candidates, renderCandidates } from '../shell/candidat
 import { emitShellLayer } from '../shell/layer.ts';
 import { FISH_SHORTHAND_NAMES, findShorthand } from '../shell/shorthands.ts';
 import { requireFormatFor, requireReadableFormat } from '../store/format.ts';
-import type { SessionRecord, TaskRecord, WorkState } from '../store/types.ts';
+import {
+  type SessionRecord,
+  sessionScopeOf,
+  type TaskRecord,
+  type WorkState,
+} from '../store/types.ts';
 import { FLOOR_COLORS, type FloorColor, INK, PALETTE, POOL_COLORS } from '../theme/palette.ts';
 import { distinctAddress, qualifiedAddress, taskAddress, taskFloor } from '../workspace/address.ts';
 import {
@@ -182,6 +196,7 @@ import {
   openWorkspaceSession,
   readAllSessions,
   readOpenSessions,
+  workingTaskOf,
 } from '../workspace/sessions.ts';
 import {
   filterLiftsWindow,
@@ -195,6 +210,7 @@ import {
   openPrUrls,
   projectState,
   SETTLED_AFTER_DAYS,
+  type SessionRun,
   type SessionStatus,
   type StatusReport,
   settledProject,
@@ -299,7 +315,14 @@ import {
 import { exitWhenFlushed, installPipeSafeConsole, pipeSafeStdout, writeOut } from './output.ts';
 import { refreshDisplay } from './progress.ts';
 import { allSchemasJson, type SessionMoveShape, verbSchemaJson } from './schema.ts';
-import { askToClose, type ExitHistory, exitDecision, type OnExit } from './session-exit.ts';
+import {
+  askToClose,
+  type ExitHistory,
+  exitDecision,
+  type OnExit,
+  type OnUnresumable,
+  unresumableDecision,
+} from './session-exit.ts';
 import {
   anyRepoName,
   floorNumber,
@@ -310,6 +333,7 @@ import {
   workspaceBranch,
   workspaceIdentity,
 } from './suggest.ts';
+import { resolveTaskArgs } from './task-args.ts';
 import { isMachineryInvocation, recordInvocation } from './telemetry.ts';
 import { atStartLead, PLAIN, whoamiLines } from './whoami.ts';
 
@@ -387,6 +411,19 @@ function onExitOption() {
 
 function onExitFlag() {
   return withDefault(onExitOption(), 'ask' as const);
+}
+
+/**
+ * `--on-unresumable` (design/0123-bare-rooms-and-replacing-unresumable/): the
+ * answer, given in advance, to the question Ward asks when the session to be
+ * joined or resumed has no history on the machine it ran on. `ask` is the
+ * default and degrades to `keep` for an agent, a `--json` invocation and a
+ * caller with no terminal, which get the refusal as they always did.
+ */
+function onUnresumableOption() {
+  return option('--on-unresumable', choice(['ask', 'keep', 'replace']), {
+    description: message`When the session has no history to resume on the machine it ran on: ask whether to close it and open a fresh session in its place (default, humans at a terminal only, defaulting to no), keep it open and refuse, or replace it.`,
+  });
 }
 
 const workspaceCreate = command(
@@ -929,14 +966,20 @@ const dream = command(
       },
     ),
     // The dream's part of the workspace's cadence (design/0114-dream/), set
-    // as the reflection cadence is: with no rule named it shows.
+    // as the reflection cadence is: with no rule named it shows. With --floor,
+    // one floor's own size (design/0120-note-dates-and-floor-dream-size/).
     command(
       'cadence',
       object({
         action: constant('dream-cadence'),
+        floor: optional(
+          option('--floor', floorNumber('any'), {
+            description: message`Show or set this floor's own size, which overrides the workspace's for it; the clock stays the workspace's.`,
+          }),
+        ),
         bytes: optional(
           option('--bytes', string({ metavar: 'N|off|default' }), {
-            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so Ward's default applies.`,
+            description: message`Due once a floor's notes reach this many bytes; off turns the size rule off; default drops the setting so the level below applies (the workspace's for a floor, else Ward's).`,
           }),
         ),
         days: optional(
@@ -945,12 +988,12 @@ const dream = command(
           }),
         ),
         off: option('--off', {
-          description: message`Turn the reminder off: both rules off.`,
+          description: message`Turn the reminder off: both rules off — with --floor, that floor's size rule.`,
         }),
         json: jsonFlag(),
       }),
       {
-        brief: message`Show or set when the notes are due a dream: a floor's notes past a size, or days since the last dream (defaults 16384 bytes, 30 days).`,
+        brief: message`Show or set when the notes are due a dream: a floor's notes past a size (each floor may set its own), or days since the last dream (defaults 16384 bytes, 30 days).`,
       },
     ),
   ),
@@ -1297,6 +1340,7 @@ const session = command(
         foreground: foregroundFlag(),
         // Optional here, not defaulted: --all must tell "not given" from "ask".
         onExit: optional(onExitOption()),
+        onUnresumable: optional(onUnresumableOption()),
         json: jsonFlag(),
       }),
       {
@@ -1320,7 +1364,7 @@ const session = command(
           }),
         ),
         assumeIdle: option('--assume-idle', {
-          description: message`Your word, in place of Ward's idle check: you have looked at each run this restarts and it sits idle at an empty, ordinary prompt, with no work you need kept running. Restart it even where Ward cannot tell idle from busy (a pi run) or reads it busy. The exit is typed at the prompt as keys: if a run is in fact mid-turn it ends at once and that turn is cut off, and anything the run is still doing when it exits is stopped. A question, a dialog, a draft on the line, background work Ward can see, and a run that does not end in time are still refused, and a restart from inside still waits for its own turn to end. An agent passes it only when its human asks.`,
+          description: message`Your word, in place of Ward's idle check: you have looked at each run this restarts and it sits idle at an empty, ordinary prompt, with no work you need kept running. Restart it even where Ward cannot tell idle from busy (a pi run). A run Ward reads busy is refused all the same: your word stands in for a reading Ward cannot make, never against one it made. The exit is typed at the prompt as keys: if a run is in fact mid-turn it ends at once and that turn is cut off, and anything the run is still doing when it exits is stopped. A question, a dialog, a draft on the line, background work Ward can see, and a run that does not end in time are still refused, and a restart from inside still waits for its own turn to end. An agent passes it only when its human asks.`,
         }),
         // The restart helper's own form (design/0091-session-restart/): never typed by hand.
         afterTurn: option('--after-turn', { hidden: true }),
@@ -1330,9 +1374,17 @@ const session = command(
         brief: message`End a session's live run cleanly while it is idle and start the same conversation again in its window — or, with --all, plan and do that for every live hosted session.`,
       },
     ),
-    command('attach', object({ action: constant('session-attach'), id: argument(sessionId()) }), {
-      brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone.`,
-    }),
+    command(
+      'attach',
+      object({
+        action: constant('session-attach'),
+        id: argument(sessionId()),
+        onUnresumable: withDefault(onUnresumableOption(), 'ask' as const),
+      }),
+      {
+        brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone.`,
+      },
+    ),
     command('observe', object({ action: constant('session-observe'), id: argument(sessionId()) }), {
       brief: message`Watch a detached session's live window, read-only — its one window alone.`,
     }),
@@ -1606,8 +1658,14 @@ async function answer(invoked: Invocation): Promise<void> {
 
   try {
     // A floor named by its slug becomes its number here, once, before any verb
-    // runs (design/0088-floor-by-slug/): every verb below takes numbers.
-    const result = await resolveFloors(parsed);
+    // runs (design/0088-floor-by-slug/): every verb below takes numbers. A bare
+    // room is refused to a declared agent here too, naming the full address
+    // (design/0123-bare-rooms-and-replacing-unresumable/): every verb below takes text.
+    const result = await resolveTaskArgs(
+      await resolveFloors(parsed),
+      callerIsAgent(),
+      requireWorkspace,
+    );
     if ('action' in result) {
       switch (result.action) {
         case 'workspace-create':
@@ -1750,7 +1808,12 @@ async function answer(invoked: Invocation): Promise<void> {
           });
           // The record first, then the live half: a host already standing is
           // dressed where it stands, never re-created.
-          const hosts = await dressFloor(root, result.floor, hostOf('tmux'), 'tmux');
+          const hosts = await dressFloor(
+            root,
+            result.floor,
+            hostOf(DEFAULT_DETACHED_KIND),
+            DEFAULT_DETACHED_KIND,
+          );
           if (result.json) {
             printJson(projectIdentityJson(report, hosts));
             break;
@@ -1895,7 +1958,9 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'dream-cadence': {
           if (result.off && (result.bytes !== undefined || result.days !== undefined)) {
             throw new WardError(
-              '--off sets both rules off — name it alone, or set --bytes and --days',
+              result.floor === undefined
+                ? '--off sets both rules off — name it alone, or set --bytes and --days'
+                : "--off sets the floor's size rule off — name it alone, or set --bytes",
             );
           }
           const bytes = result.off
@@ -1903,31 +1968,45 @@ async function answer(invoked: Invocation): Promise<void> {
             : result.bytes === undefined
               ? undefined
               : parseCadenceChange('--bytes', result.bytes);
-          const days = result.off
-            ? 'off'
-            : result.days === undefined
-              ? undefined
-              : parseCadenceChange('--days', result.days);
+          const days =
+            result.off && result.floor === undefined
+              ? 'off'
+              : result.days === undefined
+                ? undefined
+                : parseCadenceChange('--days', result.days);
           const writes = bytes !== undefined || days !== undefined;
           const root = writes ? await requireMutableWorkspace() : await requireWorkspace();
-          const report = await setDreamCadence(root, {
-            ...(bytes === undefined ? {} : { bytes }),
-            ...(days === undefined ? {} : { days }),
-          });
+          const report = await setDreamCadence(
+            root,
+            {
+              ...(bytes === undefined ? {} : { bytes }),
+              ...(days === undefined ? {} : { days }),
+            },
+            result.floor,
+          );
           if (result.json) {
             printJson(dreamCadenceJson(report));
             break;
           }
           const said = report.outcome === 'shown' ? '' : ` — ${pc.green(report.outcome)}`;
-          console.log(`Dream cadence of ${pc.bold('the workspace')}${said}`);
+          const whose =
+            report.floor === undefined ? 'the workspace' : `floor ${String(report.floor)}`;
+          console.log(`Dream cadence of ${pc.bold(whose)}${said}`);
           for (const key of DREAM_KEYS) {
             const setting = report.effective[key];
             console.log(
-              `  ${key.padEnd(5)} ${String(setting.value).padEnd(5)} ${pc.dim(setting.from === 'workspace' ? 'set on the workspace record' : "Ward's default")}`,
+              `  ${key.padEnd(5)} ${String(setting.value).padEnd(5)} ${pc.dim(DREAM_SOURCE_WORDS[setting.from])}`,
             );
           }
-          if (report.off)
-            console.log(pc.dim('\nthe reminder is off: nothing says the notes are due'));
+          if (report.off) {
+            console.log(
+              pc.dim(
+                report.floor === undefined
+                  ? '\nthe reminder is off: nothing says the notes are due'
+                  : `\nthe reminder is off for floor ${report.floor}: nothing says its notes are due`,
+              ),
+            );
+          }
           break;
         }
         case 'dream-record': {
@@ -2202,6 +2281,7 @@ async function answer(invoked: Invocation): Promise<void> {
             id,
             hostFlagOf(result.detach, result.foreground),
             result.onExit ?? 'ask',
+            result.onUnresumable ?? 'ask',
             result.json,
           );
           break;
@@ -2214,7 +2294,7 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         }
         case 'session-attach':
-          await cmdSessionJoin('attach', result.id);
+          await cmdSessionJoin('attach', result.id, result.onUnresumable);
           break;
         case 'session-observe':
           await cmdSessionJoin('observe', result.id);
@@ -2637,7 +2717,7 @@ async function cmdWorkspaceUpgrade(task: string | undefined, json: boolean): Pro
   // A floor renumbered elsewhere leaves this machine's host stamped with the
   // number it left (design/0081-floor-renumber/): the name refresh restamps
   // it from the record, as an attach or a launch here would.
-  const refreshed = await refreshHosted(root, hostOf('tmux'), 'tmux');
+  const refreshed = await refreshHosted(root, hostOf(DEFAULT_DETACHED_KIND), DEFAULT_DETACHED_KIND);
   for (const line of [...(refreshed?.restamped ?? []), ...(refreshed?.renamed ?? [])]) {
     echo(pc.dim(line));
   }
@@ -3951,6 +4031,13 @@ function renderReflectionActs(acts: readonly ReflectionAct[]): void {
   }
 }
 
+/** Where a dream rule's value came from, as `dream cadence` says it. */
+const DREAM_SOURCE_WORDS = {
+  floor: "set on the floor's record",
+  workspace: 'set on the workspace record',
+  default: "Ward's default",
+} as const;
+
 function renderDreamPacket(packet: DreamPacket): void {
   const since =
     packet.since === undefined
@@ -3960,7 +4047,10 @@ function renderDreamPacket(packet: DreamPacket): void {
   console.log(
     `${packet.focus === undefined ? 'Every floor' : `Floor ${pc.bold(String(packet.focus))} and the ground floor`}: ` +
       `${packet.total.notes} notes in ${packet.total.files} files, ${packet.total.bytes} bytes, ${since}` +
-      pc.dim(` — due at ${packet.cadence.bytes} bytes a floor, or ${packet.cadence.days} days`),
+      pc.dim(
+        ` — due at ${packet.cadence.bytes} bytes a floor unless the floor sets its own, or ` +
+          `${packet.cadence.days} days`,
+      ),
   );
   if (packet.vehicle !== undefined) {
     console.log(
@@ -3981,7 +4071,10 @@ function renderDreamPacket(packet: DreamPacket): void {
         (notes.missing === true
           ? pc.yellow(' [no notes file]')
           : `\n      ${notes.notes} notes, ${notes.lines} lines, ${notes.bytes} bytes` +
-            `${notes.over ? pc.yellow(' [past the size]') : ''} — ${range}`),
+            `${notes.over ? pc.yellow(' [past its size]') : ''} — ${range}` +
+            (notes.limit.from === 'floor'
+              ? pc.dim(`\n      held to ${notes.limit.value} bytes, set on the floor's record`)
+              : '')),
     );
     for (const repo of notes.repositories) {
       console.log(
@@ -4191,12 +4284,17 @@ async function cmdTaskClose(
     printJson(taskCloseJson(report, hint));
     return;
   }
-  console.log(`Closing task ${pc.bold(code)} — ${report.task.record.slug}\n`);
+  // The address that names the task, never the spelling typed: a bare room
+  // names whichever task holds it now, and the echo is what says which one
+  // that was (design/0123-bare-rooms-and-replacing-unresumable/). A room two
+  // tasks hold is spoken slug-qualified, as everywhere else (0058).
+  const address = await resolvableAddress(root, report.task);
+  console.log(`Closing task ${pc.bold(address)} — ${report.task.record.slug}\n`);
   for (const step of report.steps) {
     console.log(`  ${pc.green('✓')} ${step.step} ${pc.dim(`(${step.detail})`)}`);
   }
   const verb = outcome === 'delivered' ? pc.green('delivered') : pc.yellow('abandoned');
-  console.log(`\nTask ${pc.bold(code)} closed — ${verb}.`);
+  console.log(`\nTask ${pc.bold(address)} closed — ${verb}.`);
   if (hint !== undefined) {
     console.log(pc.dim(`floor ${hint.floor} has ${dueClause(hint)} — see: ${hint.command}`));
   }
@@ -4447,7 +4545,7 @@ async function openSessionAt(
   hostFlag: HostFlag | undefined,
   onExit: OnExit,
   json: boolean,
-): Promise<void> {
+): Promise<string | undefined> {
   const root = await requireMutableWorkspace();
   // The task the session opened, carried on its report (`openedTask`).
   const overlay: SessionOverlay =
@@ -4498,7 +4596,7 @@ async function openSessionAt(
       json,
       overlay,
     );
-    return;
+    return undefined;
   }
   // At workspace and floor scope only an explicit `--handle` records: with
   // none, the open launches even from inside a harness run, because that is
@@ -4516,7 +4614,7 @@ async function openSessionAt(
       json,
       overlay,
     );
-    return;
+    return undefined;
   }
   // Record, then launch. The document (or the human's line) is emitted from
   // the callback, so what the caller reads is the record as it stood BEFORE
@@ -4546,7 +4644,7 @@ async function openSessionAt(
   );
   if ('hosted' in launched) {
     renderHosted('opened', launched.record, launched.hosted, json, overlay);
-    return;
+    return launched.record.id;
   }
   const { record, run } = launched;
   if (run.outcome === 'failed') {
@@ -4563,6 +4661,7 @@ async function openSessionAt(
   // question is asked first — the human answers about the session, then the
   // exit code answers for the run.
   if (run.exitCode !== 0) await exitWhenFlushed(run.exitCode);
+  return undefined;
 }
 
 /**
@@ -4575,24 +4674,32 @@ async function cmdSessionResume(
   id: string,
   hostFlag: HostFlag | undefined,
   onExit: OnExit,
+  onUnresumable: OnUnresumable,
   json: boolean,
 ): Promise<void> {
   const root = await requireMutableWorkspace();
   await notePendingDispatches(root, await floorOfSession(root, id));
-  const launched = await resumeSession(
-    root,
-    id,
-    (resumed) => {
-      if (json) printJson(sessionMutationJson(resumed));
-      else {
-        console.log(
-          `${pc.green('resuming')} session ${pc.bold(resumed.id)} ` +
-            pc.dim(`(${resumed.handle ?? '?'}, in ${resumed.workingDirectory})`),
-        );
-      }
-    },
-    { hostFlag, onNotice: warnNotice },
-  );
+  let launched: LaunchedSession;
+  try {
+    launched = await resumeSession(
+      root,
+      id,
+      (resumed) => {
+        if (json) printJson(sessionMutationJson(resumed));
+        else {
+          console.log(
+            `${pc.green('resuming')} session ${pc.bold(resumed.id)} ` +
+              pc.dim(`(${resumed.handle ?? '?'}, in ${resumed.workingDirectory})`),
+          );
+        }
+      },
+      { hostFlag, onNotice: warnNotice },
+    );
+  } catch (error) {
+    const successor = await offerReplacement(root, error, onUnresumable, json);
+    await openSuccessor(root, successor, hostFlag, onExit, json);
+    return;
+  }
   if ('hosted' in launched) {
     renderHosted('resumed', launched.record, launched.hosted, json);
     return;
@@ -4669,6 +4776,16 @@ async function cmdSessionRestart(
 ): Promise<void> {
   const root = await requireMutableWorkspace();
   const options = { assumeIdle };
+  // A run whose recorded host cannot relaunch a window is refused by what that
+  // host lacks, rather than looked for where it is not
+  // (design/0118-rex-host-first-slice/, design/0122-rex-host-seam-narrowed/).
+  const kind = hostedBy((await findSession(root, id)).record);
+  if (kind !== undefined && restarting(hostOf(kind)) === undefined) {
+    throw new WardError(
+      `not restarted: session ${id} runs in ${kind}, and restart is not built for runs ` +
+        `hosted there yet — see where it stands: ward session show ${id}`,
+    );
+  }
   let row: RestartRow;
   try {
     if (afterTurn) row = await restartAfterTurn(root, id, options);
@@ -4738,10 +4855,10 @@ async function cmdSessionRestartAll(
   if (!json) {
     const where =
       (plan.floor === undefined ? '' : `, floor ${plan.floor} only`) +
-      (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell or reads busy' : '');
+      (plan.assumeIdle ? ', idle assumed on your word where Ward cannot tell' : '');
     console.log(
       plan.sessions.length === 0
-        ? `no open session on ${plan.machine} is hosted${where} — nothing to restart`
+        ? `no open session on ${plan.machine} is hosted in ${plan.kind}${where} — nothing to restart`
         : go
           ? `restarting on ${plan.machine}${where}, one after another:`
           : `${pc.bold('plan')} — nothing was restarted. On ${plan.machine}${where}:`,
@@ -4755,11 +4872,21 @@ async function cmdSessionRestartAll(
       });
   if (json) printJson(sessionRestartAllJson(plan, rows, go));
   else {
-    if (plan.notHosted > 0) {
+    const foreground = plan.notHosted - plan.otherHosts.length;
+    if (foreground > 0) {
       console.log(
         pc.dim(
-          `${plan.notHosted} open session${plan.notHosted === 1 ? ' was' : 's were'} not hosted — ` +
+          `${foreground} open session${foreground === 1 ? ' was' : 's were'} not hosted — ` +
             'restart cannot reach a run in a terminal it does not own',
+        ),
+      );
+    }
+    // The sweep covers its own host only (design/0128-rex-host-restart/).
+    for (const other of plan.otherHosts) {
+      console.log(
+        pc.dim(
+          `${other.id} runs in ${other.kind}, which the sweep does not cover — restart it by ` +
+            `itself: ward session restart ${other.id}`,
         ),
       );
     }
@@ -4789,6 +4916,7 @@ interface ResumeArgs {
   readonly detach: boolean;
   readonly foreground: boolean;
   readonly onExit: OnExit | undefined;
+  readonly onUnresumable: OnUnresumable | undefined;
 }
 
 /**
@@ -4832,6 +4960,12 @@ function resumeTarget(args: ResumeArgs): string | undefined {
     throw new WardError(
       '--on-exit answers for a foreground run when it exits — --all starts detached runs and ' +
         'returns while they are going, so there is no exit to answer for',
+    );
+  }
+  if (args.onUnresumable !== undefined) {
+    throw new WardError(
+      '--on-unresumable answers for the one session a resume names — --all passes over a ' +
+        'session it cannot resume and reports it, so there is no question to answer',
     );
   }
   // `--detach` beside `--all` says what is already true, and is let through.
@@ -5073,7 +5207,13 @@ async function cmdSessionShow(id: string, json: boolean): Promise<void> {
     console.log(`\n${pc.bold('events')}`);
     for (const event of record.events) {
       const cause = event.cause === undefined ? '' : pc.dim(` — ${event.cause}`);
-      const host = event.host === undefined ? '' : pc.dim(` (in ${event.host})`);
+      const host =
+        event.host === undefined
+          ? ''
+          : pc.dim(
+              ` (in ${event.host}${event.binding === undefined ? '' : ` ${event.binding.block}`}` +
+                `${event.by === undefined ? '' : `, brought back by the ${event.by}`})`,
+            );
       const task = event.task === undefined ? '' : ` ${event.task}`;
       const by = event.session === undefined ? '' : ` as ${event.session}`;
       const from = event.handle === undefined ? '' : pc.dim(` (was ${event.handle})`);
@@ -5110,8 +5250,11 @@ async function cmdSessionTask(
   }
   const named = await nameSessionTask(root, id, address);
   const kind = hostedBy(named.record);
+  // Only a host that renames in place is refreshed; a Rex window keeps the
+  // label it was placed with (design/0118-rex-host-first-slice/).
+  const host = kind === undefined ? undefined : fullHost(hostOf(kind));
   const refreshed =
-    named.changed && kind !== undefined ? await refreshHosted(root, hostOf(kind), kind) : undefined;
+    named.changed && host !== undefined ? await refreshHosted(root, host, host.kind) : undefined;
   const workingOn = workingOnOf(named.record, await readTasks(root));
   if (json) {
     printJson(sessionMutationJson(named.record, { workingOn }));
@@ -5176,7 +5319,7 @@ async function cmdSessionMove(
     const live =
       moved.hosted?.live === undefined
         ? undefined
-        : { ...moved.hosted.live, join: moved.hosted.join };
+        : { ...moved.hosted.live, ...joinField(moved.hosted) };
     printJson({
       from: sessionMutationJson(moved.from, { teardown: moved.teardown }),
       to: sessionMutationJson(moved.to, { live, workingOn: workingOnOf(moved.to, tasks) }),
@@ -5187,7 +5330,7 @@ async function cmdSessionMove(
               group: moved.hosted.group,
               window: moved.hosted.window,
               floor: moved.hosted.floor,
-              join: moved.hosted.join,
+              ...joinField(moved.hosted),
             },
           }),
       ...(moved.next === undefined ? {} : { next: moved.next }),
@@ -5210,7 +5353,8 @@ async function cmdSessionMove(
           `${moved.hosted.window}`,
       ),
     );
-    console.log(`join it: ${moved.hosted.join}`);
+    if (moved.hosted.join !== undefined) console.log(`join it: ${moved.hosted.join}`);
+    else if (moved.hosted.watch !== undefined) console.log(`watch it ${moved.hosted.watch}`);
   }
   if (moved.next !== undefined) console.log(`next: ${moved.next}`);
 }
@@ -5271,10 +5415,38 @@ async function cmdSessionLocate(id: string, json: boolean): Promise<void> {
  * instead. What was prepared is said on stderr first, so it is on screen once
  * the client detaches.
  */
-async function cmdSessionJoin(verb: 'attach' | 'observe', id: string): Promise<void> {
+async function cmdSessionJoin(
+  verb: 'attach' | 'observe',
+  id: string,
+  onUnresumable: OnUnresumable = 'keep',
+): Promise<void> {
   const root = await requireMutableWorkspace();
   const terminal = invocation().stdinIsTTY && invocation().stdoutIsTTY;
-  const joined = await (verb === 'attach' ? attachSession : observeSession)(root, id, {
+  let joined: Joined;
+  try {
+    joined = await joinOnce(verb, root, id, terminal);
+  } catch (error) {
+    const successor = await offerReplacement(root, error, onUnresumable, false);
+    // The fresh session is hosted where the old one was, and joined at once:
+    // the human asked to attach, and attaching is what they get.
+    const fresh = await openSuccessor(root, successor, 'detach', 'keep', false);
+    if (fresh === undefined) return;
+    joined = await joinOnce(verb, root, fresh, terminal);
+  }
+  // An observer whose window went is back at the shell without having left:
+  // say why, since tmux says only that the client detached.
+  if (joined.ended !== undefined) console.error(describeEnded(joined.record.id, joined.ended));
+  if (joined.exitCode !== 0) await exitWhenFlushed(joined.exitCode);
+}
+
+/** One attach or observe, with the lines said before the terminal changes hands. */
+function joinOnce(
+  verb: 'attach' | 'observe',
+  root: string,
+  id: string,
+  terminal: boolean,
+): Promise<Joined> {
+  return (verb === 'attach' ? attachSession : observeSession)(root, id, {
     terminal,
     onReady: (prepared) => {
       if (prepared.recreated) {
@@ -5290,10 +5462,77 @@ async function cmdSessionJoin(verb: 'attach' | 'observe', id: string): Promise<v
       );
     },
   });
-  // An observer whose window went is back at the shell without having left:
-  // say why, since tmux says only that the client detached.
-  if (joined.ended !== undefined) console.error(describeEnded(id, joined.ended));
-  if (joined.exitCode !== 0) await exitWhenFlushed(joined.exitCode);
+}
+
+/**
+ * The question for a session that cannot be resumed
+ * (design/0123-bare-rooms-and-replacing-unresumable/), asked only where
+ * `unresumableDecision` allows. Anything but that refusal, and any answer but
+ * yes, leaves by rethrowing: the session stays open and the refusal stands as
+ * it was. A yes (or `--on-unresumable replace`) closes the session the way
+ * `ward session close` does and hands back the record, so the caller can open
+ * its successor at the same scope.
+ */
+async function offerReplacement(
+  root: string,
+  error: unknown,
+  answer: OnUnresumable,
+  json: boolean,
+): Promise<SessionRecord> {
+  if (!(error instanceof UnresumableError)) throw error;
+  const decision = unresumableDecision({
+    tty: invocation().stdinIsTTY && invocation().stdoutIsTTY,
+    agent: callerIsAgent(),
+    json,
+    replaceable: sessionScopeOf(error.record) !== 'task',
+    answer,
+  });
+  if (decision === 'keep') throw error;
+  const id = error.record.id;
+  if (decision === 'ask-default-no') {
+    // The refusal first, whole: it is what the human is deciding about.
+    console.error(`${pc.red('error:')} ${error.message}\n`);
+    const replace = await askToClose(
+      `Close session ${pc.bold(id)} and open a fresh session in its place?`,
+      false,
+    );
+    if (!replace) {
+      console.error(pc.dim(`session ${id} stays open`));
+      await exitWhenFlushed(1);
+    }
+  }
+  const { record: closed } = await closeHostedSession(root, id);
+  if (!json) console.log(`${pc.dim('closed')} session ${pc.bold(closed.id)}`);
+  return closed;
+}
+
+/**
+ * Open the fresh session that takes a closed one's place: the same scope, and
+ * for a floor session working a task that is still open, the same task. The
+ * open is `ward session open`'s own path, so it is recorded, hosted and
+ * reported exactly as one typed by hand. Returns the new session's id when
+ * its run is hosted, the one a caller can join.
+ */
+async function openSuccessor(
+  root: string,
+  closed: SessionRecord,
+  hostFlag: HostFlag | undefined,
+  onExit: OnExit,
+  json: boolean,
+): Promise<string | undefined> {
+  const working = workingTaskOf(closed, await readTasks(root));
+  return openSessionAt(
+    undefined,
+    closed.floor,
+    working === undefined ? undefined : taskAddress(working),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    hostFlag,
+    onExit,
+    json,
+  );
 }
 
 function describeEnded(id: string, ended: Ended): string {
@@ -5342,7 +5581,7 @@ function renderHosted(
   json: boolean,
   overlay: SessionOverlay = {},
 ): void {
-  const live = hosted.live === undefined ? undefined : { ...hosted.live, join: hosted.join };
+  const live = hosted.live === undefined ? undefined : { ...hosted.live, ...joinField(hosted) };
   if (json) {
     printJson(sessionMutationJson(record, { ...overlay, live }));
     return;
@@ -5374,9 +5613,24 @@ function renderHosted(
         pc.yellow(`the run is ${describeLive(hosted.live)} — see: ward session show ${record.id}`),
       );
     }
-    console.log(`join it: ${hosted.join}`);
+    if (hosted.join !== undefined) console.log(`join it: ${hosted.join}`);
+    else if (hosted.watch !== undefined) console.log(`watch it ${hosted.watch}`);
   }
   console.log(pc.dim(`end it: ward session close ${record.id}`));
+}
+
+/** The join command as an optional field: absent where no command joins the host. */
+function joinField(placed: { readonly join?: string }): { join?: string } {
+  return placed.join === undefined ? {} : { join: placed.join };
+}
+
+/** The run's own word, after where it runs — said only by a host that keeps it. */
+function describeOwnWord(program: ProgramState | undefined): string {
+  if (program === undefined) return '';
+  if (program.outcome === 'unreported') {
+    return ` — it reports nothing${program.reason === undefined ? '' : ` (${program.reason})`}`;
+  }
+  return ` — it reports itself ${describeProgram(program)}`;
 }
 
 /** One line for a hosted session's live half. */
@@ -5384,9 +5638,10 @@ function describeLive(live: LiveState): string {
   const where = `${live.kind} host ${live.group ?? '?'}, window ${live.window ?? '?'}`;
   const strangers =
     live.strangers.length === 0 ? '' : ` — not its own: ${live.strangers.join(', ')}`;
+  if (live.restored !== undefined) return `${describeRestored(live, where)}${strangers}`;
   switch (live.state) {
     case 'live':
-      return `running in ${where}${strangers}`;
+      return `running in ${where}${strangers}${describeOwnWord(live.program)}`;
     case 'exited':
       return `${describeExit(live)}, window kept in ${where}${strangers}`;
     case 'gone':
@@ -5399,6 +5654,31 @@ function describeLive(live: LiveState): string {
       );
     case 'unknown':
       return `could not determine (${live.reason ?? 'no reason'})`;
+  }
+}
+
+/**
+ * A window the host restarted under (design/0125-rex-host-real-workspace/):
+ * what it holds now, and that Ward leaves it as it stands.
+ */
+function describeRestored(live: LiveState, where: string): string {
+  const after = `${live.kind} restarted since Ward placed the run`;
+  switch (live.restored) {
+    case 'run':
+      return (
+        `running in ${where} — ${after}, and brought this conversation back itself ` +
+        `(not yet adopted by Ward)${describeOwnWord(live.program)}`
+      );
+    case 'shell':
+      return (
+        `not running — ${after}, and put a shell where the run was (${where}); ` +
+        'Ward leaves that window as it stands'
+      );
+    default:
+      return (
+        `not running — ${after}, and something else runs in its window (${where}); ` +
+        'Ward leaves it as it stands'
+      );
   }
 }
 
@@ -5604,10 +5884,43 @@ function renderSessionRow(here: string, session: SessionStatus): string {
       ? ''
       : `${pc.cyan(`working ${session.workingOn.address} ${session.workingOn.slug}`)} · `;
   const attending = session.attending === true ? `${pc.green('attending')} · ` : '';
+  const run = session.run === undefined ? '' : ` ${describeRun(session.run)}`;
   return (
     `${pc.bold(session.id)} — ${attending}${working}${session.purpose} ` +
-    pc.dim(`(${sessionNote(here, session)})`)
+    pc.dim(`(${sessionNote(here, session)})`) +
+    run
   );
+}
+
+/**
+ * A status row's run (design/0118-rex-host-first-slice/): its own word while it
+ * runs, else where it stands — `[rex: working]`, `[rex: exited 3]`.
+ */
+function describeRun(run: SessionRun): string {
+  const said =
+    run.state === 'live'
+      ? run.program === undefined || run.program.outcome === 'unreported'
+        ? 'running, unreported'
+        : describeProgram(run.program)
+      : run.state === 'unknown'
+        ? 'could not determine'
+        : run.state === 'gone'
+          ? run.restored === 'shell'
+            ? 'not running, a shell in its window'
+            : run.restored === 'foreign'
+              ? 'not running, something else in its window'
+              : 'not running'
+          : 'ended';
+  const paint = run.state === 'live' ? pc.cyan : pc.yellow;
+  const back = run.restored === 'run' ? ', brought back by the host' : '';
+  return paint(`[${run.kind}: ${said}${back}]`);
+}
+
+/** What a run says of itself, in a word or two: `working`, `blocked on permission`. */
+function describeProgram(program: Extract<ProgramState, { outcome: 'reported' }>): string {
+  return program.blockedOn === undefined
+    ? program.state
+    : `${program.state} on ${program.blockedOn}`;
 }
 
 function sessionNote(here: string, session: SessionStatus): string {

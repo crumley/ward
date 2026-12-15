@@ -27,7 +27,7 @@ import {
   runHarness,
 } from '../harness/adapter.ts';
 import { adapterForHandle, adapterNamed } from '../harness/index.ts';
-import type { SessionHost } from '../host/host.ts';
+import type { PlacementHost } from '../host/host.ts';
 import type { SessionRecord } from '../store/types.ts';
 import { workspaceId } from '../workspace/identity.ts';
 import {
@@ -216,10 +216,13 @@ export async function launchSession(
           configuredCommand: commandOf(agent.command),
           argv,
         });
-        placed = { listing, run };
+        placed = { listing: run.listing ?? listing, run };
       },
     });
-    return { record, hosted: await verified(root, choice, placed) };
+    return {
+      record: placed?.listing.record ?? record,
+      hosted: await verified(root, choice, placed),
+    };
   } catch (error) {
     if (recorded === undefined) throw error;
     throw new WardError(
@@ -368,7 +371,7 @@ export async function resumeSession(
               configuredCommand: commandOf(agent.command),
               argv,
             });
-            placed = { listing, run };
+            placed = { listing: run.listing ?? listing, run };
           } finally {
             // Cleared even when the placement failed: left standing, the dead
             // window would wear this session's tag under an epoch the record
@@ -378,7 +381,10 @@ export async function resumeSession(
         },
       });
       await forgetRestartNotice(root, id);
-      return { record, hosted: await verified(root, choice, placed) };
+      return {
+        record: placed?.listing.record ?? record,
+        hosted: await verified(root, choice, placed),
+      };
     } catch (error) {
       if (!wrote) throw error;
       const cause = `${choice.kind}: ${messageOf(error)}`;
@@ -481,7 +487,7 @@ export interface EarlierRun extends LocateResult {
 export async function locateSession(
   root: string,
   id: string,
-  host?: SessionHost,
+  host?: PlacementHost,
 ): Promise<SessionLocation> {
   // Closed sessions locate too: reflection reads finished work, and refusing
   // a closed id would put the harness history of everything that ever
@@ -532,13 +538,30 @@ async function refuseUnresumable(
   }
   await appendSessionEvent(root, record.id, 'resume-failed', `history not found at ${path}`);
   const role = await standingRole(root, record, here);
-  throw new WardError(
+  throw new UnresumableError(
+    record,
     `session ${record.id} has no harness history on ${here} (looked at ${path}) — ${note}. ` +
       'The attempt is recorded as resume-failed, and the session stays open: Ward never closes ' +
       `it for you${role === undefined ? '' : `, and while it is open it is still ${role.is}`}. ` +
       `If its run held nothing to keep, end it and start afresh: ward session close ${record.id}, ` +
       `then ${role === undefined ? freshOpen(record) : `${role.join} (or ${freshOpen(record)})`}`,
   );
+}
+
+/**
+ * The refusal for a session whose history is not on this machine, the machine
+ * it ran on (or none recorded). It carries the record so that a caller with a
+ * human at its terminal can offer to close it and open a fresh session in its
+ * place (design/0123-bare-rooms-and-replacing-unresumable/); the refusal for another
+ * machine's session is a plain WardError, since its history may well exist
+ * where it ran.
+ */
+export class UnresumableError extends WardError {
+  readonly record: SessionRecord;
+  constructor(record: SessionRecord, message: string) {
+    super(message);
+    this.record = record;
+  }
 }
 
 /**

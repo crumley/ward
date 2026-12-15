@@ -502,9 +502,36 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'f136358aefa55e6a7fac5c0b16cb1b1b4458401e7484cb91bcce1c44d7687ad5',
         era: 'design 0115 (restart --assume-idle)',
       },
-      // Current since the merge rule was relaxed: an agent merges a pull
-      // request, or lands a stewardship branch, only on a human's explicit
-      // direction for that pull request, branch or named batch.
+      // The merge rule relaxed: an agent merges a pull request, or lands a
+      // stewardship branch, only on a human's explicit direction for that
+      // pull request, branch or named batch.
+      {
+        sha256: '3df75d9480166594bff98c3e1410921e26b3f6c9efba2eefa30a8adbd1232168',
+        era: 'merge on explicit direction',
+      },
+      // design 0119 — --assume-idle passes only a run whose idle Ward cannot
+      // read; a run it reads busy is refused on the word too.
+      {
+        sha256: 'e7ea94d7102f25922ace49f52d97151b24a0b9037764315b106eb51425fce5f8',
+        era: 'design 0119 (a measured busy refuses under --assume-idle)',
+      },
+      // design 0120 — a note's date is when its words were last written, Ward
+      // dates an appended note, and each floor may set its own dream size. A
+      // bare room still served an agent, and an unresumable session offered
+      // no replacement at a terminal.
+      {
+        sha256: 'f7032cc96a1ef464308d211c2b7458461fc7430b9016e177533417334d1443a5',
+        era: "design 0120 (note dates, a floor's dream size)",
+      },
+      // design 0123 — a declared agent is refused a bare room, and resume and
+      // attach at a terminal offer to replace a session with no history to
+      // resume (--on-unresumable).
+      {
+        sha256: 'af70d4557cbe11c61b2e4140ff2827675eac0a719ce5a8a8d5dd8ae0898d808e',
+        era: 'design 0123 (agents refused bare rooms; replacing an unresumable session)',
+      },
+      // Current since design 0126: a close refuses while a process runs in a
+      // worktree it would remove.
     ],
   },
 ];

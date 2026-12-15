@@ -17,7 +17,8 @@
 // the emission: optional fields are simply absent from `required`.
 import { z } from 'zod';
 import { WardError } from '../errors.ts';
-import { workStateSchema } from '../store/types.ts';
+import { FULL_HOST_KINDS, HOST_KINDS } from '../host/host.ts';
+import { hostedKindSchema, rexBindingSchema, workStateSchema } from '../store/types.ts';
 import { FLOOR_COLORS } from '../theme/palette.ts';
 
 /** A floor color, by its name in the palette (design/0060-floor-identity/). */
@@ -152,6 +153,47 @@ export const workingOnShape = z.strictObject({
   slug: z.string(),
 });
 
+export const hostKindShape = z.enum(HOST_KINDS);
+
+/**
+ * What a live run says of itself (design/0118-rex-host-first-slice/), from a
+ * host that keeps the run's own report (OSC 7501, Program Status). `state` is
+ * `unreported` when there is none to believe, and `reason` says why — a
+ * report the host kept but that its run did not make now is never shown as
+ * the run's state.
+ */
+export const programShape = z.strictObject({
+  state: z.enum(['idle', 'working', 'done', 'blocked', 'error', 'unreported']),
+  /** What a blocked run waits for, as it said: permission, question, auth. */
+  blockedOn: z.string().optional(),
+  /** When the host received the report. */
+  at: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type ProgramShape = z.infer<typeof programShape>;
+
+/**
+ * What a run's window holds after its host restarted under it
+ * (design/0125-rex-host-real-workspace/): the run the host brought back
+ * (`run`, read as live), a shell the host put there (`shell`), or anything
+ * else (`foreign`) — both read as gone. Reported, never acted on.
+ */
+export const restoredShape = z.enum(['run', 'shell', 'foreign']);
+
+/**
+ * Where a session's run stands, on its status row (design/0118-rex-host-first-slice/) —
+ * present only for a run whose host keeps the run's own report, so the glance
+ * spends no host call on a host that has nothing to add to it.
+ */
+export const statusRunShape = z.strictObject({
+  kind: hostKindShape,
+  state: z.enum(['live', 'exited', 'gone', 'unknown']),
+  program: programShape.optional(),
+  reason: z.string().optional(),
+  /** What the run's window holds after its host restarted under it (0125). */
+  restored: restoredShape.optional(),
+});
+
 export const statusSessionShape = z.strictObject({
   id: z.string(),
   purpose: z.string(),
@@ -168,6 +210,8 @@ export const statusSessionShape = z.strictObject({
    * coordinator. Derived from the records, per machine; never stored.
    */
   attending: z.literal(true).optional(),
+  /** Where its run stands, from a host that keeps the run's own report (0118). */
+  run: statusRunShape.optional(),
 });
 export type StatusSessionShape = z.infer<typeof statusSessionShape>;
 
@@ -1071,6 +1115,13 @@ export type ReflectionRecordShape = z.infer<typeof reflectionRecordShape>;
 
 // -- dream (design/0114-dream/) ------------------------------------------------
 
+/** One dream rule as it resolved, with the level of the record that answered. */
+const dreamSettingShape = z.strictObject({
+  value: cadenceRuleShape,
+  /** `floor`: set on the floor's record (0120); `workspace`: on the workspace record; `default`: Ward's. */
+  from: z.enum(['floor', 'workspace', 'default']),
+});
+
 /** The cadence the `dream due` finding reads, as the packet reports it. */
 const dreamRulesShape = z.strictObject({
   /** A floor's notes at or past this many bytes make a dream due; `off`, never. */
@@ -1124,7 +1175,9 @@ export const dreamPacketShape = z.strictObject({
       dated: z.number().int().nonnegative(),
       oldest: z.string().optional(),
       newest: z.string().optional(),
-      /** At or past the size the `dream due` finding warns at. */
+      /** The size this floor's notes are held to, and the level of the record that set it (0120). */
+      limit: dreamSettingShape,
+      /** At or past that size: what the `dream due` finding warns at. */
       over: z.boolean(),
       /** The floor's claimed repositories, each with its canonical checkout here when it has one. */
       repositories: z.array(z.strictObject({ name: z.string(), checkout: z.string().optional() })),
@@ -1177,16 +1230,16 @@ export const dreamRecordShape = z.strictObject({
 });
 export type DreamRecordShape = z.infer<typeof dreamRecordShape>;
 
-const dreamSettingShape = z.strictObject({
-  value: cadenceRuleShape,
-  /** `workspace`: set on the workspace record; `default`: Ward's. */
-  from: z.enum(['workspace', 'default']),
-});
-
-/** `dream cadence` (0114): the dream's part of the workspace's cadence, shown or changed. */
+/**
+ * `dream cadence` (0114, 0120): the dream's part of the workspace's cadence,
+ * or one floor's size, shown or changed.
+ */
 export const dreamCadenceShape = z.strictObject({
+  /** `workspace`: the workspace's part; `floor`: one floor's size (0120). */
+  scope: z.enum(['workspace', 'floor']),
+  floor: z.number().int().nonnegative().optional(),
   outcome: z.enum(['shown', 'changed', 'unchanged']),
-  /** What the workspace record holds; an absent key is Ward's default. */
+  /** What this level of the record holds (a floor's, `bytes` at most); an absent key is inherited. */
   recorded: z.strictObject({
     bytes: cadenceRuleShape.optional(),
     days: cadenceRuleShape.optional(),
@@ -1525,7 +1578,7 @@ export type WorkspaceRegistryShape = z.infer<typeof workspaceRegistryShape>;
  * when the host could not answer (never read as gone).
  */
 export const sessionLiveShape = z.strictObject({
-  kind: z.enum(['tmux']),
+  kind: hostKindShape,
   state: z.enum(['live', 'exited', 'gone', 'unknown']),
   /** The floor whose host the window belongs in, derived from the records. */
   floor: z.number().int().nonnegative(),
@@ -1539,6 +1592,10 @@ export const sessionLiveShape = z.strictObject({
   strangers: z.array(z.string()),
   /** The command that joins the host, when there is one to join. */
   join: z.string().optional(),
+  /** The run's own report, from a host that keeps one, while the run is live (0118). */
+  program: programShape.optional(),
+  /** What the window holds after its host restarted under the run (0125). */
+  restored: restoredShape.optional(),
 });
 export type SessionLiveShape = z.infer<typeof sessionLiveShape>;
 
@@ -1597,7 +1654,11 @@ export const sessionMutationShape = z.strictObject({
         /** On `cleared` (0107): the handle held before the clear — the earlier run. */
         handle: z.string().optional(),
         /** The detached host a launch was placed in (0031); absent for a foreground run. */
-        host: z.enum(['tmux']).optional(),
+        host: hostedKindSchema.optional(),
+        /** Where a Rex-hosted launch stands (0124): its block, the server's host and instance ids. */
+        binding: rexBindingSchema.strict().optional(),
+        /** On a `resumed` event the host brought back itself (0121, adoption): `host`. */
+        by: z.literal('host').optional(),
       }),
     )
     .optional(),
@@ -1637,7 +1698,7 @@ export const sessionMutationShape = z.strictObject({
   /** What `session close` did to the live half (0031): present when the latest launch was hosted. */
   teardown: z
     .strictObject({
-      kind: z.enum(['tmux']),
+      kind: hostKindShape,
       outcome: z.enum(['closed', 'absent', 'refused', 'unknown']),
       window: z.string().optional(),
       detail: z.string(),
@@ -1663,7 +1724,8 @@ export const sessionMoveShape = z.strictObject({
       group: z.string(),
       window: z.string(),
       floor: z.number().int().nonnegative(),
-      join: z.string(),
+      /** The command that joins the host — absent on a host no command joins (0118). */
+      join: z.string().optional(),
     })
     .optional(),
   next: z.string().optional(),
@@ -1684,7 +1746,7 @@ export const sessionResumeAllShape = z.strictObject({
   machine: z.string(),
   /** False for the plan alone — nothing was started; true when `--go` enacted it. */
   enacted: z.boolean(),
-  kind: z.enum(['tmux']),
+  kind: z.enum(FULL_HOST_KINDS),
   /** The `--floor` narrowing, when one was given. */
   floor: z.number().int().nonnegative().optional(),
   sessions: z.array(
@@ -1764,14 +1826,15 @@ const restartRowShape = z.strictObject({
   detail: z.string(),
   /**
    * Which technique decided idle or busy: the run's own report, or its screen.
-   * On a row whose idle was `assumed`, present only when that technique read
-   * the run busy — the reading the operator's word was taken over.
+   * Absent on a row whose idle was `assumed`: no technique could read it
+   * (design/0119-assume-idle-measured-busy-refuses/).
    */
   signal: z.enum(['program-status', 'screen']).optional(),
   /**
    * On a `restart` row (design/0115-restart-assume-idle/): `measured` when Ward
    * read the run idle, `assumed` when it restarts on the operator's word
-   * (`--assume-idle`) because it could not read idle, or read busy.
+   * (`--assume-idle`) because it has no way to read idle. A run it reads busy
+   * is a `busy` row, on the word or not (design/0119-assume-idle-measured-busy-refuses/).
    */
   idle: z.enum(['measured', 'assumed']).optional(),
   /** Present on a row that was attempted. */
@@ -1803,7 +1866,7 @@ export const sessionRestartOneShape = restartRowShape;
 export const sessionRestartAllShape = z.strictObject({
   machine: z.string(),
   enacted: z.boolean(),
-  kind: z.enum(['tmux']),
+  kind: z.enum(FULL_HOST_KINDS),
   floor: z.number().int().nonnegative().optional(),
   /** Whether the sweep was planned on the operator's word that the runs are idle (`--assume-idle`). */
   assumeIdle: z.boolean(),

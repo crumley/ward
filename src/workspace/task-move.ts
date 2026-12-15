@@ -27,6 +27,7 @@ import { hostedBy, hostOf, liveStateOf } from '../agent/host.ts';
 import { refreshHosted } from '../agent/naming.ts';
 import { WardError } from '../errors.ts';
 import type { SessionHost } from '../host/host.ts';
+import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
 import {
@@ -132,7 +133,7 @@ export async function moveTasks(
   options: TaskMoveOptions = {},
 ): Promise<TaskMoveReport> {
   const env = options.env ?? process.env;
-  const host = options.host ?? hostOf('tmux', env);
+  const host = options.host ?? hostOf(DEFAULT_DETACHED_KIND, env);
   if ((options.slug === undefined) !== (options.from === undefined)) {
     throw new WardError(
       '--slug and --from go together: --slug TEXT --from FLOOR selects the closed tasks on that ' +
@@ -187,7 +188,7 @@ export async function moveTasks(
   // The live half, after the lock, as a floor's move does it: a floor session
   // that was working the task reads as its floor's again, and its window is
   // renamed to say so.
-  const refreshed = await refreshHosted(root, host, 'tmux');
+  const refreshed = await refreshHosted(root, host, host.kind);
   return refreshed === undefined
     ? report
     : { ...report, hosts: { renamed: refreshed.renamed, failed: refreshed.failed } };

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
 import { hostFindings } from '../agent/host-findings.ts';
+import { rexFindings } from '../agent/rex-findings.ts';
 import {
   type AgentProvenance,
   type Resolved,
@@ -87,6 +88,7 @@ import {
   LEGACY_WORKTREES_DIR,
   LEGACY_WORKTREES_IGNORE,
 } from './layout.ts';
+import { probeProcessTable } from './occupants.ts';
 import { findStandingProject, GROUND_FLOOR, readProjects } from './projects.ts';
 import { dueClause, type ReflectionDue, reflectionsDue } from './reflection.ts';
 import { listRepositoryNames, remoteKey } from './repos.ts';
@@ -264,6 +266,7 @@ async function machineChecks(
   findings.push(await qmdFinding());
 
   findings.push(pickerFinding());
+  findings.push(processTableFinding());
   findings.push(...(await shellFindings()));
   findings.push(globalConfigFinding(config));
   findings.push(await workspaceRegistryFinding());
@@ -357,6 +360,36 @@ function pickerFinding(): Finding {
           '(without it, wrcd/wwcd list the candidates and ask you to name one)',
       }
     : { check, severity: 'ok', message: 'fzf available — the shell layer can pick interactively' };
+}
+
+/**
+ * Whether this machine can list its processes
+ * (design/0127-doctor-and-wording-followups/). A task close checks that no
+ * process stands in a worktree it removes (design/0126-close-refuses-running-process/),
+ * and where the table cannot be read it proceeds unchecked and says so at
+ * every close. Doctor says it once, with the reason, so the degraded gate is
+ * known before a close meets it (§20). `warn`, never `error`: closes still
+ * work, without that one check.
+ */
+export function processTableFinding(env: NodeJS.ProcessEnv = process.env): Finding {
+  const check = 'processes';
+  const probe = probeProcessTable(env);
+  return 'unavailable' in probe
+    ? {
+        check,
+        severity: 'warn',
+        message:
+          `this machine cannot list its processes (${probe.unavailable}) — ward task close ` +
+          'cannot check for a process running in a worktree it removes, and proceeds unchecked, ' +
+          'saying so at each close',
+      }
+    : {
+        check,
+        severity: 'ok',
+        message:
+          `processes listed ${probe.read} — ward task close checks for a process running in a ` +
+          'worktree before it removes it',
+      };
 }
 
 /**
@@ -869,6 +902,9 @@ async function workspaceChecks(
   // The detached host joined against every session record
   // (design/0031-detached-session-hosting/): reported, never repaired.
   findings.push(...(await hostFindings(root, record?.id, agent.host)));
+  // Rex beside it (design/0125-rex-host-real-workspace/): said only on a
+  // machine that places runs there, or where an open record names it.
+  findings.push(...(await rexFindings(root, record?.id, agent.host)));
   findings.push(...(await restartNoticeFindings(record?.id)));
   if (record?.id !== undefined) findings.push(...(await recordIndexFindings(root, record.id)));
 
@@ -1005,7 +1041,9 @@ async function dreamDueFindings(root: string, now: Date): Promise<Finding[]> {
   if (due === undefined) return [];
   const reasons = [
     ...due.over.map(
-      (floor) => `floor ${floor.floor}'s notes are ${floor.bytes} bytes, past the size`,
+      (floor) =>
+        `floor ${floor.floor}'s notes are ${floor.bytes} bytes, past its size of ${floor.limit}` +
+        ` (${floor.from === 'floor' ? "the floor's own" : floor.from === 'workspace' ? "the workspace's" : "Ward's default"})`,
     ),
     ...(due.days === undefined
       ? []

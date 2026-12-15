@@ -22,6 +22,7 @@ import type { PrForgeState } from '../forge/gh.ts';
 import type { RepoLocation } from '../global/locate.ts';
 import type { RegistryReport, WorkspaceListing } from '../global/registry.ts';
 import type { RestartNotice } from '../global/restart-notice.ts';
+import type { ProgramState } from '../host/host.ts';
 import type { AdoptionReport } from '../shell/adopt.ts';
 import {
   type ProjectRecord,
@@ -91,6 +92,7 @@ import type {
   DoctorShape,
   GuideShape,
   PrForgeShape,
+  ProgramShape,
   ProjectClaimShape,
   ProjectIdentityShape,
   ProjectListShape,
@@ -256,6 +258,19 @@ function statusSessionJson(session: SessionStatus): StatusSessionShape {
     history: session.history,
     ...(session.workingOn === undefined ? {} : { workingOn: { ...session.workingOn } }),
     ...(session.attending === true ? { attending: true as const } : {}),
+    ...(session.run === undefined
+      ? {}
+      : {
+          run: {
+            kind: session.run.kind,
+            state: session.run.state,
+            ...(session.run.program === undefined
+              ? {}
+              : { program: programJson(session.run.program) }),
+            ...(session.run.reason === undefined ? {} : { reason: session.run.reason }),
+            ...(session.run.restored === undefined ? {} : { restored: session.run.restored }),
+          },
+        }),
   };
 }
 
@@ -1148,6 +1163,8 @@ export function sessionMutationJson(
             at: event.at,
             ...(event.cause === undefined ? {} : { cause: event.cause }),
             ...(event.host === undefined ? {} : { host: event.host }),
+            ...(event.binding === undefined ? {} : { binding: event.binding }),
+            ...(event.by === undefined ? {} : { by: event.by }),
             ...(event.task === undefined ? {} : { task: event.task }),
             ...(event.session === undefined ? {} : { session: event.session }),
             ...(event.handle === undefined ? {} : { handle: event.handle }),
@@ -1267,6 +1284,23 @@ function liveJson(live: NonNullable<SessionOverlay['live']>): SessionLiveShape {
     ...(live.reason === undefined ? {} : { reason: live.reason }),
     strangers: [...live.strangers],
     ...(live.join === undefined ? {} : { join: live.join }),
+    ...(live.program === undefined ? {} : { program: programJson(live.program) }),
+    ...(live.restored === undefined ? {} : { restored: live.restored }),
+  };
+}
+
+/** A run's own report as the `--json` documents carry it (design/0118-rex-host-first-slice/). */
+export function programJson(program: ProgramState): ProgramShape {
+  if (program.outcome === 'unreported') {
+    return {
+      state: 'unreported',
+      ...(program.reason === undefined ? {} : { reason: program.reason }),
+    };
+  }
+  return {
+    state: program.state,
+    ...(program.blockedOn === undefined ? {} : { blockedOn: program.blockedOn }),
+    ...(program.at === undefined ? {} : { at: program.at }),
   };
 }
 

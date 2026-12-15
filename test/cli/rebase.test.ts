@@ -29,7 +29,7 @@ test('a declared agent is refused the inference; with an explicit code it procee
   expect(refused.stderr).toContain('a declared agent passes scope explicitly');
   expect(refused.stderr).toContain('ward worktree rebase ADDRESS');
 
-  const explicit = await callWardEnv(['worktree', 'rebase', 't1'], wtDir, { WARD_AGENT: '1' });
+  const explicit = await callWardEnv(['worktree', 'rebase', 'f0t1'], wtDir, { WARD_AGENT: '1' });
   expect(explicit.exitCode).toBe(0);
   expect(explicit.stdout).toContain('current');
   expect(explicit.stdout).not.toContain('from the working directory');

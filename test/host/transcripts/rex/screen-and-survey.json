@@ -1,0 +1,218 @@
+{
+  "scenario": "screen-and-survey",
+  "recordedWith": "rex 1.0.1 (api 31)",
+  "steps": [
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"host_id\":\"ID1\",\"instance_id\":\"ID2\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "new",
+        "ws-survey-f1-alpha",
+        "--window",
+        "f1 one",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=one-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-one"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"initial_windows\":[{\"window_id\":\"window:WINDOW1\",\"block_ids\":[\"block:BLOCK1\"]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"label\":\"ws-survey-f1-alpha\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK1\"}]}]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "new",
+        "--session",
+        "session:SESSION1",
+        "f1 two",
+        "--focus=false",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=two-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-two"
+      ],
+      "exit": 0,
+      "stdout": "{\"window_id\":\"window:WINDOW2\",\"block_ids\":[\"block:BLOCK2\"]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "process"
+      ],
+      "exit": 0,
+      "stdout": "{\"last_exit\":null,\"child\":{\"pid\":\"PID1\",\"name\":\"bash\"},\"foreground\":{\"pid\":\"PID1\",\"name\":\"bash\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "call",
+        "-b",
+        "block:BLOCK1",
+        "size"
+      ],
+      "exit": 0,
+      "stdout": "{\"rows\":24}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "capture",
+        "-b",
+        "block:BLOCK1"
+      ],
+      "exit": 0,
+      "stdout": "stand-in ready\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "new",
+        "--session",
+        "ws-survey-f1-alpha",
+        "by hand",
+        "--focus=false",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--json",
+        "--",
+        "/bin/sh",
+        "-c",
+        "sleep 600"
+      ],
+      "exit": 0,
+      "stdout": "{\"window_id\":\"window:WINDOW3\",\"block_ids\":[\"block:BLOCK3\"]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "ls",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-survey-f1-alpha\"}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"label\":\"ws-survey-f1-alpha\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK1\"}]}]},{\"window_id\":\"window:WINDOW2\",\"label\":\"f1 two\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK2\"}]}]},{\"window_id\":\"window:WINDOW3\",\"label\":\"by hand\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK3\"}]}]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "window:WINDOW3"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW2\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW2"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

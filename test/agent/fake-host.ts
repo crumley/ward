@@ -3,6 +3,7 @@
 // and records every request — what was placed, closed, viewed, and entered — so a test can assert what Ward ASKED of a host without a real one.
 import type {
   CloseResult,
+  CompleteHost,
   DismissRequest,
   DismissResult,
   FindResult,
@@ -19,14 +20,15 @@ import type {
   RenameRequest,
   RestampResult,
   ScreenResult,
-  SessionHost,
   TypeRequest,
   TypeResult,
   View,
   ViewRequest,
 } from '../../src/host/host.ts';
+// The fake stands in for tmux, so a caller stands in it by tmux's variables.
+import { CALLER_VARIABLES } from '../../src/host/tmux.ts';
 
-export interface FakeHost extends SessionHost {
+export interface FakeHost extends CompleteHost {
   readonly placed: PlaceRequest[];
   readonly closed: string[];
   readonly views: ViewRequest[];
@@ -231,6 +233,7 @@ export function fakeHost(options: FakeHostOptions = {}): FakeHost {
     runDetached(command: readonly string[], cwd: string, env: Readonly<Record<string, string>>) {
       detached.push({ command, cwd, env: { ...env } });
     },
+    callerVariables: CALLER_VARIABLES,
     callerWindow: () => options.caller,
     rename(request: RenameRequest): Renamed {
       renames.push(request);

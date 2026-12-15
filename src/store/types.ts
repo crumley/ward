@@ -36,22 +36,37 @@ export const reflectionCadenceSchema = z.object({
 export type ReflectionCadenceRecord = z.infer<typeof reflectionCadenceSchema>;
 
 /**
+ * The dream's part of a floor's cadence (design/0120-note-dates-and-floor-dream-size/):
+ * `bytes` alone, the size this floor's notes may reach before a dream is due,
+ * overriding the workspace's. The time rule is one clock for the workspace and
+ * has no floor spelling, so a floor's record cannot carry a key nothing reads.
+ * Guarded by format level 9: a Ward at level 8 would drop it when it rewrites
+ * the floor's record.
+ */
+export const floorDreamCadenceSchema = z.object({
+  bytes: cadenceRuleSchema.optional(),
+});
+export type FloorDreamCadenceRecord = z.infer<typeof floorDreamCadenceSchema>;
+
+/**
  * The cadence block (design/0113-reflection-due/), carried by the workspace
  * record (the workspace's defaults) and by a floor's record (that floor's
  * override, per key). One sub-block per routine, named for the routine's verb
  * family, so a later routine adds its own beside `reflection` without moving
  * it. Guarded by format level 7: an older Ward would drop the block when it
- * rewrites the record.
+ * rewrites the record. A floor's `dream` part is its size alone (level 9).
  */
 export const cadenceSchema = z.object({
   reflection: reflectionCadenceSchema.optional(),
+  dream: floorDreamCadenceSchema.optional(),
 });
 export type CadenceRecord = z.infer<typeof cadenceSchema>;
 
 /**
  * When the notes are due a dream (design/0114-dream/): `bytes`, the size a
- * floor's notes reach, and `days` since the last dream of every floor. Kept on
- * the workspace record alone: a dream is the workspace's, not a floor's.
+ * floor's notes reach, and `days` since the last dream of every floor. The
+ * workspace's part; a floor may override `bytes` alone
+ * (design/0120-note-dates-and-floor-dream-size/).
  */
 export const dreamCadenceSchema = z.object({
   bytes: cadenceRuleSchema.optional(),
@@ -61,8 +76,8 @@ export type DreamCadenceRecord = z.infer<typeof dreamCadenceSchema>;
 
 /**
  * The workspace record's cadence block: the routines' parts a floor may
- * override, and the dream's part (design/0114-dream/), which only the
- * workspace carries. Guarded by format level 8.
+ * override, and the dream's whole part (design/0114-dream/), its clock
+ * included, which only the workspace carries. Guarded by format level 8.
  */
 export const workspaceCadenceSchema = cadenceSchema.extend({
   dream: dreamCadenceSchema.optional(),
@@ -238,7 +253,7 @@ export const projectSchema = z
      * This floor's routine cadences (design/0113-reflection-due/): each key
      * set here overrides the workspace record's for this floor alone, and a
      * key left out inherits it. Written only by `ward reflection cadence
-     * --floor`.
+     * --floor` and, for the dream's size, `ward dream cadence --floor`.
      */
     cadence: cadenceSchema.optional(),
     /**
@@ -489,10 +504,32 @@ export type SessionScope = z.infer<typeof sessionScopeSchema>;
 /**
  * The detached hosts a launch can be placed in (design/0031-detached-session-hosting/):
  * the `agent.host` values other than the foreground baseline. A new host is a
- * new value here and an implementation under src/host/.
+ * new value here and an implementation under src/host/. `rex`
+ * (design/0124-rex-host-in-the-record/) arrived at format level 10: an older
+ * Ward's enum is `tmux` alone, so a launch event naming Rex is one it cannot
+ * parse.
  */
-export const hostedKindSchema = z.enum(['tmux']);
+export const hostedKindSchema = z.enum(['tmux', 'rex']);
 export type HostedKind = z.infer<typeof hostedKindSchema>;
+
+/**
+ * What the record keeps of a run Rex holds (design/0124-rex-host-in-the-record/),
+ * on the launch event that placed it: Rex windows carry no tags, so the record
+ * itself is the tag. `block` is the terminal block the run was started in, a
+ * UUIDv7 Rex never reissues and keeps across its own restart; `hostId` is the
+ * server's `host_id`, which also survives a restart and tells two servers on
+ * one machine apart; `instanceId` is the server's `instance_id` when the run
+ * was placed, which changes at every server start, so a block found under
+ * another instance holds something the host brought back, not the run Ward
+ * placed. Launch provenance, like `host`: whether the run is live is read from
+ * Rex at read time, never stored.
+ */
+export const rexBindingSchema = z.object({
+  block: z.string().min(1),
+  hostId: z.string().min(1),
+  instanceId: z.string().min(1),
+});
+export type RexBinding = z.infer<typeof rexBindingSchema>;
 
 /**
  * One lifecycle event on a session (intent/01-concepts/02-sessions-and-lifecycle.md,
@@ -567,6 +604,22 @@ export const sessionEventSchema = z.object({
    * launch is the one whose `at` is the hosted window's epoch.
    */
   host: hostedKindSchema.optional(),
+  /**
+   * Where a Rex-hosted launch stands (design/0124-rex-host-in-the-record/):
+   * written on the `opened` or `resumed` event that names `host: rex`, by the
+   * same store write, once the run is placed. Absent on a tmux launch, whose
+   * window carries its own tags, and on a Rex launch whose placement failed.
+   */
+  binding: rexBindingSchema.optional(),
+  /**
+   * Who brought the run back, on a `resumed` event: `host` when the host
+   * restored the recorded run itself after its own restart, and Ward adopted
+   * it rather than starting a second one (design/0121-rex-host-replanned/,
+   * Adoption). Such an event carries the same block and the server's new
+   * instance. Absent on every resume Ward started. Nothing writes it yet:
+   * the shape is in place so the record does not widen again for adoption.
+   */
+  by: z.literal('host').optional(),
 });
 export type SessionEvent = z.infer<typeof sessionEventSchema>;
 

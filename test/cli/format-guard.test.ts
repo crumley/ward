@@ -55,6 +55,7 @@ const REFUSED: ReadonlyArray<readonly [action: string, argv: readonly string[]]>
   ['dream-record', ['dream', 'record', 'workspace.md']],
   ['dream-cadence', ['dream', 'cadence']],
   ['dream-cadence', ['dream', 'cadence', '--days', '7']],
+  ['dream-cadence', ['dream', 'cadence', '--floor', '0', '--bytes', '36000']],
   ['task-list', ['task', 'list']],
   ['task-list', ['task', 'list', '--all', '--json']],
   ['task-open', ['task', 'open', 'another']],

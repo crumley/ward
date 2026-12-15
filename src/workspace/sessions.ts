@@ -15,6 +15,7 @@ import { requireFormatFor } from '../store/format.ts';
 import { withStoreLock } from '../store/lock.ts';
 import {
   type HostedKind,
+  type RexBinding,
   type SessionEvent,
   type SessionRecord,
   sessionRecordType,
@@ -323,6 +324,37 @@ export async function recordResume(
     await recording.withinLock?.({ scopeDir: open.scopeDir, record });
     return record;
   });
+}
+
+/**
+ * Complete a Rex launch's event with where the run stands
+ * (design/0124-rex-host-in-the-record/), and commit it. Called by the
+ * placement INSIDE the store write that recorded the launch — the lock is the
+ * caller's — once the host has named the block: the launch was committed
+ * first, so a placement that fails still leaves the attempt on the record,
+ * and this second commit makes the record the run's tag. The latest launch
+ * event is the one completed; every earlier entry stays as written.
+ */
+export async function keepBinding(
+  root: string,
+  listing: OpenSessionListing,
+  binding: RexBinding,
+): Promise<OpenSessionListing> {
+  const events = [...(listing.record.events ?? [])];
+  const at = events.findLastIndex((event) => event.event === 'opened' || event.event === 'resumed');
+  const launch = events[at];
+  if (launch === undefined) {
+    throw new WardError(`session ${listing.record.id} has no launch event to bind`);
+  }
+  events[at] = { ...launch, binding };
+  const record: SessionRecord = { ...listing.record, events };
+  await writeSession(root, listing.scopeDir, record);
+  commitRecords(
+    root,
+    `Record where session ${record.id} runs in ${launch.host ?? 'its host'}`,
+    sessionRecordType(listing.scopeDir, record.id).relPath,
+  );
+  return { scopeDir: listing.scopeDir, record };
 }
 
 /**

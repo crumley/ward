@@ -243,6 +243,28 @@ done:
    holds nothing unmerged, and a `sandbox`'s scratch was declared disposable at creation
    (`00-domain-model.md`, Anchor). Tearing down a worktree that still holds unmerged _deliverable_
    work — the abandoned close — is the §18 case and takes explicit authority (Task states, below).
+   Nor is any anchor torn down while a process is still running in it: the close refuses, naming
+   what runs there, and Ward never stops the process itself. _Why:_ a run whose files vanish under
+   it fails for reasons that are not its own, and which runs may be stopped is the human's to
+   decide.
+6. **Close the sessions working it.** The close also closes every session working the task: the
+   task's own sessions, and a project-scope session that has taken the task up as the one it is
+   working — never the project's standing session, the one its attending works from, which was
+   opened for the project rather than for any task. Each is closed as that session's deliberate
+   close (`02-sessions-and-lifecycle.md`), so its live hosting goes with it
+   (`../02-subsystems/01-session-multiplexer.md`), and the close names each session it closed and
+   how to pick its conversation up again. **Why:** a session working a task exists for that task;
+   left open once the task is done, it keeps a run and its window standing on finished work until
+   the human remembers to close it — while the conversation itself may still be wanted, so the close
+   says how to reach it rather than leaving it to be found. **Why never the standing session:** a
+   task closing ends nothing it was opened for. **While the run of such a project-scope session is
+   in the middle of a turn or holding background work, the close is refused**, before it changes
+   anything, naming the session; Ward neither waits for the run nor closes the task around it. **Why
+   refuse rather than close anyway:** ending a run mid-turn discards working state the record does
+   not hold, which takes the human's authority (`../00-foundation/01-principles.md` §18), and the
+   task being done does not make an unfinished turn disposable. **Why not skip the session:** a
+   close that left it open would leave standing exactly the run this step exists to end, and say
+   nothing.
 
 This whole sequence is something Ward **manages**, not something the human is left to remember.
 
@@ -321,10 +343,10 @@ Local↔remote linkage is an **orthogonal attribute** that can change in any non
 
 ## Canonical home for
 
-- **The task lifecycle** — creation → execution → PR-set → merge → close → cleanup — and the
-  **normative task states** (stored `active | paused | closed`; `in-review` derived from the open-PR
-  set; the close **outcome** `delivered | abandoned`, an attribute recorded at close, not a fourth
-  state).
+- **The task lifecycle** — creation → execution → PR-set → merge → close → cleanup, the close
+  closing the sessions working the task (never the project's standing session) — and the **normative
+  task states** (stored `active | paused | closed`; `in-review` derived from the open-PR set; the
+  close **outcome** `delivered | abandoned`, an attribute recorded at close, not a fourth state).
 - **The task's discoverable cast** — who is involved (resident, charge nurse, rooms, sessions),
   derived from its session logs and containment rather than stored.
 - **Local-only vs. remote-linked tasks** and the attach/merge transitions (identity stays stable).

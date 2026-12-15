@@ -90,3 +90,51 @@ async function readLine(): Promise<string | null> {
     process.stdin.pause();
   }
 }
+
+// -- a session that cannot be resumed (design/0123-bare-rooms-and-replacing-unresumable/)
+//
+// When `ward session attach` or `ward session resume` finds no history for a
+// session on the machine it ran on, the session stays open and Ward never
+// closes it on its own (intent/01-concepts/02-sessions-and-lifecycle.md,
+// Recovery). The human who asked to join it is standing at the terminal, so
+// Ward may ask them one thing: close it and open a fresh session in its place.
+// The rule is the exit question's, with the default turned the other way.
+
+/** `--on-unresumable`: the answer given in advance. */
+export type OnUnresumable = 'ask' | 'keep' | 'replace';
+
+/** What a refused resume calls for: the refusal alone, the question, or the replacement. */
+export type UnresumableDecision = 'keep' | 'ask-default-no' | 'replace';
+
+export interface UnresumableSituation {
+  /** Both stdin and stdout are terminals: someone is there to answer. */
+  readonly tty: boolean;
+  /** The caller declared itself an agent (WARD_AGENT). */
+  readonly agent: boolean;
+  readonly json: boolean;
+  /** A workspace or floor session, which `ward session open` can succeed; a task's cannot. */
+  readonly replaceable: boolean;
+  readonly answer: OnUnresumable;
+}
+
+/**
+ * The rule, stated once:
+ *
+ * - A task's session is never replaced: its successor is recorded by the
+ *   agent that works the task, not launched by Ward, so there is nothing to
+ *   open in its place. The refusal names what to do.
+ * - `--on-unresumable keep|replace` is the human's answer given in advance,
+ *   honored for every caller, as `--on-exit` is.
+ * - `ask` (the default) degrades to `keep` wherever asking is impossible or
+ *   forbidden: no agent, no `--json` invocation, and no caller whose stdin or
+ *   stdout is not a terminal is ever asked.
+ * - Where it may ask, the default is no. Ward cannot tell an empty run from
+ *   a conversation whose history was lost or filed elsewhere, and replacing
+ *   the second on a tired Enter would close a thread the human wanted.
+ */
+export function unresumableDecision(situation: UnresumableSituation): UnresumableDecision {
+  if (!situation.replaceable) return 'keep';
+  if (situation.answer !== 'ask') return situation.answer;
+  if (situation.agent || situation.json || !situation.tty) return 'keep';
+  return 'ask-default-no';
+}

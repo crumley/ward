@@ -30,7 +30,9 @@ const EXPANSIONS: readonly (readonly [string, readonly string[], readonly string
   ['two values in one argument', ['{repo}:{branch}'], ['mono:b']],
   [
     'braces that are not a placeholder pass through',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal `${x}` is the case under test
     ['{}', '{A}', '${x}', '{a-b}'],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal `${x}` is the case under test
     ['{}', '{A}', '${x}', '{a-b}'],
   ],
   ['a literal with no placeholder is untouched', ['git', 'fetch'], ['git', 'fetch']],

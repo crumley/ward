@@ -452,6 +452,7 @@ test('a branch name full of shell syntax reaches the command as one argument and
   await openTask(ws, 'work', { floor: 1 });
   const elsewhere = join(scratch, `trees-${caseId}`);
   // Every character here is legal in a git branch name (a space is not).
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax is the point, not a template
   const hostile = 'x/$(touch${IFS}pwned);`touch${IFS}pwned`&&y|z\'"q>pwned';
   configure({
     mono: { worktree: { create: [script('wt', OUTSIDE_SCRIPT), elsewhere, '{branch}', '{base}'] } },
