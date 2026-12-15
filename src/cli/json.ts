@@ -11,6 +11,7 @@
 // truth, and a builder drifting from it is a compile error before it is a
 // failing test. The builders stay hand-written because they are what pin key
 // order — the byte-determinism (§6) a schema alone cannot promise.
+import type { Located } from '../agent/attach.ts';
 import type { LiveState, Teardown } from '../agent/host.ts';
 import type { Dressed } from '../agent/naming.ts';
 import type { Nudge } from '../agent/nudge.ts';
@@ -108,6 +109,7 @@ import type {
   RepoRefreshShape,
   RepoRemoveShape,
   SearchShape,
+  SessionAttachShape,
   SessionLiveShape,
   SessionLocateShape,
   SessionMutationShape,
@@ -1277,6 +1279,23 @@ export function sessionResumeAllJson(
     notHosted: plan.notHosted,
     outside: plan.outside,
     summary: tally(sessions),
+  };
+}
+
+/** `ward session attach --json` on a host joined from an app (design/0132-rex-host-attach-and-observe/). */
+export function sessionAttachJson(located: Located): SessionAttachShape {
+  const { shown } = located;
+  return {
+    id: located.record.id,
+    host: located.live.kind,
+    recreated: located.recreated,
+    adopted: located.adopted,
+    shown: shown.outcome === 'shown',
+    ...(shown.outcome === 'shown'
+      ? { client: shown.client }
+      : { notShown: shown.why, reason: shown.reason }),
+    where: { ...shown.where },
+    live: liveJson(located.live),
   };
 }
 

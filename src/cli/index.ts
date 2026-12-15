@@ -12,7 +12,15 @@ import { run } from '@optique/run';
 import picocolors from 'picocolors';
 import pkg from '../../package.json' with { type: 'json' };
 import { recordRunAfterClear } from '../agent/after-clear.ts';
-import { attachSession, type Ended, type Joined, observeSession } from '../agent/attach.ts';
+import {
+  attachSession,
+  type Ended,
+  type Joined,
+  joinsFromApp,
+  type Located,
+  observeSession,
+  type Printed,
+} from '../agent/attach.ts';
 import { pickUpConversation } from '../agent/close-working.ts';
 import {
   closeHostedSession,
@@ -71,7 +79,7 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
-import { fullHost, type ProgramState, restarting } from '../host/host.ts';
+import { fullHost, type ProgramState, restarting, type Whereabouts } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
@@ -288,6 +296,7 @@ import {
   restartRowJson,
   type SessionOverlay,
   searchJson,
+  sessionAttachJson,
   sessionLocateJson,
   sessionMutationJson,
   sessionRestartAllJson,
@@ -1399,13 +1408,14 @@ const session = command(
         action: constant('session-attach'),
         id: argument(sessionId()),
         onUnresumable: withDefault(onUnresumableOption(), 'ask' as const),
+        json: jsonFlag(),
       }),
       {
-        brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone.`,
+        brief: message`Join a detached session's live window, taking part — re-created from the record when it is gone; in Rex, bring its tab to the front in the Rex app.`,
       },
     ),
     command('observe', object({ action: constant('session-observe'), id: argument(sessionId()) }), {
-      brief: message`Watch a detached session's live window, read-only — its one window alone.`,
+      brief: message`Watch a detached session's live window, read-only — its one window alone; in Rex, print its screen once.`,
     }),
     command(
       'task',
@@ -2336,7 +2346,7 @@ async function answer(invoked: Invocation): Promise<void> {
           break;
         }
         case 'session-attach':
-          await cmdSessionJoin('attach', result.id, result.onUnresumable);
+          await cmdSessionJoin('attach', result.id, result.onUnresumable, result.json);
           break;
         case 'session-observe':
           await cmdSessionJoin('observe', result.id);
@@ -5499,24 +5509,98 @@ async function cmdSessionJoin(
   verb: 'attach' | 'observe',
   id: string,
   onUnresumable: OnUnresumable = 'keep',
+  json = false,
 ): Promise<void> {
   const root = await requireMutableWorkspace();
   const terminal = invocation().stdinIsTTY && invocation().stdoutIsTTY;
-  let joined: Joined;
+  // A document reports what an attach did without a terminal changing hands:
+  // an attach that joins this terminal to a view has nothing to report.
+  if (json && !(await joinsFromApp(root, id))) {
+    throw new WardError(
+      `--json reports an attach that brings a run forward in an app (a Rex-hosted session); ` +
+        `session ${id}'s attach joins this terminal to its window, with nothing to report — ` +
+        `drop --json, or read where it stands: ward session show ${id} --json`,
+    );
+  }
+  let joined: Joined | Located | Printed;
   try {
     joined = await joinOnce(verb, root, id, terminal);
   } catch (error) {
-    const successor = await offerReplacement(root, error, onUnresumable, false);
+    const successor = await offerReplacement(root, error, onUnresumable, json);
     // The fresh session is hosted where the old one was, and joined at once:
     // the human asked to attach, and attaching is what they get.
-    const fresh = await openSuccessor(root, successor, 'detach', 'keep', false);
+    const fresh = await openSuccessor(root, successor, 'detach', 'keep', json);
     if (fresh === undefined) return;
     joined = await joinOnce(verb, root, fresh, terminal);
+  }
+  if ('screen' in joined) {
+    reportPrinted(joined);
+    return;
+  }
+  if ('shown' in joined) {
+    if (json) printJson(sessionAttachJson(joined));
+    else reportLocated(joined);
+    return;
   }
   // An observer whose window went is back at the shell without having left:
   // say why, since tmux says only that the client detached.
   if (joined.ended !== undefined) console.error(describeEnded(joined.record.id, joined.ended));
   if (joined.exitCode !== 0) await exitWhenFlushed(joined.exitCode);
+}
+
+/**
+ * An attach on a host joined from an app (design/0132-rex-host-attach-and-observe/):
+ * what was done to the run, then whether its tab was brought to the front,
+ * and where it is either way — never "attached" where nothing was.
+ */
+function reportLocated(located: Located): void {
+  const id = located.record.id;
+  const { shown } = located;
+  const where = describeWhereabouts(shown.where);
+  if (located.adopted) {
+    console.log(pc.dim(`adopted session ${id}: Rex had brought its run back; nothing was started`));
+  } else if (located.recreated) {
+    console.log(pc.dim(`re-created session ${id} from its record (it was not running)`));
+  }
+  if (shown.outcome === 'shown') {
+    console.log(
+      `brought session ${pc.bold(id)} to the front in the Rex app ${shown.client}: ${where}`,
+    );
+    return;
+  }
+  console.log(`session ${pc.bold(id)} runs in Rex: ${where}`);
+  const hint = {
+    'no-app':
+      "open the Rex app on this machine, or one connected to this machine's Rex server, and " +
+      'choose that session and tab',
+    'several-apps':
+      'choose it in the Rex app you are using, or run this again from a tab that app shows',
+    refused:
+      "choose it there yourself, or turn on that app's Remote Control so Ward can bring tabs " +
+      'forward',
+  }[shown.why];
+  console.log(pc.yellow(`nothing was brought to the front: ${shown.reason} — ${hint}`));
+}
+
+/** `session 'ws-f1-alpha', tab 'f1t2 fix' (on server unix:…)` — where a human finds a Rex run. */
+function describeWhereabouts(where: Whereabouts): string {
+  const server = where.server === undefined ? '' : ` on server ${where.server}`;
+  return `session '${where.group}', tab '${where.tab}'${server}`;
+}
+
+/**
+ * Observe on a host with no read-only view (design/0132-rex-host-attach-and-observe/):
+ * where the run is, on stderr, then its screen as it is now, on stdout — once.
+ */
+function reportPrinted(printed: Printed): void {
+  const id = printed.record.id;
+  console.error(
+    pc.dim(
+      `session ${id}'s screen now, in Rex ${describeWhereabouts(printed.where)} — Rex has no ` +
+        `read-only view, so this is one reading; to take part: ward session attach ${id}`,
+    ),
+  );
+  console.log(printed.screen);
 }
 
 /** One attach or observe, with the lines said before the terminal changes hands. */
@@ -5525,7 +5609,7 @@ function joinOnce(
   root: string,
   id: string,
   terminal: boolean,
-): Promise<Joined> {
+): Promise<Joined | Located | Printed> {
   return (verb === 'attach' ? attachSession : observeSession)(root, id, {
     terminal,
     onReady: (prepared) => {

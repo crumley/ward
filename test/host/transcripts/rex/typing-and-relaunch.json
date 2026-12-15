@@ -820,7 +820,7 @@
         "--json"
       ],
       "exit": 0,
-      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION5\",\"label\":\"ws-survey-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-restart-f1-alpha\"}]}\n",
+      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION5\",\"label\":\"ws-show-f1-alpha\"},{\"session_id\":\"session:SESSION6\",\"label\":\"ws-survey-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-restart-f1-alpha\"}]}\n",
       "stderr": ""
     },
     {
@@ -930,7 +930,7 @@
         "--json"
       ],
       "exit": 0,
-      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION5\",\"label\":\"ws-survey-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-restart-f1-alpha\"}]}\n",
+      "stdout": "{\"sessions\":[{\"session_id\":\"session:SESSION2\",\"label\":\"ws-place-f1-alpha\"},{\"session_id\":\"session:SESSION3\",\"label\":\"ws-ends-f1-alpha\"},{\"session_id\":\"session:SESSION4\",\"label\":\"ws-word-f1-alpha\"},{\"session_id\":\"session:SESSION5\",\"label\":\"ws-show-f1-alpha\"},{\"session_id\":\"session:SESSION6\",\"label\":\"ws-survey-f1-alpha\"},{\"session_id\":\"session:SESSION1\",\"label\":\"ws-restart-f1-alpha\"}]}\n",
       "stderr": ""
     },
     {

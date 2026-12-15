@@ -34,12 +34,13 @@ const WINDOWS = 'rex windows';
 
 /**
  * What Ward cannot yet do with a run Rex holds, each refused by name where it
- * is asked (design/0122-rex-host-seam-narrowed/), and the step of design 0121
- * that brings it.
+ * is asked (design/0122-rex-host-seam-narrowed/). Attach and observe left the
+ * list with design/0132-rex-host-attach-and-observe/: attach brings the run's
+ * tab forward in the Rex app, and observe prints its screen.
  */
 export const REX_NOT_YET =
-  'attach and observe (watch the run in the Rex app instead), a restart from inside the run ' +
-  'itself (restart it from another terminal), hand-off lines typed into a run, and session move';
+  'a restart from inside the run itself (restart it from another terminal), hand-off lines ' +
+  'typed into a run, and session move';
 
 /**
  * Every Rex finding for one workspace — none at all on a machine that neither
