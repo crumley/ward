@@ -2,7 +2,8 @@
 
 ## IF-001 — A host may bring a run back after its own restart, and Ward reconciles
 
-**Status:** pending
+**Status:** adjudicated — [#232](https://github.com/crumley/ward/pull/232), merged 2026-12-15: a run
+the host brought back is adopted only on evidence binding it to the record, and never started twice
 
 **Slice:**
 [`intent/02-subsystems/01-session-multiplexer.md`](../../intent/02-subsystems/01-session-multiplexer.md),
@@ -29,7 +30,8 @@ stranger._
 
 ## IF-002 — Ward may close its own window when a host has put a shell in it
 
-**Status:** pending
+**Status:** adjudicated — [#232](https://github.com/crumley/ward/pull/232), merged 2026-12-15: a
+verb acting on the session may close a window Ward placed in which the host left an idle shell
 
 **Slice:**
 [`intent/02-subsystems/01-session-multiplexer.md`](../../intent/02-subsystems/01-session-multiplexer.md),
@@ -54,7 +56,9 @@ every reboot a manual cleanup._
 
 ## IF-003 — Attach and observe on a host with no terminal client
 
-**Status:** pending
+**Status:** adjudicated — [#232](https://github.com/crumley/ward/pull/232), merged 2026-12-15:
+attach names where the session is or asks a connected client to show it; observe may be any view
+that never writes
 
 **Slice:**
 [`intent/02-subsystems/01-session-multiplexer.md`](../../intent/02-subsystems/01-session-multiplexer.md),

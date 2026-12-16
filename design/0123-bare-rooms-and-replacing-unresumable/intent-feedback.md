@@ -20,7 +20,8 @@
   the shorthand with the address it names now. _Why:_ what a bare room names moves as tasks open and
   close, and an agent acting on what it read earlier cannot see the move." Carry "for a human" into
   the Task row and the glossary row.
-- **Status:** pending.
+- **Status:** adjudicated — [#233](https://github.com/crumley/ward/pull/233), merged 2026-12-15: the
+  bare room is a human's shorthand only, and a declared agent passes the full address
 
 ## IF-002 — Demonstrable presence names one case; a refused resume at a terminal is a second
 
@@ -41,4 +42,6 @@
   whether to close it and open a fresh one in its place. That answer is also the human's close,
   never Ward's, and since a missing history may be a lost conversation, its default keeps the
   session."
-- **Status:** pending.
+- **Status:** adjudicated — [#233](https://github.com/crumley/ward/pull/233), merged 2026-12-15: a
+  resume or attach refused at a terminal is a second case of demonstrable presence, its default
+  keeping the session
