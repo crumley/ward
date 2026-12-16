@@ -21,6 +21,7 @@ import {
   removeDir,
   writeFakeClaude,
 } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
 
 // -- ids carry the machine, and never reuse a number -------------------------
@@ -99,7 +100,8 @@ test('a session that ran on another machine is refused here, with nothing record
   expect(refused.stderr).toContain('ran on mbp');
   expect(refused.stderr).toContain('is not on gcp');
   expect(refused.stderr).toContain('Resume it on mbp');
-  expect(refused.stderr).toContain('ward session open --purpose TEXT');
+  expect(refused.stderr).toContain('start a fresh session here: ward session open');
+  expectPlainText([refused.stderr]);
   expect(runs()).toEqual([]); // refused BEFORE any launch
 
   // No `resumed` event: nothing was attempted here, and the trail says so.
@@ -138,21 +140,18 @@ test('an unresumable session’s refusal names the close, what it still is, and 
       'workspace-1@test',
       [
         'still a coordinator wsa joins',
-        'ward session close workspace-1@test, then wsa (or ward session open --purpose TEXT)',
+        'ward session close workspace-1@test, then wsa (or ward session open)',
       ],
     ],
     [
       'f1-1@test',
       [
         "still floor 1's attending, the session wsa 1 joins",
-        'ward session close f1-1@test, then wsa 1 (or ward session open --floor 1 --purpose TEXT)',
+        'ward session close f1-1@test, then wsa 1 (or ward session open --floor 1)',
       ],
     ],
     // A second general floor session is not what wsa 1 joins: no role.
-    [
-      'f1-2@test',
-      ['ward session close f1-2@test, then ward session open --floor 1 --purpose TEXT'],
-    ],
+    ['f1-2@test', ['ward session close f1-2@test, then ward session open --floor 1']],
   ];
   for (const [id, says] of table) {
     const refused = ward(['session', 'resume', id]);
@@ -161,6 +160,7 @@ test('an unresumable session’s refusal names the close, what it still is, and 
     expect(text, id).toContain('Ward never closes it for you');
     expect(text, id).toContain('no transcript until a conversation has its first message');
     for (const line of says) expect(text, id).toContain(line);
+    expectPlainText([text]);
   }
   expect(ward(['session', 'resume', 'f1-2@test']).stderr).not.toContain('still');
 });

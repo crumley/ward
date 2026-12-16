@@ -24,6 +24,7 @@ import {
   removeDir,
   writeFakeClaude,
 } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
 
 // What Ward passes a named run in its one `--settings` (design/0106-whoami-at-start/).
@@ -220,7 +221,10 @@ test('show, locate, resume, close: one floor session through every verb, with --
   // Gone here: the fresh start it offers is another floor session.
   const refused = ward(['session', 'resume', 'f1-1@test']);
   expect(refused.exitCode).toBe(1);
-  expect(refused.stderr).toContain('ward session open --floor 1 --purpose TEXT');
+  expect(refused.stderr.replace(/\s+/g, ' ')).toContain(
+    'ward session close f1-1@test, then wsa 1 (or ward session open --floor 1)',
+  );
+  expectPlainText([refused.stderr]);
 
   fabricateTranscript(RUN_ID, ws);
   expect(ward(['session', 'resume', 'f1-1@test']).exitCode).toBe(0);

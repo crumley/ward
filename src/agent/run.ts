@@ -618,9 +618,11 @@ async function standingRole(
  * successor is another floor session, not a workspace one.
  */
 function freshOpen(record: SessionRecord): string {
+  // A purpose is optional at workspace and floor scope, so the command is
+  // whole as printed (design/0134-plain-tmux-suggestions/).
   return record.floor === undefined
-    ? 'ward session open --purpose TEXT'
-    : `ward session open --floor ${record.floor} --purpose TEXT`;
+    ? 'ward session open'
+    : `ward session open --floor ${record.floor}`;
 }
 
 /**
@@ -649,7 +651,8 @@ function adapterAndIdOf(record: SessionRecord): { adapter: HarnessAdapter; nativ
   if (record.handle === undefined) {
     throw new WardError(
       `session '${record.id}' has no harness handle — Ward did not launch it, so there is no ` +
-        'run to re-attach to; record one with: ward session open --purpose TEXT --handle HANDLE',
+        "run to re-attach to; record one by giving your harness's own run id to ward session " +
+        'open --handle, prefixed by the harness (claude: or pi:)',
     );
   }
   const adapter = adapterForHandle(record.handle);

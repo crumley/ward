@@ -926,7 +926,7 @@ export async function restartAfterTurn(
   if (env[RESTART_OF_ENV] !== id) {
     throw new WardError(
       `--after-turn is the restart helper's own form, started by ward session restart ${id} from ` +
-        "inside the session's window — run ward session restart ID instead",
+        `inside the session's window — run it yourself instead: ward session restart ${id}`,
     );
   }
   const grace = positive(env, 'WARD_RESTART_GRACE_MS', TURN_GRACE_MS);

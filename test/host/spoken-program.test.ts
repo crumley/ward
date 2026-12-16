@@ -16,6 +16,7 @@ import {
 } from '../../src/host/rex.ts';
 import { spokenProgram } from '../../src/host/spoken-program.ts';
 import { makeTempDir, removeDir } from '../helpers.ts';
+import { expectPlain, readCommand } from './plain-command.ts';
 
 // Each row: what Ward runs, the PATH a person's shell searches, and what the
 // printed command calls it. `@A` is a rex in directory a, `@B` a different
@@ -48,6 +49,19 @@ test("the Rex host's stray-window remedy names the program as a person would typ
     expect(survey.windows.map((window) => window.closeCommand)).toEqual([
       [at(said), ...closeWindowArgv('session:S1', 'window:W1')].join(' '),
     ]);
+    // The rule the tmux host's remedies are held to (design/0134): plain, and
+    // read back by every shell here as the words Ward runs. A path is run as
+    // itself, so only the plain name goes through the shells' stand-ins.
+    for (const window of survey.windows) {
+      if (said === 'rex') {
+        expectPlain(
+          [window.closeCommand],
+          [['rex', ...closeWindowArgv('session:S1', 'window:W1')]],
+        );
+      } else {
+        expect(readCommand(window.closeCommand).problems).toEqual([]);
+      }
+    }
   }
 });
 

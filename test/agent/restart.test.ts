@@ -49,6 +49,7 @@ import {
   openWorkspaceSession,
 } from '../../src/workspace/sessions.ts';
 import { applyGitTestEnv, callWard, callWardEnv, makeTempDir, removeDir } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
 import { type FakeHostOptions, fakeHost } from './fake-host.ts';
 
@@ -495,6 +496,12 @@ test('helper: refused unless the scheduling verb named the session', async () =>
   await expect(
     restartAfterTurn(ws, session.id, { host: fakeHost(), env: { ...process.env } }),
   ).rejects.toThrow("--after-turn is the restart helper's own form");
+  const refusal = await restartAfterTurn(ws, session.id, {
+    host: fakeHost(),
+    env: { ...process.env },
+  }).catch((error: Error) => error.message);
+  expect(refusal).toContain(`run it yourself instead: ward session restart ${session.id}`);
+  expectPlainText([String(refusal)]);
 });
 
 test('helper: a turn that does not end within the grace is withheld — and the notice says so until a restart', async () => {
@@ -1271,6 +1278,7 @@ test.each<[string, string[], string]>([
   expect(result.exitCode).toBe(1);
   expect(result.stdout).toBe('');
   expect(result.stderr).toContain(says);
+  expectPlainText([result.stderr]); // nothing to fill in: a command it names is whole
   expect(head()).toBe(before);
 });
 

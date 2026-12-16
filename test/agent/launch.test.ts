@@ -33,6 +33,7 @@ import {
   removeDir,
   writeFakeClaude,
 } from '../helpers.ts';
+import { expectPlainText } from '../host/plain-command.ts';
 import { preparedWorkspace } from '../prepared.ts';
 
 /** Ward's name flags for a run (design/0078-task-named-windows/). */
@@ -345,6 +346,7 @@ test('a session Ward cannot re-attach to is refused by name, never guessed at', 
   const noHandle = ward(['session', 'resume', 'feature-1@test']);
   expect(noHandle.exitCode).toBe(1);
   expect(noHandle.stderr).toContain('has no harness handle');
+  expectPlainText([noHandle.stderr]);
 
   ward(['session', 'open', 't1', '--purpose', 'foreign', '--handle', 'codex:xyz']);
   const foreign = ward(['session', 'resume', 'feature-2@test']);

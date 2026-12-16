@@ -64,6 +64,7 @@ import type {
   ViewMode,
   ViewRequest,
 } from './host.ts';
+import { spokenCommand } from './spoken-program.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -1345,7 +1346,7 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): CompleteH
           // workspace of the same name, or a human's own session. Never joined.
           throw new WardError(
             `a tmux session named '${minted}' already exists and is not this workspace's ` +
-              `floor ${floor} host — rename or end it (tmux kill-session -t '=${minted}') ` +
+              `floor ${floor} host — rename or end it (${command(['kill-session', '-t', sessionTarget(minted)])}) ` +
               'and open again',
           );
         }
@@ -1871,7 +1872,7 @@ export function tmuxHost(env: Env = process.env, runner?: TmuxRunner): CompleteH
   }
 
   function command(args: readonly string[]): string {
-    return [program, ...prefix, ...args].map(shellQuote).join(' ');
+    return spokenCommand([program, ...prefix, ...args]);
   }
 }
 
