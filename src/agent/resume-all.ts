@@ -146,8 +146,8 @@ export async function planResumeAll(root: string, options: PlanOptions = {}): Pr
   if (primary.unusable !== undefined && !elsewhere) {
     throw new WardError(
       `cannot resume --all: ${KIND} is not usable here (${primary.unusable}) — the bulk resume ` +
-        'hosts every run detached. Resume one session in this terminal with ' +
-        'ward session resume ID --foreground, or see: ward doctor',
+        'hosts every run detached. Resume one session in this terminal with ward session resume, ' +
+        'its id (ward status lists them) and --foreground, or see: ward doctor',
     );
   }
   const workspace = await workspaceId(root);
