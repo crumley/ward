@@ -1,0 +1,233 @@
+{
+  "scenario": "where-and-show",
+  "recordedWith": "rex 1.0.1 (api 31)",
+  "steps": [
+    {
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"host_id\":\"ID1\",\"instance_id\":\"ID2\",\"rex_version\":\"<version>\",\"api_revision\":31}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "new",
+        "ws-show-f1-alpha",
+        "--window",
+        "f1 one",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=one-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-one"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"initial_windows\":[{\"window_id\":\"window:WINDOW1\",\"block_ids\":[\"block:BLOCK1\"]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"label\":\"ws-show-f1-alpha\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK1\"}]}]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "new",
+        "--session",
+        "session:SESSION1",
+        "f1 two",
+        "--focus=false",
+        "--keep-open",
+        "--shell",
+        "none",
+        "--cwd",
+        "<scratch>",
+        "--env",
+        "WARD_AGENT=two-1@test",
+        "--json",
+        "--",
+        "/bin/sh",
+        "<scratch>/stand-in.sh",
+        "<scratch>/cue-two"
+      ],
+      "exit": 0,
+      "stdout": "{\"window_id\":\"window:WINDOW2\",\"block_ids\":[\"block:BLOCK2\"]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW2\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"label\":\"ws-show-f1-alpha\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK1\"}]}]},{\"window_id\":\"window:WINDOW2\",\"label\":\"f1 two\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK2\"}]}]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "session",
+        "inspect",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"active_window_id\":\"window:WINDOW1\"}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW2\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "ls",
+        "--session",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"label\":\"ws-show-f1-alpha\",\"windows\":[{\"window_id\":\"window:WINDOW1\",\"label\":\"f1 one\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK1\"}]}]},{\"window_id\":\"window:WINDOW2\",\"label\":\"f1 two\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:BLOCK2\"}]}]}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "focus",
+        "block:BLOCK2",
+        "-s",
+        "session:SESSION1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "client",
+        "ls",
+        "-s",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"clients\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "client",
+        "ls",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"clients\":[{\"client_id\":\"client:ID3\",\"info\":{\"kind\":\"cli\",\"name\":\"rex\"}}]}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "session",
+        "inspect",
+        "session:SESSION1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"active_window_id\":\"window:WINDOW2\"}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW2\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW2"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK2",
+        "--json"
+      ],
+      "exit": 3,
+      "stdout": "",
+      "stderr": "Error: block target \"block:BLOCK2\" not found\n"
+    },
+    {
+      "argv": [
+        "block",
+        "inspect",
+        "block:BLOCK1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\"session_id\":\"session:SESSION1\",\"block\":{\"window_id\":\"window:WINDOW1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "window",
+        "close",
+        "--session",
+        "session:SESSION1",
+        "window:WINDOW1"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

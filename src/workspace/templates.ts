@@ -302,6 +302,19 @@ instead of in the foreground.
   recently used, which may be one of your own — and returns to the shell only when none is
   left. A terminal observing returns to the shell as soon as the window it watches goes, with a
   line saying what became of the session.
+- **A floor host in Rex.** Where this machine says \`agent.host: rex\`, a floor's host is a
+  session of the machine's Rex server, named as above, and each run is a tab in it; Ward never
+  starts that server. No terminal joins a Rex tab, so the views, the tmux prefix, sizing and a
+  host ending under a terminal above are tmux's alone, the attending's tab is not kept first, and
+  no hand-off line is typed into a Rex run: the hand-off waits in the record. \`ward session
+  attach ID\` brings the run back as above (and adopts a run Rex brought back itself, starting
+  nothing), then asks the Rex app showing your own Rex tab, or else the one app connected, to bring
+  the session's tab to the front. The app needs Remote Control on; with none to ask, attach says
+  which Rex session and tab to choose there, and never says it joined. \`--json\` reports which
+  happened. So \`wsa N\` brings floor N's attending forward in the Rex app. \`ward session
+  observe ID\` prints the run's screen once and never writes. After Rex restarts,
+  \`ward session resume --all\` also marks \`adopt\` a run Rex brought back, and \`--go\` adopts
+  it, starting nothing.
 
 ## Driving \`ward\` as an agent
 

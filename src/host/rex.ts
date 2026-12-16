@@ -57,6 +57,7 @@ import type {
   FindResult,
   FoundWindow,
   HostCheck,
+  NotShown,
   Placement,
   PlacementHost,
   PlaceRequest,
@@ -67,11 +68,14 @@ import type {
   Restarting,
   Restored,
   ScreenResult,
+  ShowRequest,
+  ShowResult,
   Survey,
   SurveyedWindow,
   SurveyRequest,
   TypeRequest,
   TypeResult,
+  WhereResult,
 } from './host.ts';
 import { spokenCommand, spokenProgram } from './spoken-program.ts';
 import { squash, TYPEABLE } from './tmux.ts';
@@ -264,6 +268,59 @@ export function splitArgv(
 
 export function closeBlockArgv(block: string): string[] {
   return ['block', 'close', block];
+}
+
+/**
+ * Make a block's window its session's current tab, and the block its
+ * window's focus: server state every client showing that session follows
+ * (design/0132-rex-host-attach-and-observe/, measured: exit 0 whether or not
+ * any app is connected).
+ */
+export function focusArgv(block: string, rexSession: string): string[] {
+  return ['focus', block, '-s', rexSession];
+}
+
+/** The clients connected to the server — or, given a block, those attached to its session. */
+export function clientsArgv(block?: string): string[] {
+  return ['client', 'ls', ...(block === undefined ? [] : ['-s', block]), '--json'];
+}
+
+/**
+ * Ask one app to show a session at one tab: a client action, which the app
+ * performs only with Remote Control on (Rex's own guide).
+ */
+export function selectArgv(client: string, rexSession: string, window: string): string[] {
+  return ['-C', client, 'do', 'session.select', `session_id=${rexSession}`, `window_id=${window}`];
+}
+
+/** One app connected to a server: what `-C` takes, and what a human calls it. */
+interface App {
+  readonly id: string;
+  readonly name: string;
+}
+
+/**
+ * The apps among a `client ls` answer: every client but Rex's own CLI, which
+ * lists itself (measured). What an app's `kind` reads is not measured, so
+ * anything that is not the CLI counts — as Rex's own default target does
+ * ("the app client is used when exactly one is connected").
+ */
+export function appsOf(stdout: string): App[] {
+  const raw = JSON.parse(stdout) as {
+    clients?: { client_id?: unknown; label?: unknown; info?: { kind?: unknown; name?: unknown } }[];
+  };
+  const apps: App[] = [];
+  for (const client of raw.clients ?? []) {
+    if (typeof client.client_id !== 'string' || client.info?.kind === 'cli') continue;
+    const name =
+      typeof client.label === 'string' && client.label !== ''
+        ? client.label
+        : typeof client.info?.name === 'string'
+          ? client.info.name
+          : client.client_id;
+    apps.push({ id: client.client_id, name });
+  }
+  return apps;
 }
 
 // -- the floor groups (where the next run is placed) ----------------------------
@@ -512,8 +569,11 @@ const TYPE_POLL_MS = 100;
  * The Rex host. A placement host (design/0118-rex-host-first-slice/) that can
  * also restart a run (design/0128-rex-host-restart/): read its screen, type
  * its exit line and read it back, dismiss a question, and start it again in a
- * new block of its window. Joining, arranging, hand-off lines and hygiene are
- * not offered, so the Ward side says so wherever it would need them.
+ * new block of its window. A terminal cannot join a Rex window, so attach
+ * asks the Rex app to show it and observe reads its screen instead
+ * (`whereIs`, `show`, design/0132-rex-host-attach-and-observe/). Arranging,
+ * hand-off lines and hygiene are not offered, so the Ward side says so
+ * wherever it would need them.
  */
 export function rexHost(env: Env = process.env, options: RexHostOptions = {}): RexHost {
   const program =
@@ -841,6 +901,97 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
           (typing ?? ` — ending it would end that${endIt}`)
         );
     }
+  };
+
+  /**
+   * Where a run the record binds stands now: its Rex session and tab, by
+   * label and id (design/0132-rex-host-attach-and-observe/).
+   */
+  const whereabouts = (block: string, session: string, recorded: RecordedRuns): WhereResult => {
+    const run = recordedRun(block, recorded);
+    if (run === undefined) {
+      return {
+        outcome: 'absent',
+        reason: `block ${block} is not one the record of '${session}' binds`,
+      };
+    }
+    const who = whoami();
+    if ('error' in who) {
+      return who.noServer
+        ? { outcome: 'absent', reason: who.error }
+        : { outcome: 'unknown', reason: who.error };
+    }
+    if (run.binding.hostId !== who.host) {
+      return { outcome: 'unknown', reason: anotherServer(session, run.binding, who.host) };
+    }
+    const place = blockPlace(block);
+    if (place.outcome === 'absent') return { outcome: 'absent', reason: 'the window is gone' };
+    if (place.outcome === 'unknown') return place;
+    const listed = call(groupWindowsArgv(place.rexSession));
+    if (!listed.ok) {
+      return listed.absent
+        ? { outcome: 'absent', reason: 'the window is gone' }
+        : { outcome: 'unknown', reason: listed.reason };
+    }
+    const raw = JSON.parse(listed.stdout) as {
+      label?: unknown;
+      windows?: { window_id?: unknown; label?: unknown }[];
+    };
+    const tab = raw.windows?.find((window) => window.window_id === place.window)?.label;
+    return {
+      outcome: 'read',
+      where: {
+        ...(server === undefined ? {} : { server }),
+        group: typeof raw.label === 'string' && raw.label !== '' ? raw.label : place.rexSession,
+        groupId: place.rexSession,
+        tab: typeof tab === 'string' && tab !== '' ? tab : place.window,
+        tabId: place.window,
+        window: block,
+      },
+    };
+  };
+
+  type Chosen =
+    | { readonly outcome: 'one'; readonly app: App }
+    | { readonly outcome: 'none'; readonly not: { why: NotShown; reason: string } }
+    | { readonly outcome: 'unknown'; readonly reason: string };
+
+  /**
+   * The one app to ask: the one showing the caller's own Rex session, when the
+   * caller runs in a Rex terminal of this server and exactly one app shows it;
+   * else the one app connected to the server. Several, and none of them the
+   * caller's, is a choice Ward does not make: showing a session on every
+   * device a person owns is not what they asked.
+   */
+  const chooseApp = (from: string | undefined): Chosen => {
+    if (from !== undefined && from !== '') {
+      // A block of another server (the caller's terminal is not on the one
+      // Ward was pointed at) is not found here: the rule below decides.
+      const theirs = call(clientsArgv(from));
+      if (theirs.ok) {
+        const apps = appsOf(theirs.stdout);
+        if (apps.length === 1 && apps[0] !== undefined) return { outcome: 'one', app: apps[0] };
+      }
+    }
+    const all = call(clientsArgv());
+    if (!all.ok) return { outcome: 'unknown', reason: all.reason };
+    const apps = appsOf(all.stdout);
+    if (apps.length === 1 && apps[0] !== undefined) return { outcome: 'one', app: apps[0] };
+    if (apps.length === 0) {
+      return {
+        outcome: 'none',
+        not: { why: 'no-app', reason: 'no Rex app is connected to the server' },
+      };
+    }
+    return {
+      outcome: 'none',
+      not: {
+        why: 'several-apps',
+        reason:
+          `${apps.length} Rex apps are connected (${apps.map((app) => app.name).join(', ')}) ` +
+          'and none shows the terminal this was asked from',
+      },
+    };
   };
 
   /** The command a human runs to end one window of this server. */
@@ -1226,6 +1377,30 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     },
     whereToWatch(group: string): string {
       return `in the Rex app, session '${group}'`;
+    },
+    // -- joining from an app (design/0132-rex-host-attach-and-observe/) ---------
+    whereIs: whereabouts,
+    show(request: ShowRequest): ShowResult {
+      const found = whereabouts(request.window, request.session, request.recorded);
+      if (found.outcome !== 'read') return found;
+      const { where } = found;
+      const focused = call(focusArgv(where.window, where.groupId));
+      if (!focused.ok) {
+        return focused.absent
+          ? { outcome: 'absent', reason: 'the window is gone' }
+          : { outcome: 'unknown', reason: focused.reason };
+      }
+      const app = chooseApp(request.from);
+      if (app.outcome === 'unknown') return app;
+      if (app.outcome === 'none') return { outcome: 'not-shown', where, ...app.not };
+      const asked = call(selectArgv(app.app.id, where.groupId, where.tabId));
+      if (asked.ok) return { outcome: 'shown', where, client: app.app.name };
+      return {
+        outcome: 'not-shown',
+        where,
+        why: 'refused',
+        reason: `the Rex app ${app.app.name} did not show it: ${asked.reason}`,
+      };
     },
     // -- restarting (design/0128-rex-host-restart/) ------------------------------
     typeLine(request: TypeRequest): TypeResult {

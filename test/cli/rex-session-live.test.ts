@@ -5,7 +5,7 @@
 // Rex window and records `host: rex` and the run's binding on its event, in
 // the same store write; `session show` and `status` carry the run's own word
 // as it changes, and still find the run from the record once this machine's
-// Ward state is cleared; attach is refused, saying where to watch it; and
+// Ward state is cleared; attach says where the run is; and
 // `session close` ends the window. The run is a stand-in that
 // reports through OSC 7501, so no harness or credential is involved. Skipped
 // where `rex` is not installed (CI); the private server is this file's own.
@@ -24,7 +24,7 @@ setDefaultTimeout(60_000);
 if (REX === null) console.warn('test/cli/rex-session-live.test.ts: rex is not installed — skipped');
 
 describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => {
-  test('open, show, status, attach refused, close', async () => {
+  test('open, show, status, attach, close', async () => {
     const opened = await ward(['session', 'open', '--detach', '--purpose', 'in rex', '--json']);
     expect(opened.stderr).toBe('');
     expect(opened.exitCode).toBe(0);
@@ -70,9 +70,14 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(shown.stdout).toContain('running in rex host ws-f0-workspace');
     expect(shown.stdout).toContain('it reports itself working');
 
+    // Attach brings the tab forward where an app is looking; no app is
+    // connected to a private server, so it says where the run is
+    // (design/0132-rex-host-attach-and-observe/; test/cli/rex-attach-live.test.ts).
     const attach = await ward(['session', 'attach', id]);
-    expect(attach.exitCode).toBe(1);
-    expect(attach.stderr).toContain('runs in rex, which Ward cannot attach from a terminal');
+    expect(attach.stderr).toBe('');
+    expect(attach.exitCode).toBe(0);
+    expect(attach.stdout).toContain(`session ${id} runs in Rex: session 'ws-f0-workspace', tab`);
+    expect(attach.stdout).toContain('nothing was brought to the front: no Rex app is connected');
 
     // Restart reaches a Rex run now (design/0128-rex-host-restart/; the whole
     // restart is test/cli/rex-restart-live.test.ts's): this one has no history.

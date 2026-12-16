@@ -63,77 +63,7 @@ where they are:
   pi adapter or its extension, or `ward search`. qmd-real aims every call at a scratch index and
   never at qmd's default one, and its cases carry a long timeout, because real qmd under a loaded
   machine outruns Bun's default 5 s.
-- **Four live files need a real Rex**, and skip themselves where `rex` is not installed (CI):
-  [`host/rex-conformance-live.test.ts`](host/rex-conformance-live.test.ts), which proves the
-  committed Rex transcripts that [`host/rex-scripted.test.ts`](host/rex-scripted.test.ts) plays back
-  in the fast tier; [`cli/rex-session-live.test.ts`](cli/rex-session-live.test.ts), the hosted
-  session through the CLI (design [0118](../design/0118-rex-host-first-slice/README.md); doctor and
-  a # Ward Tests
-
-The **tests** leg. Holds the code in [`../src/`](../src/) to both the realization in
-[`../design/`](../design/) and the constraints in [`../intent/`](../intent/).
-
-> **Status:** design tests for the CLI foundation ([`cli/version.test.ts`](cli/version.test.ts) →
-> [`design/0001-dev-foundation/`](../design/0001-dev-foundation/README.md)) and the store +
-> workspace entry ([`store/`](store/), [`workspace/`](workspace/), and
-> [`cli/workspace.test.ts`](cli/workspace.test.ts) →
-> [`design/0002-store-and-workspace/`](../design/0002-store-and-workspace/README.md)). Among them
-> are the first intent-shaped guarantees: creation converges idempotently
-> ([principles §6](../intent/00-foundation/01-principles.md)) and a customized installed artifact is
-> never clobbered ([workspace lifecycle](../intent/01-concepts/06-workspace-lifecycle.md)).
-
-Two kinds of test are expected, and the distinction matters because of the four-leg model:
-
-- **Design / implementation tests** — that the code does what _this_ design says. They move and
-  change with `design` + `src`. _E.g._ "the store writes the task-record front-matter schema this
-  design defines"; "the multiplexer groups panes by scope."
-- **Intent tests** — that the **durable constraints** hold regardless of how it is built (the
-  invariants in [`../intent/`](../intent/)). These should survive a design swap. _E.g._ a containing
-  scope's status is **derived**, never a stored field
-  ([domain model](../intent/01-concepts/00-domain-model.md), §17); **resume is idempotent and closed
-  stays closed** ([sessions](../intent/01-concepts/02-sessions-and-lifecycle.md)); **no
-  local/personal/persona content crosses to a remote artifact**
-  ([principles §4](../intent/00-foundation/01-principles.md),
-  [remote provider](../intent/02-subsystems/06-remote-provider.md)). If a test must change because a
-  _tool_ changed, it was really a design test.
-
-`test` moves with `design` and `src`; all three reconcile back to `intent` when they diverge.
-
-## Three kinds, three tiers
-
-Cutting across those two, every test is one of three kinds by **mechanism** — a unit test (Ward's
-code in-process, its collaborators faked), a CLI test (`ward` as a caller runs it), or a live test
-(a real tmux on a private server, usually through a real pseudo-terminal) — and runs in one of three
-**tiers**. What each kind is for, the default (no real tmux, no spawned process, no fresh workspace
-unless that is what is under test), and when a test earns the live tier are in
-[`../CONTRIBUTING.md`](../CONTRIBUTING.md#tests-three-kinds-three-tiers); that text governs. Here is
-where they are:
-
-- **The tier is the file name.** A file ending in `-live.test.ts` is the live tier; every other
-  `*.test.ts` is the fast tier. Both mise tasks read that one rule, so a file cannot fall between
-  them. Today the live tier is [`host/tmux-live.test.ts`](host/tmux-live.test.ts) (detached hosting,
-  attach, observe, titles) and [`host/tmux-nudge-live.test.ts`](host/tmux-nudge-live.test.ts)
-  (typing a hand-off into a stand-in harness).
-- **The fast tier** (`mise run test:fast`) runs in parallel, isolated workers, so a file cannot see
-  another's leftovers and must not depend on running alone. It must pass with no tmux installed. Its
-  fakes are here to reuse: [`agent/fake-host.ts`](agent/fake-host.ts) stands in for a session host,
-  and [`helpers.ts`](helpers.ts) has the workspace, CLI, fake-`claude` and fake-`gh` helpers.
-- **The live tier** (`mise run test:live`) runs its files one after another, each in a fresh global,
-  after a preload, [`live-tier.ts`](live-tier.ts), that checks the tmux on PATH is the pinned one
-  (failing in CI, warning locally; `WARD_TMUX_PIN=native` skips the check) and, with
-  `WARD_LIVE_EVIDENCE=DIR`, keeps every pseudo-terminal client's output there. A live file starts
-  its own server (`tmux -L <unique>`, through `WARD_TMUX_SOCKET`, with no configuration file), kills
-  it when it is done, closes every pseudo-terminal it opened, and skips itself, saying so, when no
-  tmux is installed. A plain `bun test` with no arguments runs both tiers in one process, live files
-  among the rest: use the mise tasks, or name a file.
-- **Two files need a real harness or tool that CI does not install**:
-  [`agent/pi-real.test.ts`](agent/pi-real.test.ts) (pi) and
-  [`search/qmd-real.test.ts`](search/qmd-real.test.ts) (qmd). Each skips itself where its program is
-  missing, CI included, so a green CI says nothing about them: run them locally when you touch the
-  pi adapter or its extension, or `ward search`. qmd-real aims every call at a scratch index and
-  never at qmd's default one, and its cases carry a long timeout, because real qmd under a loaded
-  machine outruns Bun's default 5 s.
-- **Four live files need a real Rex**, and skip themselves where `rex` is not installed (CI):
+- **Five live files need a real Rex**, and skip themselves where `rex` is not installed (CI):
   [`host/rex-conformance-live.test.ts`](host/rex-conformance-live.test.ts), which proves the
   committed Rex transcripts that [`host/rex-scripted.test.ts`](host/rex-scripted.test.ts) plays back
   in the fast tier; [`cli/rex-session-live.test.ts`](cli/rex-session-live.test.ts), the hosted
@@ -141,16 +71,18 @@ where they are:
   a server restart since [0125](../design/0125-rex-host-real-workspace/README.md));
   [`cli/rex-restart-live.test.ts`](cli/rex-restart-live.test.ts), `ward session restart` on a
   Rex-hosted run (design [0128](../design/0128-rex-host-restart/README.md)), and a task's close of a
-  floor session hosted there (0129); and
-  [`cli/rex-restore-live.test.ts`](cli/rex-restore-live.test.ts), what a server restart leaves and
-  what Ward adopts, clears and reports (design
-  [0131](../design/0131-rex-host-restore-and-reboot/README.md)). Each starts a private server of its
-  own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's: run them when
-  you touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the conversation changes
-  on purpose. The restore file compiles [`host/resuming-stand-in.ts`](host/resuming-stand-in.ts)
-  into a binary named `claude` (`bun build --compile`) and puts it on the private server's PATH: Rex
-  resumes only a process that is the program its rule names, so a shell-script stand-in is never
-  brought back, and it starts a resumed program by its bare name through the login shell.
+  floor session hosted there (0129); [`cli/rex-restore-live.test.ts`](cli/rex-restore-live.test.ts),
+  what a server restart leaves and what Ward adopts, clears and reports (design
+  [0131](../design/0131-rex-host-restore-and-reboot/README.md)); and
+  [`cli/rex-attach-live.test.ts`](cli/rex-attach-live.test.ts), attach and observe on a Rex-hosted
+  run (design 0132), with no Rex app connected. Each starts a private server of its own
+  ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's: run them when you
+  touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the conversation changes on
+  purpose. The restore and attach files compile
+  [`host/resuming-stand-in.ts`](host/resuming-stand-in.ts) into a binary named `claude`
+  (`bun build --compile`) and put it on the private server's PATH: Rex resumes only a process that
+  is the program its rule names, so a shell-script stand-in is never brought back, and it starts a
+  resumed program by its bare name through the login shell.
 
 ## Probing a real harness
 

@@ -7,7 +7,7 @@
 // and the real views are test/host/tmux-live.test.ts's.
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { attachSession, observeSession } from '../../src/agent/attach.ts';
+import { attachSession, type Joined, observeSession } from '../../src/agent/attach.ts';
 import type { FoundWindow } from '../../src/host/host.ts';
 import type { SessionRecord } from '../../src/store/types.ts';
 import { workspaceId } from '../../src/workspace/identity.ts';
@@ -24,7 +24,7 @@ import { type FakeHostOptions, fakeHost } from './fake-host.ts';
 test('attach: a live window of its own is joined through an attach view, and recorded', async () => {
   const session = await hosted();
   const host = fakeHost({ windows: [own(session, ['f0'])], exitCode: 7 });
-  const joined = await attachSession(ws, session.id, { terminal: true, host });
+  const joined = viewed(await attachSession(ws, session.id, { terminal: true, host }));
   expect(host.views).toEqual([
     { group: group('f0'), window: '@1', mode: 'attach', workspace: id, ...GROUND() },
   ]);
@@ -139,7 +139,7 @@ test('attach renames a host and its windows in place, then joins through the new
     windows: [at(coordinator, [old.f0, old.f1], '@1'), at(floor, [old.f1], '@2')],
     groups: [{ name: 'someone-else', clients: 0, windows: 1, created: 0 }],
   });
-  const joined = await attachSession(ws, floor.id, { terminal: true, host });
+  const joined = viewed(await attachSession(ws, floor.id, { terminal: true, host }));
   expect(joined.renamed).toEqual([
     `${old.f0} is now ${group('f0')}`,
     `${old.f1} is now ${group('f1')}`,
@@ -282,3 +282,9 @@ beforeEach(async () => {
 afterAll(() => {
   if (scratch !== undefined) removeDir(scratch);
 });
+
+/** A join through a view — what every attach on a host a terminal joins is. */
+function viewed(result: Awaited<ReturnType<typeof attachSession>>): Joined {
+  if (!('view' in result)) throw new Error('attach joined no view');
+  return result;
+}
