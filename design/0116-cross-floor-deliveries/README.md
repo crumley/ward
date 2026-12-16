@@ -4,7 +4,9 @@
 > floor that learns something about a repository another floor works on (the ground floor, always)
 > can record where the lesson went. The record's shape is unchanged, and no format level is taken.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-04
+> **Status:** built — awaiting review · **Started:** 2026-12-04 · **Partly superseded:** a delivery
+> may be added to a reflection after it merged, by
+> [0133](../0133-reflection-delivers-after-merge/README.md)
 
 [0101](../0101-reflection-repository-deliveries/README.md) gave a reflection's deliveries a typed
 field, so the next reflection and the human can follow each lesson carried into a repository. It
