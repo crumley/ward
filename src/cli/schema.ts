@@ -1969,6 +1969,42 @@ export const shellAdoptShape = z.strictObject({
 export type ShellAdoptShape = z.infer<typeof shellAdoptShape>;
 
 /**
+ * `ward session attach ID --json` on a session hosted where no terminal can
+ * join it (Rex, design/0132-rex-host-attach-and-observe/): what attach did to
+ * bring the run back (`recreated` started it again from the record; `adopted`
+ * took up the run the host had brought back itself, starting nothing), and
+ * whether an app was asked to show its tab and did (`shown`, with the app as
+ * `client`) or why not (`notShown`, with `reason`). `where` names the run's
+ * group and tab either way — a human joins from an app, never pretended.
+ */
+export const sessionAttachShape = z.strictObject({
+  id: z.string(),
+  host: hostKindShape,
+  recreated: z.boolean(),
+  adopted: z.boolean(),
+  shown: z.boolean(),
+  /** The app that showed the run's tab, by its label or name; present exactly when shown. */
+  client: z.string().optional(),
+  /** Why no app showed it; present exactly when not shown. */
+  notShown: z.enum(['no-app', 'several-apps', 'refused']).optional(),
+  reason: z.string().optional(),
+  where: z.strictObject({
+    /** The server Ward was pointed at (`WARD_REX_SERVER`); absent for the default server. */
+    server: z.string().optional(),
+    /** The floor's group, by its label and by id. */
+    group: z.string(),
+    groupId: z.string(),
+    /** The tab holding the run, by its label and by id. */
+    tab: z.string(),
+    tabId: z.string(),
+    /** The run's block — what the record binds. */
+    window: z.string(),
+  }),
+  live: sessionLiveShape,
+});
+export type SessionAttachShape = z.infer<typeof sessionAttachShape>;
+
+/**
  * `session locate` (design/0029-launched-sessions/): the recorded handle
  * resolved to the harness's history. `outcome` carries the seam's required
  * distinction — `found` or `gone`, both exit 0, because retention belongs to
@@ -2322,6 +2358,7 @@ export const mutationVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'worktree rebase': worktreeRebaseShape,
   'session open': sessionMutationShape,
   'session resume': sessionResumeShape,
+  'session attach': sessionAttachShape,
   'session restart': sessionRestartShape,
   'session task': sessionMutationShape,
   'session move': sessionMoveShape,

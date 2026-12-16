@@ -122,6 +122,15 @@ export function project(argv: readonly string[], stdout: string): string {
         })),
       })),
     };
+  } else if (verb === 'client' && sub === 'ls') {
+    kept = {
+      clients: ((raw.clients as Json[] | undefined) ?? []).map((client) => ({
+        ...pick(client, ['client_id', 'label']),
+        info: pick(client.info, ['kind', 'name']),
+      })),
+    };
+  } else if (verb === 'session' && sub === 'inspect') {
+    kept = pick(raw, ['active_window_id']);
   } else if (verb === 'block' && argv.at(-1) === 'size') {
     kept = pick(raw, ['rows']);
   } else if (verb === 'block' && argv.at(-1) === 'process') {

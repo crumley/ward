@@ -618,7 +618,75 @@ export interface PlacementHost {
    * again calls it; hygiene never does.
    */
   clearRestored?(window: string, session: string, recorded: RecordedRuns): CloseResult;
+  /**
+   * Where a run stands, for a human who joins it only through a client
+   * elsewhere (design/0132-rex-host-attach-and-observe/): the server, the
+   * group and the tab, read now, for a block `recorded` binds. Absent on a
+   * host a terminal joins, whose join command says it.
+   */
+  whereIs?(window: string, session: string, recorded: RecordedRuns): WhereResult;
+  /**
+   * Bring a run's tab to the front where a human is looking: make it the
+   * group's current tab, then ask the one connected client that can show it
+   * to show it (design/0132-rex-host-attach-and-observe/). Never pretends: a
+   * client that was not asked, or refused, is said so with why, and where
+   * the run is. Absent on a host a terminal joins.
+   */
+  show?(request: ShowRequest): ShowResult;
 }
+
+/**
+ * Where a run stands on a host joined only through a client elsewhere
+ * (design/0132-rex-host-attach-and-observe/), in the words a human finds it
+ * by and the ids a command takes.
+ */
+export interface Whereabouts {
+  /** The server's address, when Ward was pointed at one; absent for the host's default server. */
+  readonly server?: string;
+  /** The group (a floor's host), by its label, and by id. */
+  readonly group: string;
+  readonly groupId: string;
+  /** The tab holding the run, by its label, and by id. */
+  readonly tab: string;
+  readonly tabId: string;
+  /** The run's own id in the host — the block the record binds. */
+  readonly window: string;
+}
+
+export type WhereResult =
+  | { readonly outcome: 'read'; readonly where: Whereabouts }
+  | { readonly outcome: 'absent'; readonly reason: string }
+  | { readonly outcome: 'unknown'; readonly reason: string };
+
+/** What {@link PlacementHost.show} is asked. */
+export interface ShowRequest {
+  readonly window: string;
+  readonly session: string;
+  readonly recorded: RecordedRuns;
+  /**
+   * The caller's own terminal in the host, when it runs in one: the client
+   * showing that terminal is the one asked first, so a human moves from where
+   * they are to the run they asked for.
+   */
+  readonly from?: string;
+}
+
+/**
+ * Why a host showed nothing: no client is connected to it, several are and
+ * none is the caller's, or the one asked refused (its own words in `reason`).
+ */
+export type NotShown = 'no-app' | 'several-apps' | 'refused';
+
+export type ShowResult =
+  | { readonly outcome: 'shown'; readonly where: Whereabouts; readonly client: string }
+  | {
+      readonly outcome: 'not-shown';
+      readonly where: Whereabouts;
+      readonly why: NotShown;
+      readonly reason: string;
+    }
+  | { readonly outcome: 'absent'; readonly reason: string }
+  | { readonly outcome: 'unknown'; readonly reason: string };
 
 /** What a survey is asked about: one workspace, and the blocks its records bind. */
 export interface SurveyRequest {

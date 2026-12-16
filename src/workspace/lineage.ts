@@ -542,8 +542,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'cb8a337ee908ab4e623d3945306bd8dcf524eb34ee3991f84917a6da495b8c3a',
         era: "design 0129 (a task's close closes the floor sessions working it)",
       },
-      // Current since design 0130: `ward task brief --append` adds a dated,
-      // signed section and keeps the brief as it stood.
+      // design 0130 — `ward task brief --append` adds a dated, signed section
+      // and keeps the brief as it stood.
+      {
+        sha256: '7e2616a2a7495ffba512d565f5b40afb96428a00163b583519af3273eb370b15',
+        era: 'design 0130 (task brief --append)',
+      },
+      // Current since design 0132: a floor host in Rex — attach brings the
+      // run's tab to the front in the Rex app, observe prints its screen.
     ],
   },
 ];

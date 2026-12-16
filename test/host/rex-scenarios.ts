@@ -291,6 +291,61 @@ export const SCENARIOS: readonly RexScenario[] = [
     },
   },
   {
+    // Where a run is, by its group's and tab's labels and ids, and bringing
+    // its tab to the front (design/0132-rex-host-attach-and-observe/) on a
+    // server no app is connected to: the tab becomes the group's current one,
+    // from the caller's own Rex terminal too, and no app is asked — said so.
+    // A block the record does not bind is neither read nor focused.
+    name: 'where-and-show',
+    run(stage) {
+      const host = stage.host();
+      const first = request(stage, 'ws-show', 'one');
+      const one = host.place(first);
+      const second = request(stage, 'ws-show', 'two');
+      const two = host.place(second);
+      const runs = recorded(second, two);
+      const session = second.tags.session;
+      const where = host.whereIs?.(two.window, session, runs);
+      if (where?.outcome !== 'read') throw new Error(`not read: ${JSON.stringify(where)}`);
+      expect(where.where).toEqual({
+        group: one.group,
+        groupId: expect.stringMatching(/^session:/),
+        tab: 'f1 two',
+        tabId: expect.stringMatching(/^window:/),
+        window: two.window,
+      });
+      const current = () =>
+        (
+          JSON.parse(stage.byHand(['session', 'inspect', where.where.groupId, '--json'])) as {
+            active_window_id: string;
+          }
+        ).active_window_id;
+      // Placed without focus: the group's first tab is still its current one.
+      expect(current()).not.toBe(where.where.tabId);
+      expect(
+        host.show?.({ window: two.window, session, recorded: runs, from: one.window }),
+      ).toEqual({
+        outcome: 'not-shown',
+        where: where.where,
+        why: 'no-app',
+        reason: 'no Rex app is connected to the server',
+      });
+      expect(current()).toBe(where.where.tabId);
+      expect(host.show?.({ window: one.window, session, recorded: runs })).toMatchObject({
+        outcome: 'absent',
+      });
+      expect(host.whereIs?.(one.window, session, runs)?.outcome).toBe('absent');
+      expect(host.close(two.window, session, runs)).toEqual({ outcome: 'closed' });
+      expect(host.whereIs?.(two.window, session, runs)).toEqual({
+        outcome: 'absent',
+        reason: 'the window is gone',
+      });
+      expect(host.close(one.window, first.tags.session, recorded(first, one))).toEqual({
+        outcome: 'closed',
+      });
+    },
+  },
+  {
     // A run's screen, read as text, and a survey of the workspace's groups:
     // every window, the blocks it holds and the command that ends it — a
     // window made there by hand included, which no record binds.

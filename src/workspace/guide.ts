@@ -145,7 +145,9 @@ export const TERMS: readonly Term[] = [
     said: 'join, watch, bring it back, restart it',
     means:
       'Attach takes part in a hosted run; observe watches it read-only; resume runs an open ' +
-      'session again; restart moves a live run onto a newer harness build.',
+      'session again; restart moves a live run onto a newer harness build. A run hosted in ' +
+      'Rex is joined from the Rex app: attach brings its tab to the front there, and observe ' +
+      'prints its screen once.',
     verbs: [
       'ward session attach ID',
       'ward session observe ID',
