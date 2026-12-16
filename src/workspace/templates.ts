@@ -430,7 +430,10 @@ record of the work wherever you go below it. Drive it with \`ward\`:
   revisions. The summary is committed to the record: say what you could not read, and quote no
   transcript in it. Landing is the human's to decide — \`ward workspace merge BRANCH --preview\`, then
   the merge, which an agent runs only on the human's explicit direction for that branch. Left
-  unmerged, nothing has changed, and the floor's next reflection covers the same work.
+  unmerged, nothing has changed, and the floor's next reflection covers the same work. Once it has
+  merged, a task opened later for one of its lessons is still named, with no FILE:
+  \`ward reflection record FLOOR --delivers ADDRESS\` adds it to the floor's latest merged
+  reflection, on the main line.
 - **Dream to tidy the notes across the workspace.** Where a reflection reads finished work, a dream
   reads the notes themselves: every floor's in one pass, since a duplicate or a note filed on the
   wrong floor shows only with both floors in view, or one floor's and the ground floor's with

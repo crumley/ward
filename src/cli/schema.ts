@@ -1095,10 +1095,18 @@ export const reflectionRecordShape = z.strictObject({
   /**
    * `revised`: no summary was given, and the notes' revision was committed
    * under the record as written; `unchanged`: there was no revision (0098).
+   * `delivered`: the reflection had landed, and a delivery was added to its
+   * record on the main line; naming only tasks it already lists is
+   * `unchanged` there too (0133).
    */
-  outcome: z.enum(['recorded', 'replaced', 'revised', 'unchanged']),
+  outcome: z.enum(['recorded', 'replaced', 'revised', 'unchanged', 'delivered']),
   task: z.string(),
+  /** The stewardship branch; for a landed reflection, the main line the commit is on (0133). */
   branch: z.string(),
+  /** Present when the reflection had landed and its record was amended on the main line (0133). */
+  landed: z.literal(true).optional(),
+  /** Tasks named by `--delivers` that the record already listed, by address (0133). */
+  alreadyNamed: z.array(z.string()).optional(),
   /** The record's path, relative to the workspace and to the worktree. */
   path: z.string(),
   commit: z.string(),

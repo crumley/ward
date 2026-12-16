@@ -739,12 +739,23 @@ export interface ReflectionRecordReport {
    * `recorded` the first time; `replaced` when a summary was given and this
    * vehicle had already recorded one; `revised` when no summary was given and
    * the notes' revision was committed under the record as written;
-   * `unchanged` when there was no revision to commit.
+   * `unchanged` when there was no revision to commit. `delivered` when the
+   * reflection had landed and a delivery was added to its record on the main
+   * line (design/0133-reflection-delivers-after-merge/); naming only tasks it
+   * already lists there is `unchanged`.
    */
-  readonly outcome: 'recorded' | 'replaced' | 'revised' | 'unchanged';
+  readonly outcome: 'recorded' | 'replaced' | 'revised' | 'unchanged' | 'delivered';
   /** The stewardship task's address. */
   readonly task: string;
+  /** The stewardship branch; for a landed reflection, the main line the commit is on. */
   readonly branch: string;
+  /**
+   * Present when the reflection had landed: the record was amended on the main
+   * line, not on a branch, and `commit` is the main line's.
+   */
+  readonly landed?: true;
+  /** Tasks named by `--delivers` that the record already listed, by address: nothing added for them. */
+  readonly alreadyNamed?: readonly string[];
   /** The record's path, relative to the workspace (and to the worktree). */
   readonly path: string;
   /** The commit on the stewardship branch (short). */
@@ -797,6 +808,17 @@ export async function recordReflection(
 
   return withStoreLock(root, `reflection record ${floor}`, async () => {
     const vehicle = await findOpenReflection(root, floor);
+    // After the merge (design/0133-reflection-delivers-after-merge/): with no
+    // summary and a delivery to name, a floor whose reflection is not open on
+    // a branch — none open, or the open one already on the main line —
+    // has the delivery added to its latest landed reflection, as a journal
+    // commit. An open reflection not yet merged takes it on its branch below.
+    if (summary === undefined && delivers.length > 0) {
+      const landed = await readReflections(root, project.dir);
+      if (vehicle === undefined || landed.some((found) => found.record.task === vehicle.task.dir)) {
+        return await deliverToLanded(root, project, landed.at(-1), delivers);
+      }
+    }
     if (vehicle === undefined) {
       throw new WardError(
         `floor ${floor} has no open reflection — open one first: ward reflection open ${floor}`,
@@ -812,6 +834,13 @@ export async function recordReflection(
     }
     const copy = worktreeDir(root, worktree);
     const own = await ownRecord(copy, project.dir, vehicle.task.dir);
+    if (summary === undefined && own === undefined && delivers.length > 0) {
+      throw new WardError(
+        `floor ${floor}'s reflection is open and not yet merged, so its deliveries are named on ` +
+          `its branch, with its first recording, which needs the summary: ` +
+          `ward reflection record ${floor} FILE --delivers ADDRESS — nothing was recorded`,
+      );
+    }
     if (summary === undefined && own === undefined) {
       throw new WardError(
         `floor ${floor}'s reflection has not been recorded yet — the first recording needs the ` +
@@ -829,11 +858,10 @@ export async function recordReflection(
     // from the workspace, where the tasks were opened after the copy was cut.
     const everyone = await readTasks(root);
     const before = own?.record.deliveries ?? [];
-    const added = deliveryTasks(everyone, delivers).filter(
-      (task) => !before.some((delivery) => delivery.task === task.dir),
-    );
+    const { added, alreadyNamed } = splitDeliveries(everyone, delivers, before);
     const deliveries = [...before, ...added.map((task) => ({ task: task.dir }))];
     const facts = {
+      ...(alreadyNamed.length === 0 ? {} : { alreadyNamed }),
       floor,
       slug: project.record.slug,
       number,
@@ -950,6 +978,84 @@ function deliveryTasks(everyone: readonly FoundTask[], inputs: readonly string[]
     found.set(task.dir, task);
   }
   return [...found.values()];
+}
+
+/**
+ * The tasks `--delivers` names, resolved and refused as `deliveryTasks` does,
+ * split into those the record does not list yet and, by address, those it
+ * already does. The list is add-only: a repeat adds nothing and moves nothing.
+ */
+function splitDeliveries(
+  everyone: readonly FoundTask[],
+  inputs: readonly string[],
+  before: readonly { readonly task: string }[],
+): { added: FoundTask[]; alreadyNamed: string[] } {
+  const named = deliveryTasks(everyone, inputs);
+  const listed = (task: FoundTask): boolean =>
+    before.some((delivery) => delivery.task === task.dir);
+  return {
+    added: named.filter((task) => !listed(task)),
+    alreadyNamed: named.filter(listed).map((task) => distinctAddress(task, everyone)),
+  };
+}
+
+/**
+ * Add deliveries to a floor's latest landed reflection
+ * (design/0133-reflection-delivers-after-merge/): a lesson often becomes a
+ * repository task only after the reflection that found it has merged. The
+ * record on the workspace's main line gains the tasks at the end of its
+ * `deliveries`, in one journal commit, and nothing else of it changes. Naming
+ * a task already listed adds nothing; with nothing to add, nothing is
+ * committed. Called under the store lock.
+ */
+async function deliverToLanded(
+  root: string,
+  project: FoundProject,
+  landed: FoundReflection | undefined,
+  delivers: readonly string[],
+): Promise<ReflectionRecordReport> {
+  const floor = project.record.floor;
+  if (landed === undefined) {
+    throw new WardError(
+      `floor ${floor} has no merged reflection to add a delivery to — a reflection names its ` +
+        `deliveries when it is recorded (ward reflection open ${floor}); nothing was recorded`,
+    );
+  }
+  const everyone = await readTasks(root);
+  const recorded = landed.record;
+  const before = recorded.deliveries ?? [];
+  const { added, alreadyNamed } = splitDeliveries(everyone, delivers, before);
+  const deliveries = [...before, ...added.map((task) => ({ task: task.dir }))];
+  const type = reflectionRecordType(project.dir, recorded.number);
+  if (added.length > 0) {
+    const current = await readDocument(root, type);
+    await writeDocument(root, type, { data: { ...current.data, deliveries }, body: current.body });
+    commitRecords(
+      root,
+      `Name ${added.length === 1 ? 'a delivery' : `${added.length} deliveries`} of reflection ` +
+        `${recorded.number} of floor ${floor}`,
+      type.relPath,
+    );
+  }
+  const vehicle = everyone.find((task) => task.dir === recorded.task);
+  return {
+    floor,
+    slug: project.record.slug,
+    number: recorded.number,
+    outcome: added.length === 0 ? 'unchanged' : 'delivered',
+    task: vehicle === undefined ? recorded.task : distinctAddress(vehicle, everyone),
+    branch: resolveWorkspaceMainLine(root),
+    landed: true,
+    ...(alreadyNamed.length === 0 ? {} : { alreadyNamed }),
+    path: type.relPath,
+    commit: gitOrThrow(root, 'rev-parse', '--short', 'HEAD').stdout.trim(),
+    tasks: recorded.tasks.length,
+    sessions: recorded.sessions.length,
+    unread: recorded.sessions.filter((s) => s.history !== 'found').map((s) => s.id),
+    changed: [],
+    deliveries: deliveries.map((delivery) => deliveryFacts(delivery.task, everyone)),
+    remaining: [],
+  };
 }
 
 /** One delivery as a report or a packet says it: the task, and where it stands now. */
