@@ -22,4 +22,6 @@
   still running in it: the close refuses, naming what runs there, and Ward never stops the process
   itself. _Why:_ a run whose files vanish under it fails for reasons that are not its own, and which
   runs may be stopped is the human's to decide."
-- **Status:** pending.
+- **Status:** adjudicated — [#233](https://github.com/crumley/ward/pull/233), merged 2026-12-15: no
+  anchor is torn down while a process runs in it; the close refuses, naming it, and Ward never stops
+  it

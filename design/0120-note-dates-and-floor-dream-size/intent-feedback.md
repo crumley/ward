@@ -19,4 +19,7 @@
   off**", and the same three words in the glossary's _Dream_ row. If every floor should always feel
   the size's pressure instead, the bullet says a floor may raise or lower the size but not turn it
   off, and the build refuses `off` with `--floor` (one line).
-- **Status:** pending.
+- **Status:** adjudicated — [#233](https://github.com/crumley/ward/pull/233), merged 2026-12-15: the
+  item's alternative, a floor may raise or lower its size but never turn it off; the build refusing
+  `off` with `--floor` landed in [#235](https://github.com/crumley/ward/pull/235)
+  ([design 0130](../0130-floor-size-and-brief-append/README.md))
