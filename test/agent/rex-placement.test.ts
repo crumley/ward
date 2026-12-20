@@ -23,6 +23,14 @@ import {
   recordedRuns,
   teardownSession,
 } from '../../src/agent/host.ts';
+import {
+  bothDressed,
+  type Dressed,
+  dressedBy,
+  readNaming,
+  relabelHosted,
+  withRelabelled,
+} from '../../src/agent/naming.ts';
 import { REX_NOT_YET, rexFindings } from '../../src/agent/rex-findings.ts';
 import {
   type AgentHost,
@@ -41,6 +49,8 @@ import {
   type PlaceRequest,
   type ProgramState,
   type RecordedRuns,
+  type Relabelled,
+  type RelabelRequest,
   type Restored,
   type SurveyedWindow,
   type SurveyRequest,
@@ -198,6 +208,106 @@ test('placing in Rex completes the launch event with its binding, committed', as
     `Record where session ${listing.record.id} runs in rex`,
   );
   expect(git(['status', '--porcelain'])).toBe('');
+});
+
+// The floor's emoji in the names Ward gives Rex (design/0137-rex-floor-identity/):
+// the Rex host is handed every floor's naming and the runs the open records
+// bind there, and brings its names to them before anything is placed.
+test('placing in Rex first brings what Rex holds to its names, from the records', async () => {
+  const bound = await rexLaunch();
+  await openWorkspaceSession(ws, 'second', { handle: 'claude:s', host: 'rex' });
+  const second = (await readAllSessions(ws)).find((l) => l.record.id !== bound.record.id);
+  if (second === undefined) throw new Error('no second session');
+  const stub = rex();
+  await placeLaunch(
+    ws,
+    { kind: 'rex', host: stub.host, workspace: await workspaceId(ws) },
+    second,
+    { harness: claudeAdapter, configuredCommand: undefined, argv: [] },
+    env(),
+  );
+  const naming = await readNaming(ws);
+  expect(stub.relabelled).toEqual([
+    {
+      workspace: await workspaceId(ws),
+      groups: [{ floor: 0, naming: naming.group(0) }],
+      retired: new Map(),
+      // The launch being placed has no binding yet: only the run already bound.
+      windows: [{ binding: BINDING, floor: 0, label: naming.label(bound) }],
+    },
+  ]);
+  // The ground floor's group wears 🔧 in every workspace.
+  expect(stub.relabelled[0]?.groups[0]?.naming.identity?.emoji).toBe('🔧');
+  expect(stub.placed).toHaveLength(1);
+});
+
+test('a host that keeps no names by id is asked nothing, and a closed session’s run is not handed to Rex', async () => {
+  expect(await relabelHosted(ws, fakeHost())).toBeUndefined();
+  const listing = await rexLaunch();
+  await closeSession(ws, listing.record.id);
+  const stub = rex();
+  await relabelHosted(ws, stub.host);
+  expect(stub.relabelled[0]?.windows).toEqual([]);
+});
+
+const NOTHING: Relabelled = { renamed: [], failed: [], restamped: [], groups: [] };
+test.each<[string, Relabelled | undefined, Dressed]>([
+  ['no Rex here', undefined, { outcome: 'absent' }],
+  ['no group of the floor', NOTHING, { outcome: 'absent' }],
+  [
+    'the floor’s group, by the name it wears now',
+    {
+      ...NOTHING,
+      groups: [
+        { floor: 3, name: '🐳 main-f3-a' },
+        { floor: 4, name: 'x' },
+      ],
+    },
+    { outcome: 'themed', groups: ['🐳 main-f3-a'] },
+  ],
+  ['Rex could not answer', { ...NOTHING, failed: ['no'] }, { outcome: 'unknown', reason: 'no' }],
+])('a floor dressed in Rex: %s', (_, relabelled, dressed) => {
+  expect(dressedBy(relabelled, 3)).toEqual(dressed);
+});
+
+test.each<[string, Dressed, Dressed, Dressed]>([
+  ['neither stands', { outcome: 'absent' }, { outcome: 'absent' }, { outcome: 'absent' }],
+  [
+    'both dressed',
+    { outcome: 'themed', groups: ['main-f3-a'] },
+    { outcome: 'themed', groups: ['🐳 main-f3-a'] },
+    { outcome: 'themed', groups: ['main-f3-a', '🐳 main-f3-a'] },
+  ],
+  [
+    'a failure is said',
+    { outcome: 'themed', groups: ['main-f3-a'] },
+    { outcome: 'unknown', reason: 'rex: no' },
+    { outcome: 'unknown', reason: 'rex: no' },
+  ],
+])('a floor dressed in two hosts: %s', (_, tmux, rexDressed, both) => {
+  expect(bothDressed(tmux, rexDressed)).toEqual(both);
+});
+
+test('a refresh of two hosts says what each renamed, restamped and could not', () => {
+  const tmux = { renamed: ['a is now b'], failed: [], themed: [], restamped: ['t 1 → 2'] };
+  expect(withRelabelled(undefined, undefined)).toBeUndefined();
+  expect(withRelabelled(tmux, undefined)).toBe(tmux);
+  // A Rex holding nothing of the workspace adds nothing: no tmux, no report.
+  expect(withRelabelled(undefined, NOTHING)).toBeUndefined();
+  expect(withRelabelled(tmux, { ...NOTHING, groups: [{ floor: 1, name: 'g' }] })).toBe(tmux);
+  expect(
+    withRelabelled(tmux, {
+      renamed: ['c is now 🐳 c'],
+      failed: ['f'],
+      restamped: ['r'],
+      groups: [],
+    }),
+  ).toEqual({
+    renamed: ['a is now b', 'c is now 🐳 c'],
+    failed: ['f'],
+    themed: [],
+    restamped: ['t 1 → 2', 'r'],
+  });
 });
 
 test('closing a Rex-hosted session ends its window through Rex, by the record', async () => {
@@ -519,9 +629,11 @@ function rex(
   const cleared: string[] = [];
   const handed: RecordedRuns[] = [];
   const surveyed: SurveyRequest[] = [];
+  const relabelled: RelabelRequest[] = [];
   let asked = 0;
   const stub = {
     placed,
+    relabelled,
     closed,
     cleared,
     handed,
@@ -584,6 +696,10 @@ function rex(
       clearRestored(window: string) {
         cleared.push(window);
         return { outcome: 'closed' as const };
+      },
+      relabel(request: RelabelRequest): Relabelled {
+        relabelled.push(request);
+        return { renamed: [], failed: [], restamped: [], groups: [] };
       },
       survey(request: SurveyRequest) {
         surveyed.push(request);

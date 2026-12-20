@@ -52,6 +52,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -60,6 +61,7 @@ import { WardError } from '../errors.ts';
 import { stateDir } from '../global/paths.ts';
 import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import type { RexBinding } from '../store/types.ts';
+import { isSingleEmoji } from '../theme/palette.ts';
 import type {
   AdoptResult,
   CloseResult,
@@ -67,6 +69,7 @@ import type {
   DismissResult,
   FindResult,
   FoundWindow,
+  GroupNaming,
   HostCheck,
   NotShown,
   Placement,
@@ -74,6 +77,8 @@ import type {
   PlaceRequest,
   ProgramState,
   RecordedRuns,
+  Relabelled,
+  RelabelRequest,
   Relaunched,
   RelaunchRequest,
   Restarting,
@@ -271,6 +276,45 @@ export function programSource(found: Extract<RexProgram, { found: true }>): stri
   }
 }
 
+// -- names (design/0137-rex-floor-identity/) ---------------------------------------
+
+/**
+ * What a floor's Rex session is labelled: the floor's emoji, a space, then
+ * the group's name — `🏥 main-f7-ward-development` — as a tmux terminal's
+ * title leads with the floor's emoji (design/0064-floor-identity-palette/). A
+ * floor with no identity is labelled by its name alone. Presentation only: a
+ * group is found by the Rex session id this machine's state keeps, and a run
+ * by the block its record binds.
+ */
+export function groupLabel(naming: GroupNaming): string {
+  return dressed(naming.name, naming);
+}
+
+/**
+ * What a run's tab is labelled: the window's name after its group's emoji —
+ * `🏥 f7t17 rex-floor-identity` — as the tmux title of that window reads
+ * before its ` · <workspace> f<N>`. Presentation only: nothing reads it back.
+ */
+export function tabLabel(label: string, naming: GroupNaming): string {
+  return dressed(label, naming);
+}
+
+function dressed(text: string, naming: GroupNaming): string {
+  const emoji = naming.identity?.emoji;
+  return emoji === undefined || emoji === '' ? text : `${emoji} ${text}`;
+}
+
+/**
+ * Whether a Rex session's label is the group name `name`: worn plain, as a
+ * Ward before design/0137-rex-floor-identity/ named it, or after any one
+ * emoji — the floor's, or the one it wore before its identity changed.
+ */
+export function wearsName(label: string, name: string): boolean {
+  if (label === name) return true;
+  if (!label.endsWith(` ${name}`)) return false;
+  return isSingleEmoji(label.slice(0, label.length - name.length - 1));
+}
+
 // -- argv ---------------------------------------------------------------------
 
 export function whoamiArgv(): string[] {
@@ -339,6 +383,16 @@ export function processArgv(block: string): string[] {
 
 export function programStatusArgv(block: string): string[] {
   return ['block', 'call', '-b', block, 'program_status'];
+}
+
+/** A Rex session's label changed in place: its id, its windows and its blocks are kept. */
+export function renameSessionArgv(rexSession: string, label: string): string[] {
+  return ['session', 'rename', rexSession, label];
+}
+
+/** A window's label changed in place. */
+export function renameWindowArgv(rexSession: string, window: string, label: string): string[] {
+  return ['window', 'rename', '--session', rexSession, window, label];
 }
 
 export function closeWindowArgv(rexSession: string, window: string): string[] {
@@ -1177,11 +1231,15 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       if ('error' in who) throw new WardError(`rex could not be reached: ${who.error}`);
       const { workspace, floor } = request.group;
       const existing = standingGroup(workspace, floor, who.host);
+      // The group and the tab wear the floor's emoji from the start
+      // (design/0137-rex-floor-identity/); a group already standing was
+      // brought to its name before this placement (`relabel`).
+      const labelled = { ...request, label: tabLabel(request.label, request.naming) };
       let group: string;
       let block: string;
       if (existing === null) {
-        group = request.naming.name;
-        const made = JSON.parse(must(newGroupArgv(group, request), `create group ${group}`)) as {
+        group = groupLabel(request.naming);
+        const made = JSON.parse(must(newGroupArgv(group, labelled), `create group ${group}`)) as {
           session_id: string;
           initial_windows: { window_id: string; block_ids: string[] }[];
         };
@@ -1197,7 +1255,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       } else {
         group = existing.label;
         const made = JSON.parse(
-          must(newWindowArgv(existing.rexSession, request), `create a window in ${group}`),
+          must(newWindowArgv(existing.rexSession, labelled), `create a window in ${group}`),
         ) as { window_id: string; block_ids: string[] };
         block = made.block_ids[0] ?? '';
       }
@@ -1392,7 +1450,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       );
       if (request.names.length > 0) {
         for (const [rexSession, label] of labels()) {
-          if (request.names.includes(label)) sessions.add(rexSession);
+          if (request.names.some((name) => wearsName(label, name))) sessions.add(rexSession);
         }
       }
       for (const binding of request.blocks) {
@@ -1435,6 +1493,148 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         }
       }
       return { outcome: 'answered', groups, windows };
+    },
+    relabel(request: RelabelRequest): Relabelled {
+      const { workspace } = request;
+      const none: Relabelled = { renamed: [], failed: [], restamped: [], groups: [] };
+      const bound = groupsOf(state, workspace).sort((a, b) => a.floor - b.floor);
+      // A machine that never placed a run of this workspace in Rex, and holds
+      // no record of one, asks Rex nothing at all.
+      if (bound.length === 0 && request.windows.length === 0) return none;
+      const who = whoami();
+      if ('error' in who) return who.noServer ? none : { ...none, failed: [who.error] };
+      const renamed: string[] = [];
+      const failed: string[] = [];
+      const restamped: string[] = [];
+
+      // Each group this machine placed into, by the floor it holds now: a group
+      // kept under a number its floor has left is moved to the floor's new
+      // number first (design/0081-floor-renumber/), so the next placement on
+      // that floor finds it, and it is named for the floor it now belongs to.
+      const floors = new Map<string, number>();
+      for (const binding of bound) {
+        if (binding.server !== who.host) continue;
+        let floor = binding.floor;
+        const to = request.retired.get(binding.floor);
+        if (to !== undefined) {
+          const taken = readJson<GroupBinding>(groupPath(state, workspace, to));
+          if (taken?.type === 'ward-rex-group' && taken.server === who.host) {
+            failed.push(
+              `${binding.label}: floor ${to} already has a Rex session here (${taken.label}), ` +
+                `so this one stays under floor ${binding.floor}`,
+            );
+          } else {
+            writeJson(groupPath(state, workspace, to), { ...binding, floor: to });
+            rmSync(groupPath(state, workspace, binding.floor), { force: true });
+            restamped.push(`${binding.label} restamped floor ${binding.floor} → ${to}`);
+            floor = to;
+          }
+        }
+        if (!floors.has(binding.rexSession)) floors.set(binding.rexSession, floor);
+      }
+
+      type GroupRead = {
+        readonly label: string;
+        readonly windows: readonly { id: string; label: string; blocks: readonly string[] }[];
+      };
+      const read = new Map<string, GroupRead>();
+      const readGroup = (rexSession: string): void => {
+        const answer = call(groupWindowsArgv(rexSession));
+        if (!answer.ok) {
+          // A group Rex no longer holds is nothing to name.
+          if (!answer.absent) failed.push(`${rexSession}: ${answer.reason}`);
+          return;
+        }
+        const raw = JSON.parse(answer.stdout) as {
+          label?: unknown;
+          windows?: {
+            window_id?: unknown;
+            label?: unknown;
+            layers?: { blocks?: { block_id?: unknown }[] }[];
+          }[];
+        };
+        read.set(rexSession, {
+          label: typeof raw.label === 'string' ? raw.label : '',
+          windows: (raw.windows ?? []).flatMap((window) =>
+            typeof window.window_id === 'string'
+              ? [
+                  {
+                    id: window.window_id,
+                    label: typeof window.label === 'string' ? window.label : '',
+                    blocks: (window.layers ?? [])
+                      .flatMap((layer) => layer.blocks ?? [])
+                      .map((block) => block.block_id)
+                      .filter((id): id is string => typeof id === 'string'),
+                  },
+                ]
+              : [],
+          ),
+        });
+      };
+      for (const rexSession of floors.keys()) readGroup(rexSession);
+
+      // The runs the records bind here, and any group holding one that this
+      // machine's state does not name (forgotten, or placed by an older Ward).
+      const runs = new Map(
+        request.windows
+          .filter((run) => run.binding.hostId === who.host)
+          .map((run) => [run.binding.block, run]),
+      );
+      const seen = new Set(
+        [...read.values()].flatMap((group) => group.windows.flatMap((window) => window.blocks)),
+      );
+      for (const [block, run] of runs) {
+        if (seen.has(block)) continue;
+        const place = blockPlace(block);
+        if (place.outcome === 'unknown') failed.push(`${block}: ${place.reason}`);
+        if (place.outcome !== 'read' || floors.has(place.rexSession)) continue;
+        floors.set(place.rexSession, run.floor);
+        readGroup(place.rexSession);
+      }
+
+      // Each group and each run's tab to the name the records give it now, in
+      // place, by id; a window no open record binds keeps the name it has.
+      const naming = new Map(request.groups.map((group) => [group.floor, group.naming]));
+      const groups: { floor: number; name: string }[] = [];
+      for (const [rexSession, floor] of floors) {
+        const group = read.get(rexSession);
+        if (group === undefined) continue;
+        const wanted = naming.get(floor);
+        let wears = group.label;
+        if (wanted !== undefined) {
+          const label = groupLabel(wanted);
+          if (group.label !== label) {
+            const done = call(renameSessionArgv(rexSession, label));
+            if (done.ok) {
+              renamed.push(`${group.label} is now ${label}`);
+              wears = label;
+            } else if (!done.absent) {
+              failed.push(`${group.label}: ${done.reason}`);
+            }
+          }
+          for (const window of group.windows) {
+            const run = window.blocks.map((block) => runs.get(block)).find((r) => r !== undefined);
+            if (run === undefined) continue;
+            const tab = tabLabel(run.label, wanted);
+            if (window.label === tab) continue;
+            const done = call(renameWindowArgv(rexSession, window.id, tab));
+            if (!done.ok && !done.absent) failed.push(`${window.label}: ${done.reason}`);
+          }
+        }
+        // The state's binding says what the group is called, for the next
+        // placement's report.
+        const path = groupPath(state, workspace, floor);
+        const binding = readJson<GroupBinding>(path);
+        if (
+          binding?.type === 'ward-rex-group' &&
+          binding.rexSession === rexSession &&
+          binding.label !== wears
+        ) {
+          writeJson(path, { ...binding, label: wears } satisfies GroupBinding);
+        }
+        groups.push({ floor, name: wears });
+      }
+      return { renamed, failed, restamped, groups };
     },
     // -- what a restart brought back (design/0131-rex-host-restore-and-reboot/) --
     adopt(window: string, session: string, recorded: RecordedRuns): AdoptResult {

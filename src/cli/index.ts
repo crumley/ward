@@ -32,7 +32,15 @@ import {
   liveStateOf,
 } from '../agent/host.ts';
 import { moveSession } from '../agent/move.ts';
-import { type Dressed, dressFloor, refreshHosted } from '../agent/naming.ts';
+import {
+  bothDressed,
+  type Dressed,
+  dressedBy,
+  dressFloor,
+  refreshHosted,
+  relabelHosted,
+  withRelabelled,
+} from '../agent/naming.ts';
 import { dispatchNotice, type Nudge, nudgeFloor, untypedReasonHere } from '../agent/nudge.ts';
 import { isAttending } from '../agent/placement.ts';
 import {
@@ -1839,11 +1847,16 @@ async function answer(invoked: Invocation): Promise<void> {
           });
           // The record first, then the live half: a host already standing is
           // dressed where it stands, never re-created.
-          const hosts = await dressFloor(
-            root,
-            result.floor,
-            hostOf(DEFAULT_DETACHED_KIND),
-            DEFAULT_DETACHED_KIND,
+          // A Rex group is dressed by its name alone: the floor's emoji at
+          // the head of the group's and its tabs' (design/0137-rex-floor-identity/).
+          const hosts = bothDressed(
+            await dressFloor(
+              root,
+              result.floor,
+              hostOf(DEFAULT_DETACHED_KIND),
+              DEFAULT_DETACHED_KIND,
+            ),
+            dressedBy(await relabelHosted(root, hostOf('rex')), result.floor),
           );
           if (result.json) {
             printJson(projectIdentityJson(report, hosts));
@@ -2776,7 +2789,10 @@ async function cmdWorkspaceUpgrade(task: string | undefined, json: boolean): Pro
   // A floor renumbered elsewhere leaves this machine's host stamped with the
   // number it left (design/0081-floor-renumber/): the name refresh restamps
   // it from the record, as an attach or a launch here would.
-  const refreshed = await refreshHosted(root, hostOf(DEFAULT_DETACHED_KIND), DEFAULT_DETACHED_KIND);
+  const refreshed = withRelabelled(
+    await refreshHosted(root, hostOf(DEFAULT_DETACHED_KIND), DEFAULT_DETACHED_KIND),
+    await relabelHosted(root, hostOf('rex')),
+  );
   for (const line of [...(refreshed?.restamped ?? []), ...(refreshed?.renamed ?? [])]) {
     echo(pc.dim(line));
   }
@@ -5374,11 +5390,16 @@ async function cmdSessionTask(
   }
   const named = await nameSessionTask(root, id, address);
   const kind = hostedBy(named.record);
-  // Only a host that renames in place is refreshed; a Rex window keeps the
-  // label it was placed with (design/0118-rex-host-first-slice/).
+  // A host that renames in place is refreshed; a Rex tab is relabelled by
+  // the block its run holds (design/0137-rex-floor-identity/).
   const host = kind === undefined ? undefined : fullHost(hostOf(kind));
-  const refreshed =
-    named.changed && host !== undefined ? await refreshHosted(root, host, host.kind) : undefined;
+  const refreshed = !named.changed
+    ? undefined
+    : host !== undefined
+      ? await refreshHosted(root, host, host.kind)
+      : kind === undefined
+        ? undefined
+        : withRelabelled(undefined, await relabelHosted(root, hostOf(kind)));
   const workingOn = workingOnOf(named.record, await readTasks(root));
   if (json) {
     printJson(sessionMutationJson(named.record, { workingOn }));
@@ -5595,6 +5616,7 @@ function reportLocated(located: Located): void {
   } else if (located.recreated) {
     console.log(pc.dim(`re-created session ${id} from its record (it was not running)`));
   }
+  for (const moved of located.renamed) console.error(pc.dim(`renamed: ${moved}`));
   const lines = shownLines(pc.bold(id), shown);
   console.log(lines.said);
   if (lines.nothing !== undefined) console.log(pc.yellow(lines.nothing));

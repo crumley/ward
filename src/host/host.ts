@@ -617,6 +617,16 @@ export interface PlacementHost {
    */
   survey?(request: SurveyRequest): Survey;
   /**
+   * Bring the names of what a host whose windows carry no tags holds for this
+   * workspace up to what the records say now (design/0137-rex-floor-identity/),
+   * in place: each floor's group by the floor it holds, each window by the
+   * run `request` binds in it, and a group still kept under a floor number
+   * since retired moved to the number its floor holds now. Nothing is created,
+   * moved or ended, and a window no record binds keeps the name it has. A
+   * host that tags its windows answers `rename` instead.
+   */
+  relabel?(request: RelabelRequest): Relabelled;
+  /**
    * The run a host whose windows outlive its own restart brought back in a
    * block `recorded` binds, read again now and confirmed as the session's
    * conversation, with the binding that adopts it
@@ -712,9 +722,43 @@ export interface SurveyRequest {
   readonly blocks: readonly RexBinding[];
   /**
    * The names the workspace gives its floors' groups: a group wearing one is
-   * surveyed too, so one this machine's state has forgotten is still seen.
+   * surveyed too, so one this machine's state has forgotten is still seen —
+   * worn plain, as an older Ward named it, or after an emoji
+   * (design/0137-rex-floor-identity/).
    */
   readonly names: readonly string[];
+}
+
+/**
+ * What a relabel is asked to bring up to date (design/0137-rex-floor-identity/):
+ * one workspace's floors and the runs its open records bind on this host.
+ */
+export interface RelabelRequest {
+  readonly workspace: string;
+  /** What each floor's group is called now, for every floor the record names. */
+  readonly groups: readonly { readonly floor: number; readonly naming: GroupNaming }[];
+  /** Each retired floor number, to the number its floor holds now (design/0081-floor-renumber/). */
+  readonly retired: ReadonlyMap<number, number>;
+  /**
+   * The run each open hosted session's latest launch binds: its binding, the
+   * floor whose group it was placed in, and what its window is called now.
+   */
+  readonly windows: readonly {
+    readonly binding: RexBinding;
+    readonly floor: number;
+    readonly label: string;
+  }[];
+}
+
+/** What a relabel changed, in words, what it could not, and the groups it holds. */
+export interface Relabelled {
+  /** "main-f7-ward-development is now 🏥 main-f7-ward-development" — each group renamed. */
+  readonly renamed: readonly string[];
+  readonly failed: readonly string[];
+  /** "🏥 main-f7-alpha restamped floor 7 → 22" — each group moved to its floor's new number. */
+  readonly restamped: readonly string[];
+  /** Every group of the workspace the host holds, by floor, by the name it wears now. */
+  readonly groups: readonly { readonly floor: number; readonly name: string }[];
 }
 
 /** One window of a workspace's group, as a survey sees it. */

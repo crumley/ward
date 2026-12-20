@@ -24,9 +24,9 @@ import { existsSync, unlinkSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { hostedBy, hostOf, liveStateOf } from '../agent/host.ts';
-import { refreshHosted } from '../agent/naming.ts';
+import { refreshHosted, relabelHosted, withRelabelled } from '../agent/naming.ts';
 import { WardError } from '../errors.ts';
-import type { SessionHost } from '../host/host.ts';
+import type { PlacementHost, SessionHost } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
@@ -77,6 +77,8 @@ type Env = Record<string, string | undefined>;
 export interface TaskMoveOptions {
   /** The host asked whether a session's run is live, and renamed after (the tests' fake). */
   readonly host?: SessionHost;
+  /** The host whose tabs are relabelled by id (Rex, design/0137-rex-floor-identity/; the tests' fake). */
+  readonly rex?: PlacementHost;
   readonly env?: Env;
   /** The session the caller declares itself to be (WARD_AGENT's value). */
   readonly caller?: string;
@@ -188,7 +190,10 @@ export async function moveTasks(
   // The live half, after the lock, as a floor's move does it: a floor session
   // that was working the task reads as its floor's again, and its window is
   // renamed to say so.
-  const refreshed = await refreshHosted(root, host, host.kind);
+  const refreshed = withRelabelled(
+    await refreshHosted(root, host, host.kind),
+    await relabelHosted(root, options.rex ?? hostOf('rex', env)),
+  );
   return refreshed === undefined
     ? report
     : { ...report, hosts: { renamed: refreshed.renamed, failed: refreshed.failed } };

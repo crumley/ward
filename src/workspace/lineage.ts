@@ -554,8 +554,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: 'c3008793ed03ce1c6cbe2a5c75da4403426f2286304d044ecab3b19f3e5ea2ea',
         era: 'design 0132 (a floor host in Rex)',
       },
-      // Current since design 0133: a task opened after a reflection merged
-      // is added to it with ward reflection record FLOOR --delivers ADDRESS.
+      // design 0133 — a task opened after a reflection merged is added to it
+      // with ward reflection record FLOOR --delivers ADDRESS.
+      {
+        sha256: '08d951eaff29b60e064d5d8908a67feeadac523f4d45caab13c09e89fc81d4d5',
+        era: 'design 0133 (reflection delivery after merge)',
+      },
+      // Current since design 0137: a floor's Rex session and its tabs are
+      // named after the floor's emoji.
     ],
   },
 ];

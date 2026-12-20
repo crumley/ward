@@ -45,7 +45,7 @@ import {
   liveStateOf,
   recordedRuns,
 } from './host.ts';
-import { readNaming, refreshNames } from './naming.ts';
+import { readNaming, refreshNames, relabelHosted } from './naming.ts';
 import { placementFloor } from './placement.ts';
 import { resumeSession } from './run.ts';
 
@@ -105,6 +105,11 @@ export interface Located {
   /** True when the host had brought the run back by itself and attach adopted it, starting nothing. */
   readonly adopted: boolean;
   readonly shown: Extract<ShowResult, { outcome: 'shown' | 'not-shown' }>;
+  /**
+   * Groups attach renamed in place before it looked the run up
+   * (design/0137-rex-floor-identity/): "ws-f0-workspace is now 🔧 ws-f0-workspace".
+   */
+  readonly renamed: readonly string[];
 }
 
 /** An observe on a host with no read-only view: the run's screen, read once. */
@@ -291,6 +296,9 @@ async function attachFromApp(
   if (live.window === undefined) {
     throw new WardError(`session ${id}: the host answered without a window to show`);
   }
+  // Names are brought up to date before the run's whereabouts are read, as a
+  // tmux attach renames its host first (design/0137-rex-floor-identity/).
+  const renamed = (await relabelHosted(root, host))?.renamed ?? [];
   const recorded = recordedRuns(open.record, await workspaceId(root), live.floor);
   const shown = host.show({
     window: live.window,
@@ -306,7 +314,7 @@ async function attachFromApp(
   }
   const record =
     shown.outcome === 'shown' ? await appendSessionEvent(root, id, 'attached') : open.record;
-  return { record, live, recreated, adopted, shown };
+  return { record, live, recreated, adopted, shown, renamed };
 }
 
 /**
