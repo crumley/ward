@@ -42,8 +42,19 @@
 //
 // Two environment seams, as tmux has: `WARD_REX_BIN` names the program, and
 // `WARD_REX_SERVER` the server (`rex -S ADDRESS`). Unset, Rex's own default
-// server is used — the one its app shows.
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// server is used — the one its app shows — and the program is `rex` on PATH,
+// else the one at Rex's install location (`rexProgram`), since Rex puts it on
+// PATH only in its own terminals.
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { WardError } from '../errors.ts';
 import { stateDir } from '../global/paths.ts';
@@ -148,6 +159,116 @@ export function serverPrefix(server: string | undefined): string[] {
     '--timeout',
     `${CALL_TIMEOUT_MS / 1000}s`,
   ];
+}
+
+// -- finding the program --------------------------------------------------------
+
+/**
+ * Where Rex installs its command line on this platform, under `home`, or
+ * undefined where Ward knows no such place (design/0135-rex-program-off-path/).
+ * On macOS the Rex app keeps its server, and the `rex` beside it, under
+ * Application Support, with `Versions/Current` naming the installed version;
+ * Rex puts that directory on PATH only inside its own terminals. No other
+ * platform's location has been measured, so none is guessed.
+ */
+export function rexInstallPath(
+  home: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (platform !== 'darwin') return undefined;
+  return join(
+    home,
+    'Library',
+    'Application Support',
+    'com.superlogical.rex',
+    'RexServer',
+    'Versions',
+    'Current',
+    'Rex Server.app',
+    'Contents',
+    'MacOS',
+    'rex',
+  );
+}
+
+/** The rex Ward runs, and how it was found — or, found nowhere, why, in a sentence a person can act on. */
+export type RexProgram =
+  | {
+      readonly found: true;
+      readonly program: string;
+      readonly from: 'WARD_REX_BIN' | 'PATH' | 'install location';
+    }
+  | { readonly found: false; readonly reason: string };
+
+export interface RexProgramOptions {
+  /** The platform whose install location is looked at (this one unless given). */
+  readonly platform?: string;
+  /** Whether a path is a program that can be run (an executable file unless given). */
+  readonly runnable?: (path: string) => boolean;
+}
+
+function isRunnable(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The rex program Ward runs (design/0135-rex-program-off-path/): the one
+ * `WARD_REX_BIN` names when it is set; else `rex` on PATH; else the one at
+ * Rex's install location on this platform, under `HOME`. Every lookup reads
+ * `env` alone — a HOME it does not carry is not guessed from the process.
+ */
+export function rexProgram(env: Env, options: RexProgramOptions = {}): RexProgram {
+  const PATH = env.PATH ?? '';
+  const runnable = options.runnable ?? isRunnable;
+  const named = env.WARD_REX_BIN;
+  if (named !== undefined && named !== '') {
+    const runs = named.includes('/')
+      ? runnable(named)
+        ? named
+        : null
+      : Bun.which(named, { PATH });
+    return runs === null
+      ? {
+          found: false,
+          reason: `WARD_REX_BIN names ${named}, which is not a program Ward can run — correct it, or unset it`,
+        }
+      : { found: true, program: runs, from: 'WARD_REX_BIN' };
+  }
+  const onPath = Bun.which('rex', { PATH });
+  if (onPath !== null) return { found: true, program: onPath, from: 'PATH' };
+  const platform = options.platform ?? process.platform;
+  const home = env.HOME === undefined || env.HOME === '' ? undefined : env.HOME;
+  const installed = rexInstallPath(home ?? '~', platform);
+  if (installed !== undefined && home !== undefined && runnable(installed)) {
+    return { found: true, program: installed, from: 'install location' };
+  }
+  return {
+    found: false,
+    reason:
+      installed === undefined
+        ? `rex is not on PATH, and Ward knows no usual location for it on ${platform} — put it ` +
+          'on PATH, or set WARD_REX_BIN to the rex program'
+        : `rex is not on PATH and not at its usual location (${installed}) — Rex puts it on PATH ` +
+          'only in its own terminals; install Rex, or set WARD_REX_BIN to the rex program',
+  };
+}
+
+/** How doctor names the program Ward found: where it was found, and which one. */
+export function programSource(found: Extract<RexProgram, { found: true }>): string {
+  switch (found.from) {
+    case 'PATH':
+      return `rex from PATH (${found.program})`;
+    case 'install location':
+      return `rex from its install location (${found.program}), not on PATH here`;
+    case 'WARD_REX_BIN':
+      return `rex named by WARD_REX_BIN (${found.program})`;
+  }
 }
 
 // -- argv ---------------------------------------------------------------------
@@ -576,8 +697,12 @@ const TYPE_POLL_MS = 100;
  * wherever it would need them.
  */
 export function rexHost(env: Env = process.env, options: RexHostOptions = {}): RexHost {
-  const program =
-    env.WARD_REX_BIN === undefined || env.WARD_REX_BIN === '' ? 'rex' : env.WARD_REX_BIN;
+  // A scripted Rex stands for the program, so it is looked for only when it is run.
+  const located: RexProgram =
+    options.runner === undefined
+      ? rexProgram(env)
+      : { found: true, program: env.WARD_REX_BIN || 'rex', from: 'WARD_REX_BIN' };
+  const program = located.found ? located.program : env.WARD_REX_BIN || 'rex';
   const server =
     env.WARD_REX_SERVER === undefined || env.WARD_REX_SERVER === ''
       ? undefined
@@ -604,6 +729,10 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     | { readonly ok: false; readonly absent: boolean; readonly noServer: boolean; reason: string };
 
   const call = (argv: readonly string[]): Answer => {
+    // A program found nowhere is said as that, never as a spawn's error: it
+    // says nothing of whether a server runs, or what it holds.
+    if (!located.found)
+      return { ok: false, absent: false, noServer: false, reason: located.reason };
     let reply: RexReply;
     try {
       reply = rex.run(argv);
@@ -1007,12 +1136,12 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     check(): HostCheck {
       const who = whoami();
       if ('error' in who) {
-        return {
-          usable: false,
-          reason: who.noServer
-            ? `${who.error} — Ward never starts a Rex server; start Rex, then try again`
-            : who.error,
-        };
+        return who.noServer
+          ? {
+              usable: false,
+              reason: `${who.error} — Ward never starts a Rex server; start Rex, then try again`,
+            }
+          : { usable: false, reason: who.error, runsUnknown: true };
       }
       if (who.revision < MINIMUM_API_REVISION) {
         return {
@@ -1022,7 +1151,13 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
             `${MINIMUM_API_REVISION} or later — update Rex`,
         };
       }
-      return { usable: true, version: `rex ${who.version} (api ${who.revision})` };
+      return {
+        usable: true,
+        version: `rex ${who.version} (api ${who.revision})`,
+        ...(options.runner === undefined && located.found
+          ? { program: programSource(located) }
+          : {}),
+      };
     },
     prepare(): void {
       // Nothing to make ready: the server is the human's, and `check` has

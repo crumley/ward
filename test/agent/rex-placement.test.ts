@@ -35,6 +35,7 @@ import {
   type AdoptResult,
   type FindResult,
   fullHost,
+  type HostCheck,
   type HostKind,
   type PlacementHost,
   type PlaceRequest,
@@ -207,6 +208,26 @@ test('closing a Rex-hosted session ends its window through Rex, by the record', 
   expect(stub.closed).toEqual([BINDING.block]);
 });
 
+test('a close where Rex could not be asked at all leaves the window unknown, never "nothing to end"', async () => {
+  // design/0135-rex-program-off-path/: a rex Ward cannot find says nothing of
+  // whether the run still stands; a server that is not running holds nothing.
+  const listing = await rexLaunch();
+  const missing = 'rex is not on PATH and not at its usual location (X)';
+  const unasked = rex({ check: { usable: false, reason: missing, runsUnknown: true } });
+  const teardown = await teardownSession(ws, listing, env(), unasked.host);
+  expect(teardown?.outcome).toBe('unknown');
+  expect(teardown?.detail).toBe(
+    `could not determine whether its window still runs (${missing}) — if it does, it is left ` +
+      'standing; ward doctor names it once it can ask',
+  );
+  expect(unasked.closed).toEqual([]);
+  const noServer = rex({ usable: false });
+  expect(await teardownSession(ws, listing, env(), noServer.host)).toMatchObject({
+    outcome: 'absent',
+    detail: expect.stringContaining('— nothing to end'),
+  });
+});
+
 test('the record hands the host the conversation a restored run is known by', () => {
   const session = { ...record({ host: 'rex', binding: BINDING }), handle: 'claude:conv-1' };
   expect(recordedRuns(session, 'ws-x', 0).conversation).toBe('conv-1');
@@ -253,6 +274,26 @@ test('doctor where Rex cannot be reached: which host, why, and that launches run
   expect(findings[0]?.message).toContain('no Rex server is running');
   expect(findings[0]?.message).toContain('runs in the foreground instead');
   expect(findings[1]?.message).toContain(REX_NOT_YET);
+});
+
+test('doctor where rex cannot be run says what Ward could not do and why, not that the server is unusable', async () => {
+  const missing = 'rex is not on PATH and not at its usual location (X)';
+  const stub = rex({ check: { usable: false, reason: missing, runsUnknown: true } });
+  const [host] = await rexFindings(ws, await workspaceId(ws), REX_HOST, env(), stub.host);
+  expect(host?.severity).toBe('warn');
+  expect(host?.message).toBe(
+    `this machine places detached runs in rex (agent.host, global), and Ward cannot ask Rex's ` +
+      `default server anything: ${missing}. Every launch runs in the foreground instead and ends ` +
+      'with its terminal',
+  );
+});
+
+test('doctor names the rex it runs when the host says which', async () => {
+  const program = 'rex from its install location (/x/rex), not on PATH here';
+  const stub = rex({ check: { usable: true, version: 'rex test (api 31)', program } });
+  const [host] = await rexFindings(ws, await workspaceId(ws), REX_HOST, env(), stub.host);
+  expect(host?.severity).toBe('ok');
+  expect(host?.message).toContain(`, run as ${program}; Ward never starts a Rex server`);
 });
 
 test('doctor joins the record against what Rex holds: each run, each stray, each with its command', async () => {
@@ -466,6 +507,8 @@ function rex(
     program?: ProgramState;
     restored?: Restored;
     usable?: boolean;
+    /** What `check` answers, in place of what `usable` chooses. */
+    check?: HostCheck;
     survey?: SurveyedWindow[];
     /** What `adopt` answers: the binding to keep, or a refusal. */
     adopt?: RexBinding | 'refused';
@@ -488,14 +531,16 @@ function rex(
     },
     host: {
       kind: 'rex',
-      check: () =>
-        options.usable === false
-          ? {
-              usable: false as const,
-              reason:
-                'no Rex server is running — Ward never starts a Rex server; start Rex, then try again',
-            }
-          : { usable: true as const, version: 'rex test (api 31)' },
+      check: (): HostCheck =>
+        options.check !== undefined
+          ? options.check
+          : options.usable === false
+            ? {
+                usable: false as const,
+                reason:
+                  'no Rex server is running — Ward never starts a Rex server; start Rex, then try again',
+              }
+            : { usable: true as const, version: 'rex test (api 31)' },
       prepare: () => {},
       place(request: PlaceRequest) {
         placed.push(request);

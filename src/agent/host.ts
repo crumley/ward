@@ -627,11 +627,16 @@ export async function teardownSession(
   const using = hostForKind(kind, host, env);
   const check = using.check();
   if (!check.usable) {
-    return {
-      kind,
-      outcome: 'absent',
-      detail: `no ${kind} here (${check.reason}) — nothing to end`,
-    };
+    // A host that could not be asked may still hold the run: never "nothing to end".
+    return check.runsUnknown === true
+      ? {
+          kind,
+          outcome: 'unknown',
+          detail:
+            `could not determine whether its window still runs (${check.reason}) — if it does, ` +
+            'it is left standing; ward doctor names it once it can ask',
+        }
+      : { kind, outcome: 'absent', detail: `no ${kind} here (${check.reason}) — nothing to end` };
   }
   let workspace: string;
   try {

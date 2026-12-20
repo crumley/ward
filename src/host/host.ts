@@ -248,8 +248,22 @@ export type CloseResult =
   | { readonly outcome: 'unknown'; readonly reason: string };
 
 export type HostCheck =
-  | { readonly usable: true; readonly version: string }
-  | { readonly usable: false; readonly reason: string };
+  | {
+      readonly usable: true;
+      readonly version: string;
+      /** Which program answered, where the host looks in more than one place. */
+      readonly program?: string;
+    }
+  | {
+      readonly usable: false;
+      readonly reason: string;
+      /**
+       * The host could not be asked at all (its program was not found, or did
+       * not answer), so whether a run of it still stands is unknown — unlike a
+       * host with no server, which holds nothing.
+       */
+      readonly runsUnknown?: true;
+    };
 
 /**
  * How a human joins a session through a view: `attach` takes part (input
