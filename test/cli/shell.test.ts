@@ -431,12 +431,16 @@ test('wsa joins the coordinator — opening it detached first when none is open 
   const stub = join(scratch, `stub-ward-${caseId}`);
   const log = join(stub, 'calls.log');
   const feed = join(stub, 'coordinators');
+  // While this file exists the stub refuses `session open --detach` as ward
+  // does when no host is usable: on stderr, non-zero, nothing recorded.
+  const refuse = join(stub, 'refuse-detach');
   mkdirSync(stub, { recursive: true });
   writeFileSync(
     join(stub, 'ward'),
     [
       '#!/bin/sh',
       `echo "$*" >> ${log}`,
+      `if [ -f ${refuse} ]; then case "$*" in *--detach) echo 'ward: cannot detach: no host is usable' >&2; exit 1 ;; esac; fi`,
       'case "$*" in',
       // Builtins only: this PATH holds the fixture dirs alone, so no `cat`.
       `  "shell candidates coordinators") [ -f ${feed} ] && while IFS= read -r l; do printf '%s\\n' "$l"; done < ${feed}; exit 0 ;;`,
@@ -450,10 +454,7 @@ test('wsa joins the coordinator — opening it detached first when none is open 
       '',
     ].join('\n'),
   );
-  const tmuxBin = join(stub, 'tmux-bin');
-  mkdirSync(tmuxBin, { recursive: true });
-  writeFileSync(join(tmuxBin, 'tmux'), '#!/bin/sh\nexit 0\n');
-  Bun.spawnSync(['chmod', '+x', join(stub, 'ward'), join(tmuxBin, 'tmux')]);
+  Bun.spawnSync(['chmod', '+x', join(stub, 'ward')]);
   const calls = (): string[] => {
     if (!existsSync(log)) return [];
     const lines = readFileSync(log, 'utf8').trim().split('\n');
@@ -466,15 +467,20 @@ test('wsa joins the coordinator — opening it detached first when none is open 
   expect(named.exitCode).toBe(0);
   expect(calls()).toEqual(['session attach workspace-3@test']);
 
-  // Nothing open and no tmux: refused out loud, and nothing opened — a
-  // foreground fallback followed by an attach would start the run twice.
+  // Nothing open and ward cannot detach (no usable host): ward's refusal
+  // reaches the human as it stands, with ward's status, and nothing is
+  // attached — an attach would start the run a second time.
+  writeFileSync(refuse, '');
   const bare = fish(`source ${script}; wsa; echo "exit=$status"`, `${stub}:${toolBin}`);
-  expect(bare.stderr).toContain('not installed');
-  expect(bare.stdout).toContain('exit=127');
-  expect(calls()).toEqual(['shell candidates coordinators']);
+  expect(bare.stderr).toContain('cannot detach');
+  expect(bare.stdout).toContain('exit=1');
+  expect(calls()).toEqual(['shell candidates coordinators', 'session open --detach']);
+  rmSync(refuse);
 
-  // Nothing open, tmux present: open detached, then join what was opened.
-  const fresh = fish(`source ${script}; wsa`, `${stub}:${tmuxBin}:${toolBin}`);
+  // Nothing open: open detached, then join what was opened. No tmux is on
+  // this PATH: which host places the run (tmux or Rex) is ward's to decide,
+  // so the shell never looks for one.
+  const fresh = fish(`source ${script}; wsa`, `${stub}:${toolBin}`);
   expect(fresh.stderr).toBe('');
   expect(fresh.exitCode).toBe(0);
   expect(calls()).toEqual([
@@ -486,7 +492,7 @@ test('wsa joins the coordinator — opening it detached first when none is open 
 
   // One open — the same command after a reboot or mid-day: straight to attach
   // (which re-creates a gone run itself), never a second open.
-  const again = fish(`source ${script}; wsa`, `${stub}:${tmuxBin}:${toolBin}`);
+  const again = fish(`source ${script}; wsa`, `${stub}:${toolBin}`);
   expect(again.exitCode).toBe(0);
   expect(calls()).toEqual(['shell candidates coordinators', 'session attach workspace-9@test']);
 
@@ -496,17 +502,14 @@ test('wsa joins the coordinator — opening it detached first when none is open 
   mkdirSync(pickBin, { recursive: true });
   writeFileSync(join(pickBin, 'fzf'), '#!/bin/sh\nIFS= read -r line\nprintf \'%s\\n\' "$line"\n');
   Bun.spawnSync(['chmod', '+x', join(pickBin, 'fzf')]);
-  const picked = fish(`source ${script}; wsa`, `${pickBin}:${stub}:${tmuxBin}:${toolBin}`);
+  const picked = fish(`source ${script}; wsa`, `${pickBin}:${stub}:${toolBin}`);
   expect(picked.exitCode).toBe(0);
   // One read: the picker is fed the list already in hand, never a second
   // query that could disagree with it.
   expect(calls()).toEqual(['shell candidates coordinators', 'session attach workspace-9@test']);
 
   // Several open and no picker: named, exit 127, nothing attached.
-  const unpicked = fish(
-    `source ${script}; wsa; echo "exit=$status"`,
-    `${stub}:${tmuxBin}:${toolBin}`,
-  );
+  const unpicked = fish(`source ${script}; wsa; echo "exit=$status"`, `${stub}:${toolBin}`);
   expect(unpicked.stderr).toContain('no picker installed');
   expect(unpicked.stderr).toContain('workspace-12@test');
   expect(unpicked.stdout).toContain('exit=127');
@@ -514,7 +517,7 @@ test('wsa joins the coordinator — opening it detached first when none is open 
 
   // A floor number means that floor's session: opened detached at floor
   // scope when the floor has none, then joined — and joined directly after.
-  const floor = fish(`source ${script}; wsa 7`, `${stub}:${tmuxBin}:${toolBin}`);
+  const floor = fish(`source ${script}; wsa 7`, `${stub}:${toolBin}`);
   expect(floor.stderr).toBe('');
   expect(floor.exitCode).toBe(0);
   expect(calls()).toEqual([
@@ -523,17 +526,14 @@ test('wsa joins the coordinator — opening it detached first when none is open 
     'shell candidates coordinators --floor 7',
     'session attach f7-1@test',
   ]);
-  expect(fish(`source ${script}; wsa 7`, `${stub}:${tmuxBin}:${toolBin}`).exitCode).toBe(0);
+  expect(fish(`source ${script}; wsa 7`, `${stub}:${toolBin}`).exitCode).toBe(0);
   expect(calls()).toEqual(['shell candidates coordinators --floor 7', 'session attach f7-1@test']);
 
   // The floor feed answers the attending alone (design/0089-floor-attending/);
   // should it ever carry several lines, wsa N still never picks: the first is
   // joined, with a picker or without one.
   writeFileSync(`${feed}-7`, 'f7-4@test\tsecond window\nf7-1@test\tthird window\n');
-  for (const path of [
-    `${pickBin}:${stub}:${tmuxBin}:${toolBin}`,
-    `${stub}:${tmuxBin}:${toolBin}`,
-  ]) {
+  for (const path of [`${pickBin}:${stub}:${toolBin}`, `${stub}:${toolBin}`]) {
     const several = fish(`source ${script}; wsa 7`, path);
     expect(several.stderr).toBe('');
     expect(several.exitCode).toBe(0);
@@ -547,7 +547,7 @@ test('wsa joins the coordinator — opening it detached first when none is open 
   // so with none open it opens one at workspace scope — never a floor-0
   // session — and with several open it joins the first without a pick.
   rmSync(feed);
-  const ground = fish(`source ${script}; wsa 0`, `${pickBin}:${stub}:${tmuxBin}:${toolBin}`);
+  const ground = fish(`source ${script}; wsa 0`, `${pickBin}:${stub}:${toolBin}`);
   expect(ground.stderr).toBe('');
   expect(ground.exitCode).toBe(0);
   expect(calls()).toEqual([
@@ -557,9 +557,7 @@ test('wsa joins the coordinator — opening it detached first when none is open 
     'session attach workspace-9@test',
   ]);
   writeFileSync(feed, 'workspace-9@test\tCoordinating work\nworkspace-12@test\tother\n');
-  expect(fish(`source ${script}; wsa 0`, `${pickBin}:${stub}:${tmuxBin}:${toolBin}`).exitCode).toBe(
-    0,
-  );
+  expect(fish(`source ${script}; wsa 0`, `${pickBin}:${stub}:${toolBin}`).exitCode).toBe(0);
   expect(calls()).toEqual([
     'shell candidates coordinators --floor 0',
     'session attach workspace-9@test',
