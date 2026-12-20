@@ -79,7 +79,7 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
-import { fullHost, type ProgramState, restarting, type Whereabouts } from '../host/host.ts';
+import { fullHost, type ProgramState, restarting } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
@@ -324,6 +324,7 @@ import {
   worktreeListJson,
   worktreeRebaseJson,
 } from './json.ts';
+import { describeWhereabouts, shownLines } from './located.ts';
 import { exitWhenFlushed, installPipeSafeConsole, pipeSafeStdout, writeOut } from './output.ts';
 import { refreshDisplay } from './progress.ts';
 import { allSchemasJson, type SessionMoveShape, verbSchemaJson } from './schema.ts';
@@ -5589,36 +5590,15 @@ async function cmdSessionJoin(
 function reportLocated(located: Located): void {
   const id = located.record.id;
   const { shown } = located;
-  const where = describeWhereabouts(shown.where);
   if (located.adopted) {
     console.log(pc.dim(`adopted session ${id}: Rex had brought its run back; nothing was started`));
   } else if (located.recreated) {
     console.log(pc.dim(`re-created session ${id} from its record (it was not running)`));
   }
-  if (shown.outcome === 'shown') {
-    console.log(
-      `brought session ${pc.bold(id)} to the front in the Rex app ${shown.client}: ${where}`,
-    );
-    return;
-  }
-  console.log(`session ${pc.bold(id)} runs in Rex: ${where}`);
-  const hint = {
-    'no-app':
-      "open the Rex app on this machine, or one connected to this machine's Rex server, and " +
-      'choose that session and tab',
-    'several-apps':
-      'choose it in the Rex app you are using, or run this again from a tab that app shows',
-    refused:
-      "choose it there yourself, or turn on that app's Remote Control so Ward can bring tabs " +
-      'forward',
-  }[shown.why];
-  console.log(pc.yellow(`nothing was brought to the front: ${shown.reason} — ${hint}`));
-}
-
-/** `session 'ws-f1-alpha', tab 'f1t2 fix' (on server unix:…)` — where a human finds a Rex run. */
-function describeWhereabouts(where: Whereabouts): string {
-  const server = where.server === undefined ? '' : ` on server ${where.server}`;
-  return `session '${where.group}', tab '${where.tab}'${server}`;
+  const lines = shownLines(pc.bold(id), shown);
+  console.log(lines.said);
+  if (lines.nothing !== undefined) console.log(pc.yellow(lines.nothing));
+  if (lines.hint !== undefined) console.log(pc.yellow(lines.hint));
 }
 
 /**

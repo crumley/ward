@@ -323,6 +323,15 @@ export function appsOf(stdout: string): App[] {
   return apps;
 }
 
+/**
+ * An app as a sentence names it: "the Rex app", with the label a person gave
+ * it when it has one. An app with no label goes by the product's own name
+ * (`Rex`, in the owner's trial), which after "the Rex app" only reads twice.
+ */
+export function theRexApp(name: string): string {
+  return /^rex(\.app)?$/i.test(name.trim()) ? 'the Rex app' : `the Rex app '${name}'`;
+}
+
 // -- the floor groups (where the next run is placed) ----------------------------
 
 /** One floor's group on one server: where this machine places that floor's next run. */
@@ -1399,7 +1408,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         outcome: 'not-shown',
         where,
         why: 'refused',
-        reason: `the Rex app ${app.app.name} did not show it: ${asked.reason}`,
+        reason: `${theRexApp(app.app.name)} did not show it, saying: ${asked.reason}`,
       };
     },
     // -- restarting (design/0128-rex-host-restart/) ------------------------------
