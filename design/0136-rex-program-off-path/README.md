@@ -1,10 +1,12 @@
-# 0135 — Ward finds rex off PATH, and says so when it cannot
+# 0136 — Ward finds rex off PATH, and says so when it cannot
 
 > Ward runs the `rex` that `WARD_REX_BIN` names, else `rex` on PATH, else the one at Rex's install
 > location on macOS; doctor names which it ran, and every verb that cannot find one says so in one
 > sentence with what to do, never as a spawn error.
 >
 > **Status:** built — awaiting review · **Started:** 2026-12-20
+
+This entry was first numbered 0135, and moved to 0136 because a parallel entry took that number.
 
 The Rex host ([0118](../0118-rex-host-first-slice/README.md) and the entries that follow it) runs
 the program `WARD_REX_BIN` names, and `rex` when that is unset. Rex puts the directory holding its

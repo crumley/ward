@@ -1,4 +1,4 @@
-// Which rex Ward runs (design/0135-rex-program-off-path/): the one
+// Which rex Ward runs (design/0136-rex-program-off-path/): the one
 // WARD_REX_BIN names, else `rex` on PATH, else the one at Rex's install
 // location on macOS, under the environment's HOME — and, found nowhere, a
 // sentence that names the cause and what to do, never a spawn's error. The

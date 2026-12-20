@@ -209,7 +209,7 @@ test('closing a Rex-hosted session ends its window through Rex, by the record', 
 });
 
 test('a close where Rex could not be asked at all leaves the window unknown, never "nothing to end"', async () => {
-  // design/0135-rex-program-off-path/: a rex Ward cannot find says nothing of
+  // design/0136-rex-program-off-path/: a rex Ward cannot find says nothing of
   // whether the run still stands; a server that is not running holds nothing.
   const listing = await rexLaunch();
   const missing = 'rex is not on PATH and not at its usual location (X)';

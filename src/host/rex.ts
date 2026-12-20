@@ -165,7 +165,7 @@ export function serverPrefix(server: string | undefined): string[] {
 
 /**
  * Where Rex installs its command line on this platform, under `home`, or
- * undefined where Ward knows no such place (design/0135-rex-program-off-path/).
+ * undefined where Ward knows no such place (design/0136-rex-program-off-path/).
  * On macOS the Rex app keeps its server, and the `rex` beside it, under
  * Application Support, with `Versions/Current` naming the installed version;
  * Rex puts that directory on PATH only inside its own terminals. No other
@@ -218,7 +218,7 @@ function isRunnable(path: string): boolean {
 }
 
 /**
- * The rex program Ward runs (design/0135-rex-program-off-path/): the one
+ * The rex program Ward runs (design/0136-rex-program-off-path/): the one
  * `WARD_REX_BIN` names when it is set; else `rex` on PATH; else the one at
  * Rex's install location on this platform, under `HOME`. Every lookup reads
  * `env` alone — a HOME it does not carry is not guessed from the process.

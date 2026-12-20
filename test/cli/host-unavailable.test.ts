@@ -54,7 +54,7 @@ test('a configured Rex that cannot be had refuses --detach before recording, and
 });
 
 test('a rex found nowhere is said plainly, with what to do: never a spawn error', async () => {
-  // design/0135-rex-program-off-path/: off PATH, with nothing at the install location.
+  // design/0136-rex-program-off-path/: off PATH, with nothing at the install location.
   writeGlobalConfig('host: rex');
   const env = { PATH: pathWithoutRex(), HOME: join(scratch, `home-${counter}`) };
   mkdirSync(env.HOME, { recursive: true });
