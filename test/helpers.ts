@@ -62,6 +62,11 @@ export const WARD_GLOBAL_ENV = ((): Readonly<Record<string, string>> => {
     // test that reaches tmux without choosing a server of its own — sees an
     // empty server, never the developer's real tmux sessions.
     WARD_TMUX_SOCKET: `ward-test-unstarted-${process.pid}`,
+    // Rex likewise (design/0136-rex-program-off-path/): a server nothing ever
+    // starts, so a test that reaches Rex without choosing a server of its own
+    // — and Ward now finds rex at its install location off PATH — never
+    // reaches the developer's own Rex.
+    WARD_REX_SERVER: `unix://${join(dir, 'rex-unstarted', 'rex.sock')}`,
   };
 })();
 
