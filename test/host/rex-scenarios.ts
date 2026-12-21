@@ -7,7 +7,14 @@
 // are not recorded — played back, the answers that follow already show it.
 import { expect } from 'bun:test';
 import { claudeInputLine } from '../../src/harness/claude.ts';
-import type { Placement, PlacementHost, PlaceRequest, RecordedRuns } from '../../src/host/host.ts';
+import type {
+  GroupNaming,
+  Placement,
+  PlacementHost,
+  PlaceRequest,
+  RecordedRuns,
+  RelabelRequest,
+} from '../../src/host/host.ts';
 import type { RexHost } from '../../src/host/rex.ts';
 
 export interface RexStage {
@@ -112,6 +119,11 @@ export function request(stage: RexStage, workspace: string, run: string): PlaceR
     command: ['/bin/sh', `${stage.scratch}/stand-in.sh`, `${stage.scratch}/cue-${run}`],
     version: '0.0.0-test',
   };
+}
+
+/** A floor-1 group's naming, wearing an emoji (design/0137-rex-floor-identity/). */
+function dressedAs(name: string, emoji: string): GroupNaming {
+  return { name, title: 'f1 alpha', identity: { color: 'blue', emoji, label: 'f1 alpha' } };
 }
 
 /**
@@ -501,6 +513,122 @@ export const SCENARIOS: readonly RexScenario[] = [
         ],
       });
       expect(host.close(again.window, session, both)).toEqual({ outcome: 'closed' });
+    },
+  },
+  {
+    // A floor's emoji in the names Ward gives Rex (design/0137-rex-floor-identity/):
+    // a group and tab an older Ward named plain are found by id whatever they
+    // are called, and brought to the floor's name in place — the group
+    // `🌊 <name>`, each run's tab `🌊 <label>` — while a window no record binds
+    // keeps its own. A group that wears the name after any emoji is still
+    // surveyed by it, a placement in it wears the emoji from the start, an
+    // identity change renames it again, and a renumber moves it to the floor's
+    // new number, where the next placement finds it.
+    name: 'relabel',
+    run(stage) {
+      const host = stage.host();
+      const plain = request(stage, 'ws-relabel', 'one');
+      const one = host.place(plain);
+      expect(one).toMatchObject({ group: 'ws-relabel-f1-alpha', createdGroup: true });
+      const oneRuns = recorded(plain, one);
+      const runs: RelabelRequest['windows'][number][] = [];
+      if (one.binding !== undefined) runs.push({ binding: one.binding, floor: 1, label: 'f1 one' });
+      const ask = (floor: number, naming: GroupNaming, retired: [number, number][] = []) =>
+        host.relabel?.({
+          workspace: 'ws-relabel',
+          groups: [{ floor, naming }],
+          retired: new Map(retired),
+          windows: runs.map((run) => ({ ...run, floor })),
+        });
+      const where = (run: Placement, runsOf: RecordedRuns) => {
+        const read = host.whereIs?.(run.window, 'one-1@test', runsOf);
+        if (read?.outcome !== 'read') throw new Error(`not read: ${JSON.stringify(read)}`);
+        return read.where;
+      };
+
+      expect(ask(1, dressedAs('ws-relabel-f1-alpha', '🌊'))).toEqual({
+        renamed: ['ws-relabel-f1-alpha is now 🌊 ws-relabel-f1-alpha'],
+        failed: [],
+        restamped: [],
+        groups: [{ floor: 1, name: '🌊 ws-relabel-f1-alpha' }],
+      });
+      const group = where(one, oneRuns);
+      expect(group).toMatchObject({ group: '🌊 ws-relabel-f1-alpha', tab: '🌊 f1 one' });
+      // Asked again, nothing is renamed.
+      expect(ask(1, dressedAs('ws-relabel-f1-alpha', '🌊'))?.renamed).toEqual([]);
+      // A group wearing the name after an emoji is surveyed by the plain name,
+      // by a machine whose state never named it.
+      const survey = host.survey?.({
+        workspace: 'ws-relabel-elsewhere',
+        blocks: [],
+        names: ['ws-relabel-f1-alpha'],
+      });
+      expect(survey?.outcome === 'answered' ? survey.groups : survey).toEqual([
+        '🌊 ws-relabel-f1-alpha',
+      ]);
+
+      // Placed now, a run lands in the same group, its tab wearing the emoji.
+      const second = {
+        ...request(stage, 'ws-relabel', 'two'),
+        naming: dressedAs('ws-relabel-f1-alpha', '🌊'),
+      };
+      const two = host.place(second);
+      expect(two).toMatchObject({ group: '🌊 ws-relabel-f1-alpha', createdGroup: false });
+      if (two.binding !== undefined) runs.push({ binding: two.binding, floor: 1, label: 'f1 two' });
+      const madeByHand = JSON.parse(
+        stage.byHand([
+          'window',
+          'new',
+          '--session',
+          group.groupId,
+          'by hand',
+          '--focus=false',
+          '--keep-open',
+          '--shell',
+          'none',
+          '--json',
+          '--',
+          '/bin/sh',
+          '-c',
+          'sleep 600',
+        ]),
+      ) as { window_id: string };
+
+      // The floor's identity changes: the group and every run's tab follow.
+      expect(ask(1, dressedAs('ws-relabel-f1-alpha', '🐳'))?.renamed).toEqual([
+        '🌊 ws-relabel-f1-alpha is now 🐳 ws-relabel-f1-alpha',
+      ]);
+      // The floor is renumbered 1 → 22: its group moves with it, renamed.
+      expect(ask(22, dressedAs('ws-relabel-f22-alpha', '🐳'), [[1, 22]])).toEqual({
+        renamed: ['🐳 ws-relabel-f1-alpha is now 🐳 ws-relabel-f22-alpha'],
+        failed: [],
+        restamped: ['🐳 ws-relabel-f1-alpha restamped floor 1 → 22'],
+        groups: [{ floor: 22, name: '🐳 ws-relabel-f22-alpha' }],
+      });
+      const tabs = (
+        JSON.parse(stage.byHand(['window', 'ls', '--session', group.groupId, '--json'])) as {
+          label: string;
+          windows: { label: string }[];
+        }
+      ).windows.map((window) => window.label);
+      expect(tabs).toEqual(['🐳 f1 one', '🐳 f1 two', 'by hand']);
+      // The next placement on floor 22 finds the group under its new number.
+      const third = {
+        ...request(stage, 'ws-relabel', 'three'),
+        group: { workspace: 'ws-relabel', floor: 22 },
+        naming: dressedAs('ws-relabel-f22-alpha', '🐳'),
+      };
+      const three = host.place(third);
+      expect(three).toMatchObject({ group: '🐳 ws-relabel-f22-alpha', createdGroup: false });
+
+      stage.byHand(['window', 'close', madeByHand.window_id]);
+      expect(host.close(one.window, plain.tags.session, oneRuns)).toEqual({ outcome: 'closed' });
+      expect(host.close(two.window, second.tags.session, recorded(second, two))).toEqual({
+        outcome: 'closed',
+      });
+      expect(host.close(three.window, third.tags.session, recorded(third, three))).toEqual({
+        outcome: 'closed',
+      });
     },
   },
   {

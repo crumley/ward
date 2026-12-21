@@ -40,10 +40,10 @@ import {
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { hostedBy, hostOf, liveStateOf } from '../agent/host.ts';
-import { type Refreshed, refreshHosted } from '../agent/naming.ts';
+import { type Refreshed, refreshHosted, relabelHosted, withRelabelled } from '../agent/naming.ts';
 import { WardError } from '../errors.ts';
 import { readMachine } from '../global/machine.ts';
-import type { SessionHost } from '../host/host.ts';
+import type { PlacementHost, SessionHost } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
@@ -123,6 +123,8 @@ export type FloorRef = number | { readonly dir: string };
 export interface FloorMoveOptions {
   /** The host whose standing hosts and windows are asked and renamed (the tests' fake). */
   readonly host?: SessionHost;
+  /** The host whose groups are relabelled by id (Rex, design/0137-rex-floor-identity/; the tests' fake). */
+  readonly rex?: PlacementHost;
   readonly env?: Env;
   /**
    * The session the caller declares itself to be (WARD_AGENT's value, as the
@@ -374,8 +376,12 @@ export async function moveFloor(
   // restamps them from the record's `previousFloor` before it names them —
   // here now, and on any other machine at its next attach, launch or
   // upgrade. A running harness keeps the name it was started with until it is
-  // next resumed.
-  const refreshed = await refreshHosted(root, host, host.kind);
+  // next resumed. A Rex group is relabelled, and restamped, by its id
+  // (design/0137-rex-floor-identity/).
+  const refreshed = withRelabelled(
+    await refreshHosted(root, host, host.kind),
+    await relabelHosted(root, options.rex ?? hostOf('rex', env)),
+  );
   return refreshed === undefined
     ? report
     : {

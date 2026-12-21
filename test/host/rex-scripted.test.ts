@@ -11,13 +11,17 @@
 // - the pure readings the host decides on: whose report is believed, and how
 //   an ended run is told.
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { RecordedRuns, Restored } from '../../src/host/host.ts';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { GroupNaming, RecordedRuns, Restored } from '../../src/host/host.ts';
 import {
   believedState,
   blockInspectArgv,
   closeBlockArgv,
   closeWindowArgv,
   exitOf,
+  groupLabel,
+  groupWindowsArgv,
   MINIMUM_API_REVISION,
   parseProcess,
   processArgv,
@@ -29,6 +33,8 @@ import {
   screenOf,
   sessionsArgv,
   splitArgv,
+  tabLabel,
+  wearsName,
   whoamiArgv,
 } from '../../src/host/rex.ts';
 import type { RexBinding } from '../../src/store/types.ts';
@@ -588,6 +594,121 @@ test.each<[string, string | undefined, string | undefined, Restored]>([
   expect(restoredHolding(parseProcess(JSON.stringify(job)), line, conversation)).toBe(expected);
 });
 
+// The floor's emoji in the names Ward gives Rex (design/0137-rex-floor-identity/):
+// at the head of the group's name and of each run's tab, as a tmux terminal's
+// title leads with it; a floor with no identity is named plain.
+const BLUE: GroupNaming = {
+  name: 'main-f7-ward-development',
+  title: 'main f7',
+  identity: { color: 'blue', emoji: '🏥', label: 'f7 ward-development' },
+};
+const PLAIN: GroupNaming = { name: 'main-f7-ward-development', title: 'main f7' };
+test.each<[string, GroupNaming, string, string]>([
+  ['a floor wearing an emoji', BLUE, '🏥 main-f7-ward-development', '🏥 f7t17 rex-floor-identity'],
+  ['a floor with no identity', PLAIN, 'main-f7-ward-development', 'f7t17 rex-floor-identity'],
+])('names in Rex: %s', (_, naming, group, tab) => {
+  expect(groupLabel(naming)).toBe(group);
+  expect(tabLabel('f7t17 rex-floor-identity', naming)).toBe(tab);
+});
+
+test.each<[string, string, boolean]>([
+  ['the name, plain (an older Ward)', 'main-f7-ward-development', true],
+  ["after the floor's emoji", '🏥 main-f7-ward-development', true],
+  ['after another emoji (an identity since changed)', '🐳 main-f7-ward-development', true],
+  ['after a word', 'old main-f7-ward-development', false],
+  ['after two emoji', '🏥🐳 main-f7-ward-development', false],
+  ['a longer name ending in it', 'xmain-f7-ward-development', false],
+  ["another floor's name", '🏥 main-f7-ward', false],
+])('a Rex session wears a group name: %s', (_, label, wears) => {
+  expect(wearsName(label, 'main-f7-ward-development')).toBe(wears);
+});
+
+describe('relabel', () => {
+  const request = {
+    workspace: 'ws-1',
+    groups: [{ floor: 7, naming: BLUE }],
+    retired: new Map<number, number>(),
+    windows: [],
+  };
+  const none = { renamed: [], failed: [], restamped: [], groups: [] };
+
+  test('a machine that never placed into Rex, and holds no record of a run there, asks Rex nothing', () => {
+    const host = rexHost({}, { runner: scripted([]), stateDir: temp() });
+    expect(host.relabel?.(request)).toEqual(none);
+  });
+
+  test('no server is nothing to rename; a server that cannot answer is said', () => {
+    const state = temp();
+    group(state, 7, 'session:S7', 'main-f7-ward-development');
+    const gone = {
+      exitCode: 4,
+      stdout: '',
+      stderr: 'Error: no Rex server is running',
+      timedOut: false,
+    };
+    expect(
+      rexHost({}, { runner: scripted([[whoamiArgv(), gone]]), stateDir: state }).relabel?.(request),
+    ).toEqual(none);
+    expect(
+      rexHost({}, { runner: scripted([[whoamiArgv(), timedOut()]]), stateDir: state }).relabel?.(
+        request,
+      ),
+    ).toEqual({ ...none, failed: ['rex did not answer in 5000ms'] });
+  });
+
+  test('a group Rex no longer holds is left alone, and its binding kept', () => {
+    const state = temp();
+    group(state, 7, 'session:S7', 'main-f7-ward-development');
+    const gone = { exitCode: 3, stdout: '', stderr: 'Error: not found', timedOut: false };
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [groupWindowsArgv('session:S7'), gone],
+        ]),
+        stateDir: state,
+      },
+    );
+    expect(host.relabel?.(request)).toEqual(none);
+    expect(bindingAt(state, 7)?.label).toBe('main-f7-ward-development');
+  });
+
+  test('a renumber onto a floor that already has a group here keeps the group where it is, saying so', () => {
+    const state = temp();
+    group(state, 7, 'session:S7', '🏥 main-f7-ward-development');
+    group(state, 22, 'session:S22', '🏥 main-f22-other');
+    const windows = (rexSession: string, label: string) =>
+      ok({ session_id: rexSession, label, windows: [] });
+    const host = rexHost(
+      {},
+      {
+        runner: scripted([
+          [whoamiArgv(), ok(WHO)],
+          [groupWindowsArgv('session:S7'), windows('session:S7', '🏥 main-f7-ward-development')],
+          [groupWindowsArgv('session:S22'), windows('session:S22', '🏥 main-f22-other')],
+        ]),
+        stateDir: state,
+      },
+    );
+    const said = host.relabel?.({
+      ...request,
+      groups: [{ floor: 7, naming: { ...BLUE, name: 'main-f7-ward-development' } }],
+      retired: new Map([[7, 22]]),
+    });
+    expect(said?.restamped).toEqual([]);
+    expect(said?.failed).toEqual([
+      '🏥 main-f7-ward-development: floor 22 already has a Rex session here (🏥 main-f22-other), ' +
+        'so this one stays under floor 7',
+    ]);
+    expect(said?.groups).toEqual([
+      { floor: 7, name: '🏥 main-f7-ward-development' },
+      { floor: 22, name: '🏥 main-f22-other' },
+    ]);
+    expect(readdirSync(join(state, 'rex', 'groups', 'ws-1')).sort()).toEqual(['22.json', '7.json']);
+  });
+});
+
 test.each<[string, string, number, string]>([
   ['a screen with scrollback above it', 'old\nolder\na\nb\nc\n', 3, 'a\nb\nc'],
   ['fewer lines written than rows', 'a\nb\n', 24, 'a\nb'],
@@ -607,6 +728,31 @@ function temp(): string {
   const dir = makeTempDir();
   temps.push(dir);
   return dir;
+}
+
+/** One floor's group as this machine's state keeps it (src/host/rex.ts `GroupBinding`). */
+function group(state: string, floor: number, rexSession: string, label: string): void {
+  const dir = join(state, 'rex', 'groups', 'ws-1');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, `${floor}.json`),
+    JSON.stringify({
+      type: 'ward-rex-group',
+      workspace: 'ws-1',
+      floor,
+      server: HOST_ID,
+      rexSession,
+      label,
+    }),
+  );
+}
+
+function bindingAt(state: string, floor: number): { label: string } | undefined {
+  try {
+    return JSON.parse(readFileSync(join(state, 'rex', 'groups', 'ws-1', `${floor}.json`), 'utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 function ok(body: object): RexReply {

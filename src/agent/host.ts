@@ -39,7 +39,7 @@ import {
   recordAdoption,
   requireOpenSession,
 } from '../workspace/sessions.ts';
-import { readNaming, refreshNames } from './naming.ts';
+import { readNaming, refreshNames, relabelHosted } from './naming.ts';
 import { isAttending, placementFloor } from './placement.ts';
 import type { AgentHost, Resolved } from './settings.ts';
 
@@ -258,6 +258,10 @@ export async function placeLaunch(
   const naming = await readNaming(root, all);
   const full = fullHost(choice.host);
   if (full !== undefined) await refreshNames(root, full, choice.workspace, full.kind, naming);
+  // A host that renames by id (Rex) is brought to its names the same way,
+  // so a group an older Ward named plain wears its floor's emoji from now
+  // (design/0137-rex-floor-identity/).
+  else await relabelHosted(root, choice.host, naming);
   const placement = choice.host.place({
     group: { workspace: choice.workspace, floor },
     naming: naming.group(floor),

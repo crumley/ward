@@ -10,9 +10,16 @@
 // reports through OSC 7501, so no harness or credential is involved. Skipped
 // where `rex` is not installed (CI); the private server is this file's own.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sessionMutationShape, statusShape } from '../../src/cli/schema.ts';
+import {
+  projectIdentityShape,
+  projectOpenShape,
+  projectRenameShape,
+  projectRenumberShape,
+  sessionMutationShape,
+  statusShape,
+} from '../../src/cli/schema.ts';
 import { spokenProgram } from '../../src/host/spoken-program.ts';
 import { applyGitTestEnv, callWardEnv, makeTempDir, NO_GH, removeDir } from '../helpers.ts';
 import { type PrivateRex, REX, startPrivateRex } from '../host/private-rex.ts';
@@ -29,7 +36,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(opened.stderr).toBe('');
     expect(opened.exitCode).toBe(0);
     const doc = sessionMutationShape.parse(JSON.parse(opened.stdout));
-    expect(doc.live).toMatchObject({ kind: 'rex', state: 'live', host: `ws-f0-workspace` });
+    expect(doc.live).toMatchObject({ kind: 'rex', state: 'live', host: '🔧 ws-f0-workspace' });
     expect(doc.live?.join).toBeUndefined();
     const id = doc.id;
     // The record names Rex, and keeps where the run stands: the block the run
@@ -67,7 +74,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     const glance = await ward(['status']);
     expect(glance.stdout).toContain('[rex: working]');
     const shown = await ward(['session', 'show', id]);
-    expect(shown.stdout).toContain('running in rex host ws-f0-workspace');
+    expect(shown.stdout).toContain('running in rex host 🔧 ws-f0-workspace');
     expect(shown.stdout).toContain('it reports itself working');
 
     // Attach brings the tab forward where an app is looking; no app is
@@ -76,7 +83,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     const attach = await ward(['session', 'attach', id]);
     expect(attach.stderr).toBe('');
     expect(attach.exitCode).toBe(0);
-    expect(attach.stdout).toContain(`session ${id} runs in Rex: session 'ws-f0-workspace', tab`);
+    expect(attach.stdout).toContain(`session ${id} runs in Rex: session '🔧 ws-f0-workspace', tab`);
     expect(attach.stdout).toContain('nothing was brought to the front: no Rex app is connected');
 
     // Restart reaches a Rex run now (design/0128-rex-host-restart/; the whole
@@ -109,7 +116,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect((await ward(['project', 'open', 'alpha'])).exitCode).toBe(0);
     const first = await openDetached(['session', 'open', '--detach']);
     const second = await openDetached(['session', 'open', '--floor', '1', '--detach']);
-    expect(first.live?.host).toBe('ws-f0-workspace');
+    expect(first.live?.host).toBe('🔧 ws-f0-workspace');
     expect(second.live?.host).not.toBe(first.live?.host);
     await programOf(first.id, 'idle');
 
@@ -157,7 +164,7 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(rexSaid.find((f) => f.check === 'rex hosting')?.message).toContain('session move');
     const stray = rexSaid.find((f) => f.message.startsWith('stray window'));
     expect(stray?.severity).toBe('warn');
-    expect(stray?.message).toContain("('by hand') in ws-f0-workspace");
+    expect(stray?.message).toContain("('by hand') in 🔧 ws-f0-workspace");
     expect(stray?.message).toMatch(
       /end it: .+ -S unix:\S+ window close --session session:\S+ window:\S+$/,
     );
@@ -206,6 +213,103 @@ describe.skipIf(REX === null)('a session hosted in Rex, through the CLI', () => 
     expect(after.map((f) => f.message).join('\n')).not.toContain(
       `it held session ${first.id}, which is closed`,
     );
+  });
+
+  // design/0137-rex-floor-identity/: the floor's emoji heads its Rex session's
+  // name and its run's tab, found by id whatever they are called; names an
+  // older Ward left plain are named forward by an attach; and the names follow
+  // the floor's identity, its slug and its number, the group kept where it is.
+  test("a floor's emoji in its Rex names, carried through identity, rename and renumber", async () => {
+    const floor = projectOpenShape.parse(
+      JSON.parse((await ward(['project', 'open', 'gamma', '--json'])).stdout),
+    );
+    const f = floor.floor;
+    const e = floor.emoji ?? '';
+    expect(e).not.toBe('');
+    const run = await openDetached(['session', 'open', '--floor', String(f), '--detach']);
+    const name = `ws-f${f}-gamma`;
+    expect(run.live?.host).toBe(`${e} ${name}`);
+    const rex = server?.runner();
+    const where = JSON.parse(
+      rex?.run(['block', 'inspect', run.live?.window ?? '', '--json']).stdout ?? '{}',
+    ) as { session_id: string; block: { window_id: string } };
+    const group = where.session_id;
+    const names = () => {
+      const listed = JSON.parse(
+        rex?.run(['window', 'ls', '--session', group, '--json']).stdout ?? '{}',
+      ) as { label: string; windows: { label: string }[] };
+      return { group: listed.label, tabs: listed.windows.map((w) => w.label) };
+    };
+    expect(names()).toEqual({ group: `${e} ${name}`, tabs: [`${e} gamma`] });
+
+    // As a Ward before this one left them: plain, its state naming the group plain.
+    rex?.run(['session', 'rename', group, name]);
+    rex?.run(['window', 'rename', '--session', group, where.block.window_id, 'gamma']);
+    const groups = join(scratch, 'state', 'rex', 'groups');
+    const binding = join(groups, readdirSync(groups)[0] ?? '', `${f}.json`);
+    writeFileSync(
+      binding,
+      JSON.stringify({ ...JSON.parse(readFileSync(binding, 'utf8')), label: name }),
+    );
+    // Found by its block all the same, and doctor sees no stray in its group.
+    const shown = sessionMutationShape.parse(
+      JSON.parse((await ward(['session', 'show', run.id, '--json'])).stdout),
+    );
+    expect(shown.live).toMatchObject({ kind: 'rex', state: 'live', host: name });
+    const doctor = (
+      JSON.parse((await ward(['doctor', '--json'])).stdout) as { workspace: Finding[] }
+    ).workspace;
+    expect(doctor.filter((finding) => finding.message.includes(name))).toEqual([]);
+    // An attach names them forward, in place, before it says where the run is.
+    const attach = await ward(['session', 'attach', run.id]);
+    expect(attach.exitCode).toBe(0);
+    expect(attach.stderr).toContain(`renamed: ${name} is now ${e} ${name}`);
+    expect(attach.stdout).toContain(`runs in Rex: session '${e} ${name}', tab '${e} gamma'`);
+    expect(names()).toEqual({ group: `${e} ${name}`, tabs: [`${e} gamma`] });
+    expect(JSON.parse(readFileSync(binding, 'utf8')).label).toBe(`${e} ${name}`);
+
+    // The floor's identity changes: its Rex session and the run's tab follow.
+    const identity = projectIdentityShape.parse(
+      JSON.parse(
+        (await ward(['project', 'identity', String(f), '--emoji', '🐙', '--json'])).stdout,
+      ),
+    );
+    expect(identity.host).toEqual({ outcome: 'themed', groups: [`🐙 ${name}`] });
+    expect(names()).toEqual({ group: `🐙 ${name}`, tabs: ['🐙 gamma'] });
+
+    // A rename and a renumber wait for the run to end (its window kept,
+    // failed), then carry the group's names; the renumber moves the group to
+    // the floor's new number, where the next run is placed in it.
+    mkdirSync(join(scratch, 'cue'), { recursive: true });
+    writeFileSync(join(scratch, 'cue', 'exit'), '3');
+    await liveOf(run.id, 'exited');
+    const renamed = projectRenameShape.parse(
+      JSON.parse((await ward(['project', 'rename', String(f), 'delta', '--json'])).stdout),
+    );
+    expect(renamed.hosts?.renamed).toContain(`🐙 ${name} is now 🐙 ws-f${f}-delta`);
+    expect(names()).toEqual({ group: `🐙 ws-f${f}-delta`, tabs: ['🐙 delta'] });
+    const renumbered = projectRenumberShape.parse(
+      JSON.parse((await ward(['project', 'renumber', String(f), '60', '--json'])).stdout),
+    );
+    expect(renumbered.hosts?.restamped).toEqual([`🐙 ws-f${f}-delta restamped floor ${f} → 60`]);
+    expect(renumbered.hosts?.renamed).toContain(`🐙 ws-f${f}-delta is now 🐙 ws-f60-delta`);
+    expect(names()).toEqual({ group: '🐙 ws-f60-delta', tabs: ['🐙 delta'] });
+    // A stand-in leaves no history to resume, so the next run is a new session.
+    const next = await openDetached(['session', 'open', '--floor', '60', '--detach']);
+    expect(next.live?.host).toBe('🐙 ws-f60-delta');
+    expect(
+      (
+        JSON.parse(
+          rex?.run(['block', 'inspect', next.live?.window ?? '', '--json']).stdout ?? '{}',
+        ) as { session_id: string }
+      ).session_id,
+    ).toBe(group);
+    // Two floor sessions now, each tab told apart by its session's ordinal.
+    const tabs = names().tabs;
+    expect(tabs).toHaveLength(2);
+    for (const tab of tabs) expect(tab).toMatch(/^🐙 delta \d+$/);
+    expect((await ward(['session', 'close', next.id])).exitCode).toBe(0);
+    expect((await ward(['session', 'close', run.id])).exitCode).toBe(0);
   });
 });
 
@@ -278,6 +382,18 @@ async function programOf(id: string, state: string) {
     await Bun.sleep(50);
   }
   throw new Error(`session ${id} never reported ${state}`);
+}
+
+/** `session show --json`'s run, once it reads `state` — waited for, never assumed. */
+async function liveOf(id: string, state: string) {
+  for (let tries = 0; tries < 100; tries++) {
+    const shown = sessionMutationShape.parse(
+      JSON.parse((await ward(['session', 'show', id, '--json'])).stdout),
+    );
+    if (shown.live?.state === state) return shown;
+    await Bun.sleep(50);
+  }
+  throw new Error(`session ${id} never read ${state}`);
 }
 
 async function statusRun(id?: string) {
