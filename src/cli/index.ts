@@ -3510,7 +3510,7 @@ function renderClaim(report: ClaimReport): void {
     );
   } else {
     console.log(
-      `${pc.green('claimed')} ${report.repository} for floor ${floor} — ` + report.project.slug,
+      `${pc.green('claimed')} ${report.repository} for floor ${floor} — ${report.project.slug}`,
     );
   }
   if (report.outcome === 'satisfied' || report.staying.length === 0) return;
