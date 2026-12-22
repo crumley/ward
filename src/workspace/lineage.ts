@@ -560,8 +560,14 @@ export const INSTALLED_ARTIFACT_LINEAGE: readonly ArtifactLineage[] = [
         sha256: '08d951eaff29b60e064d5d8908a67feeadac523f4d45caab13c09e89fc81d4d5',
         era: 'design 0133 (reflection delivery after merge)',
       },
-      // Current since design 0137: a floor's Rex session and its tabs are
-      // named after the floor's emoji.
+      // design 0137 — a floor's Rex session and its tabs are named after the
+      // floor's emoji.
+      {
+        sha256: 'f6863f2c1b95d45bf16d677c977de528ed9d2c899f9e6b65d3194dc819644ab2',
+        era: "design 0137 (the floor's emoji in Rex's names)",
+      },
+      // Current since design 0138: a floor closes only when someone closes it
+      // (ward project close); a floor with no open task is vacant.
     ],
   },
 ];

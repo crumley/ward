@@ -50,6 +50,7 @@ import type {
   DreamPacket,
   DreamRecordReport,
 } from '../workspace/dream.ts';
+import type { FloorCloseReport } from '../workspace/floor-close.ts';
 import { type IdentityReport, identityOf } from '../workspace/floor-identity.ts';
 import type { FloorMoveReport, MovedWorktree } from '../workspace/floor-move.ts';
 import {
@@ -95,6 +96,7 @@ import type {
   PrForgeShape,
   ProgramShape,
   ProjectClaimShape,
+  ProjectCloseShape,
   ProjectIdentityShape,
   ProjectListShape,
   ProjectNoteShape,
@@ -335,6 +337,7 @@ export function statusJson(report: StatusReport): StatusShape {
       slug: project.project.slug,
       state: project.project.state,
       derived: project.derived,
+      vacant: project.vacant,
       ...identityJson(project.project),
       ...(project.project.repositories === undefined
         ? {}
@@ -373,6 +376,8 @@ export function statusJson(report: StatusReport): StatusShape {
 export interface ProjectListEntry {
   readonly record: ProjectRecord;
   readonly derived: WorkState;
+  /** Open with no task that is not closed (design/0138-floor-close/). */
+  readonly vacant: boolean;
   readonly taskCount: number;
 }
 
@@ -386,6 +391,7 @@ export function projectListJson(
       slug: entry.record.slug,
       state: entry.record.state,
       derived: entry.derived,
+      vacant: entry.vacant,
       taskCount: entry.taskCount,
       ...(entry.record.repositories === undefined
         ? {}
@@ -787,6 +793,35 @@ export function projectRenameJson(report: FloorMoveReport): ProjectRenameShape {
     ...(report.hosts === undefined
       ? {}
       : { hosts: { renamed: [...report.hosts.renamed], failed: [...report.hosts.failed] } }),
+  };
+}
+
+/** `project close` (design/0138-floor-close/): the report, field for field. */
+export function projectCloseJson(report: FloorCloseReport): ProjectCloseShape {
+  return {
+    floor: report.floor,
+    slug: report.slug,
+    dir: report.dir,
+    outcome: report.outcome,
+    closedAt: report.closedAt,
+    tasks: report.tasks.map((task) => ({
+      address: task.address,
+      slug: task.slug,
+      sessions: task.sessions.map((session) => ({ ...session })),
+    })),
+    sessions: report.sessions.map((session) => ({ ...session })),
+    released: [...report.released],
+    identity: {
+      ...(report.identity.color === undefined ? {} : { color: report.identity.color }),
+      ...(report.identity.emoji === undefined ? {} : { emoji: report.identity.emoji }),
+    },
+    unreflected: report.unreflected,
+    view: {
+      dir: report.view.dir,
+      retired: report.view.retired,
+      residue: report.view.residue.map((entry) => ({ ...entry })),
+    },
+    ...(report.rexGroup === undefined ? {} : { rexGroup: report.rexGroup }),
   };
 }
 

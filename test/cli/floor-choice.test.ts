@@ -103,6 +103,7 @@ test('a number a closed floor holds is refused: closed floors keep their numbers
   await openProject(ws, 'alpha'); // floor 1
   expect((await ward(['task', 'open', 'only-task', '--project', '1'])).exitCode).toBe(0);
   expect((await ward(['task', 'close', 'f1t1', '--outcome', 'abandoned'])).exitCode).toBe(0);
+  expect((await ward(['project', 'close', '1'])).exitCode).toBe(0);
   const listed = projectListShape.parse(
     JSON.parse((await ward(['project', 'list', '--all', '--json'])).stdout),
   );
