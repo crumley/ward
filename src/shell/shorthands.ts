@@ -250,13 +250,10 @@ const wsa: Shorthand = {
     end
     set -l open (command ward shell candidates $feed)
     if test (count $open) -eq 0
-        # Nothing to join: open one detached, then join it. tmux is checked
-        # first because without it --detach falls back to the foreground, and
-        # attaching after that run exits would start it again.
-        if not command -q tmux
-            echo "ward: wsa hosts the $label in tmux, which is not installed — install it, or run: ward session open $scope" >&2
-            return 127
-        end
+        # Nothing to join: open one detached, then join it. Which host that
+        # is (tmux, Rex) is ward's to know, not the shell's: --detach never
+        # falls back to the foreground, it places the run in the configured
+        # host or refuses, saying why, and then nothing is attached.
         command ward session open $scope --detach
         or return $status
         set open (command ward shell candidates $feed)

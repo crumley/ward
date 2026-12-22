@@ -42,13 +42,26 @@
 //
 // Two environment seams, as tmux has: `WARD_REX_BIN` names the program, and
 // `WARD_REX_SERVER` the server (`rex -S ADDRESS`). Unset, Rex's own default
-// server is used — the one its app shows.
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// server is used — the one its app shows — and the program is `rex` on PATH,
+// else the one at Rex's install location (`rexProgram`), since Rex puts it on
+// PATH only in its own terminals.
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { WardError } from '../errors.ts';
 import { stateDir } from '../global/paths.ts';
 import type { ExitQuestion, InputLine } from '../harness/adapter.ts';
 import type { RexBinding } from '../store/types.ts';
+import { isSingleEmoji } from '../theme/palette.ts';
 import type {
   AdoptResult,
   CloseResult,
@@ -56,6 +69,7 @@ import type {
   DismissResult,
   FindResult,
   FoundWindow,
+  GroupNaming,
   HostCheck,
   NotShown,
   Placement,
@@ -63,6 +77,8 @@ import type {
   PlaceRequest,
   ProgramState,
   RecordedRuns,
+  Relabelled,
+  RelabelRequest,
   Relaunched,
   RelaunchRequest,
   Restarting,
@@ -150,6 +166,155 @@ export function serverPrefix(server: string | undefined): string[] {
   ];
 }
 
+// -- finding the program --------------------------------------------------------
+
+/**
+ * Where Rex installs its command line on this platform, under `home`, or
+ * undefined where Ward knows no such place (design/0136-rex-program-off-path/).
+ * On macOS the Rex app keeps its server, and the `rex` beside it, under
+ * Application Support, with `Versions/Current` naming the installed version;
+ * Rex puts that directory on PATH only inside its own terminals. No other
+ * platform's location has been measured, so none is guessed.
+ */
+export function rexInstallPath(
+  home: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (platform !== 'darwin') return undefined;
+  return join(
+    home,
+    'Library',
+    'Application Support',
+    'com.superlogical.rex',
+    'RexServer',
+    'Versions',
+    'Current',
+    'Rex Server.app',
+    'Contents',
+    'MacOS',
+    'rex',
+  );
+}
+
+/** The rex Ward runs, and how it was found — or, found nowhere, why, in a sentence a person can act on. */
+export type RexProgram =
+  | {
+      readonly found: true;
+      readonly program: string;
+      readonly from: 'WARD_REX_BIN' | 'PATH' | 'install location';
+    }
+  | { readonly found: false; readonly reason: string };
+
+export interface RexProgramOptions {
+  /** The platform whose install location is looked at (this one unless given). */
+  readonly platform?: string;
+  /** Whether a path is a program that can be run (an executable file unless given). */
+  readonly runnable?: (path: string) => boolean;
+}
+
+function isRunnable(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The rex program Ward runs (design/0136-rex-program-off-path/): the one
+ * `WARD_REX_BIN` names when it is set; else `rex` on PATH; else the one at
+ * Rex's install location on this platform, under `HOME`. Every lookup reads
+ * `env` alone — a HOME it does not carry is not guessed from the process.
+ */
+export function rexProgram(env: Env, options: RexProgramOptions = {}): RexProgram {
+  const PATH = env.PATH ?? '';
+  const runnable = options.runnable ?? isRunnable;
+  const named = env.WARD_REX_BIN;
+  if (named !== undefined && named !== '') {
+    const runs = named.includes('/')
+      ? runnable(named)
+        ? named
+        : null
+      : Bun.which(named, { PATH });
+    return runs === null
+      ? {
+          found: false,
+          reason: `WARD_REX_BIN names ${named}, which is not a program Ward can run — correct it, or unset it`,
+        }
+      : { found: true, program: runs, from: 'WARD_REX_BIN' };
+  }
+  const onPath = Bun.which('rex', { PATH });
+  if (onPath !== null) return { found: true, program: onPath, from: 'PATH' };
+  const platform = options.platform ?? process.platform;
+  const home = env.HOME === undefined || env.HOME === '' ? undefined : env.HOME;
+  const installed = rexInstallPath(home ?? '~', platform);
+  if (installed !== undefined && home !== undefined && runnable(installed)) {
+    return { found: true, program: installed, from: 'install location' };
+  }
+  return {
+    found: false,
+    reason:
+      installed === undefined
+        ? `rex is not on PATH, and Ward knows no usual location for it on ${platform} — put it ` +
+          'on PATH, or set WARD_REX_BIN to the rex program'
+        : `rex is not on PATH and not at its usual location (${installed}) — Rex puts it on PATH ` +
+          'only in its own terminals; install Rex, or set WARD_REX_BIN to the rex program',
+  };
+}
+
+/** How doctor names the program Ward found: where it was found, and which one. */
+export function programSource(found: Extract<RexProgram, { found: true }>): string {
+  switch (found.from) {
+    case 'PATH':
+      return `rex from PATH (${found.program})`;
+    case 'install location':
+      return `rex from its install location (${found.program}), not on PATH here`;
+    case 'WARD_REX_BIN':
+      return `rex named by WARD_REX_BIN (${found.program})`;
+  }
+}
+
+// -- names (design/0137-rex-floor-identity/) ---------------------------------------
+
+/**
+ * What a floor's Rex session is labelled: the floor's emoji, a space, then
+ * the group's name — `🏥 main-f7-ward-development` — as a tmux terminal's
+ * title leads with the floor's emoji (design/0064-floor-identity-palette/). A
+ * floor with no identity is labelled by its name alone. Presentation only: a
+ * group is found by the Rex session id this machine's state keeps, and a run
+ * by the block its record binds.
+ */
+export function groupLabel(naming: GroupNaming): string {
+  return dressed(naming.name, naming);
+}
+
+/**
+ * What a run's tab is labelled: the window's name after its group's emoji —
+ * `🏥 f7t17 rex-floor-identity` — as the tmux title of that window reads
+ * before its ` · <workspace> f<N>`. Presentation only: nothing reads it back.
+ */
+export function tabLabel(label: string, naming: GroupNaming): string {
+  return dressed(label, naming);
+}
+
+function dressed(text: string, naming: GroupNaming): string {
+  const emoji = naming.identity?.emoji;
+  return emoji === undefined || emoji === '' ? text : `${emoji} ${text}`;
+}
+
+/**
+ * Whether a Rex session's label is the group name `name`: worn plain, as a
+ * Ward before design/0137-rex-floor-identity/ named it, or after any one
+ * emoji — the floor's, or the one it wore before its identity changed.
+ */
+export function wearsName(label: string, name: string): boolean {
+  if (label === name) return true;
+  if (!label.endsWith(` ${name}`)) return false;
+  return isSingleEmoji(label.slice(0, label.length - name.length - 1));
+}
+
 // -- argv ---------------------------------------------------------------------
 
 export function whoamiArgv(): string[] {
@@ -218,6 +383,16 @@ export function processArgv(block: string): string[] {
 
 export function programStatusArgv(block: string): string[] {
   return ['block', 'call', '-b', block, 'program_status'];
+}
+
+/** A Rex session's label changed in place: its id, its windows and its blocks are kept. */
+export function renameSessionArgv(rexSession: string, label: string): string[] {
+  return ['session', 'rename', rexSession, label];
+}
+
+/** A window's label changed in place. */
+export function renameWindowArgv(rexSession: string, window: string, label: string): string[] {
+  return ['window', 'rename', '--session', rexSession, window, label];
 }
 
 export function closeWindowArgv(rexSession: string, window: string): string[] {
@@ -321,6 +496,15 @@ export function appsOf(stdout: string): App[] {
     apps.push({ id: client.client_id, name });
   }
   return apps;
+}
+
+/**
+ * An app as a sentence names it: "the Rex app", with the label a person gave
+ * it when it has one. An app with no label goes by the product's own name
+ * (`Rex`, in the owner's trial), which after "the Rex app" only reads twice.
+ */
+export function theRexApp(name: string): string {
+  return /^rex(\.app)?$/i.test(name.trim()) ? 'the Rex app' : `the Rex app '${name}'`;
 }
 
 // -- the floor groups (where the next run is placed) ----------------------------
@@ -576,8 +760,12 @@ const TYPE_POLL_MS = 100;
  * wherever it would need them.
  */
 export function rexHost(env: Env = process.env, options: RexHostOptions = {}): RexHost {
-  const program =
-    env.WARD_REX_BIN === undefined || env.WARD_REX_BIN === '' ? 'rex' : env.WARD_REX_BIN;
+  // A scripted Rex stands for the program, so it is looked for only when it is run.
+  const located: RexProgram =
+    options.runner === undefined
+      ? rexProgram(env)
+      : { found: true, program: env.WARD_REX_BIN || 'rex', from: 'WARD_REX_BIN' };
+  const program = located.found ? located.program : env.WARD_REX_BIN || 'rex';
   const server =
     env.WARD_REX_SERVER === undefined || env.WARD_REX_SERVER === ''
       ? undefined
@@ -604,6 +792,10 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     | { readonly ok: false; readonly absent: boolean; readonly noServer: boolean; reason: string };
 
   const call = (argv: readonly string[]): Answer => {
+    // A program found nowhere is said as that, never as a spawn's error: it
+    // says nothing of whether a server runs, or what it holds.
+    if (!located.found)
+      return { ok: false, absent: false, noServer: false, reason: located.reason };
     let reply: RexReply;
     try {
       reply = rex.run(argv);
@@ -1007,12 +1199,12 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
     check(): HostCheck {
       const who = whoami();
       if ('error' in who) {
-        return {
-          usable: false,
-          reason: who.noServer
-            ? `${who.error} — Ward never starts a Rex server; start Rex, then try again`
-            : who.error,
-        };
+        return who.noServer
+          ? {
+              usable: false,
+              reason: `${who.error} — Ward never starts a Rex server; start Rex, then try again`,
+            }
+          : { usable: false, reason: who.error, runsUnknown: true };
       }
       if (who.revision < MINIMUM_API_REVISION) {
         return {
@@ -1022,7 +1214,13 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
             `${MINIMUM_API_REVISION} or later — update Rex`,
         };
       }
-      return { usable: true, version: `rex ${who.version} (api ${who.revision})` };
+      return {
+        usable: true,
+        version: `rex ${who.version} (api ${who.revision})`,
+        ...(options.runner === undefined && located.found
+          ? { program: programSource(located) }
+          : {}),
+      };
     },
     prepare(): void {
       // Nothing to make ready: the server is the human's, and `check` has
@@ -1033,11 +1231,15 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       if ('error' in who) throw new WardError(`rex could not be reached: ${who.error}`);
       const { workspace, floor } = request.group;
       const existing = standingGroup(workspace, floor, who.host);
+      // The group and the tab wear the floor's emoji from the start
+      // (design/0137-rex-floor-identity/); a group already standing was
+      // brought to its name before this placement (`relabel`).
+      const labelled = { ...request, label: tabLabel(request.label, request.naming) };
       let group: string;
       let block: string;
       if (existing === null) {
-        group = request.naming.name;
-        const made = JSON.parse(must(newGroupArgv(group, request), `create group ${group}`)) as {
+        group = groupLabel(request.naming);
+        const made = JSON.parse(must(newGroupArgv(group, labelled), `create group ${group}`)) as {
           session_id: string;
           initial_windows: { window_id: string; block_ids: string[] }[];
         };
@@ -1053,7 +1255,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       } else {
         group = existing.label;
         const made = JSON.parse(
-          must(newWindowArgv(existing.rexSession, request), `create a window in ${group}`),
+          must(newWindowArgv(existing.rexSession, labelled), `create a window in ${group}`),
         ) as { window_id: string; block_ids: string[] };
         block = made.block_ids[0] ?? '';
       }
@@ -1248,7 +1450,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
       );
       if (request.names.length > 0) {
         for (const [rexSession, label] of labels()) {
-          if (request.names.includes(label)) sessions.add(rexSession);
+          if (request.names.some((name) => wearsName(label, name))) sessions.add(rexSession);
         }
       }
       for (const binding of request.blocks) {
@@ -1291,6 +1493,148 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         }
       }
       return { outcome: 'answered', groups, windows };
+    },
+    relabel(request: RelabelRequest): Relabelled {
+      const { workspace } = request;
+      const none: Relabelled = { renamed: [], failed: [], restamped: [], groups: [] };
+      const bound = groupsOf(state, workspace).sort((a, b) => a.floor - b.floor);
+      // A machine that never placed a run of this workspace in Rex, and holds
+      // no record of one, asks Rex nothing at all.
+      if (bound.length === 0 && request.windows.length === 0) return none;
+      const who = whoami();
+      if ('error' in who) return who.noServer ? none : { ...none, failed: [who.error] };
+      const renamed: string[] = [];
+      const failed: string[] = [];
+      const restamped: string[] = [];
+
+      // Each group this machine placed into, by the floor it holds now: a group
+      // kept under a number its floor has left is moved to the floor's new
+      // number first (design/0081-floor-renumber/), so the next placement on
+      // that floor finds it, and it is named for the floor it now belongs to.
+      const floors = new Map<string, number>();
+      for (const binding of bound) {
+        if (binding.server !== who.host) continue;
+        let floor = binding.floor;
+        const to = request.retired.get(binding.floor);
+        if (to !== undefined) {
+          const taken = readJson<GroupBinding>(groupPath(state, workspace, to));
+          if (taken?.type === 'ward-rex-group' && taken.server === who.host) {
+            failed.push(
+              `${binding.label}: floor ${to} already has a Rex session here (${taken.label}), ` +
+                `so this one stays under floor ${binding.floor}`,
+            );
+          } else {
+            writeJson(groupPath(state, workspace, to), { ...binding, floor: to });
+            rmSync(groupPath(state, workspace, binding.floor), { force: true });
+            restamped.push(`${binding.label} restamped floor ${binding.floor} → ${to}`);
+            floor = to;
+          }
+        }
+        if (!floors.has(binding.rexSession)) floors.set(binding.rexSession, floor);
+      }
+
+      type GroupRead = {
+        readonly label: string;
+        readonly windows: readonly { id: string; label: string; blocks: readonly string[] }[];
+      };
+      const read = new Map<string, GroupRead>();
+      const readGroup = (rexSession: string): void => {
+        const answer = call(groupWindowsArgv(rexSession));
+        if (!answer.ok) {
+          // A group Rex no longer holds is nothing to name.
+          if (!answer.absent) failed.push(`${rexSession}: ${answer.reason}`);
+          return;
+        }
+        const raw = JSON.parse(answer.stdout) as {
+          label?: unknown;
+          windows?: {
+            window_id?: unknown;
+            label?: unknown;
+            layers?: { blocks?: { block_id?: unknown }[] }[];
+          }[];
+        };
+        read.set(rexSession, {
+          label: typeof raw.label === 'string' ? raw.label : '',
+          windows: (raw.windows ?? []).flatMap((window) =>
+            typeof window.window_id === 'string'
+              ? [
+                  {
+                    id: window.window_id,
+                    label: typeof window.label === 'string' ? window.label : '',
+                    blocks: (window.layers ?? [])
+                      .flatMap((layer) => layer.blocks ?? [])
+                      .map((block) => block.block_id)
+                      .filter((id): id is string => typeof id === 'string'),
+                  },
+                ]
+              : [],
+          ),
+        });
+      };
+      for (const rexSession of floors.keys()) readGroup(rexSession);
+
+      // The runs the records bind here, and any group holding one that this
+      // machine's state does not name (forgotten, or placed by an older Ward).
+      const runs = new Map(
+        request.windows
+          .filter((run) => run.binding.hostId === who.host)
+          .map((run) => [run.binding.block, run]),
+      );
+      const seen = new Set(
+        [...read.values()].flatMap((group) => group.windows.flatMap((window) => window.blocks)),
+      );
+      for (const [block, run] of runs) {
+        if (seen.has(block)) continue;
+        const place = blockPlace(block);
+        if (place.outcome === 'unknown') failed.push(`${block}: ${place.reason}`);
+        if (place.outcome !== 'read' || floors.has(place.rexSession)) continue;
+        floors.set(place.rexSession, run.floor);
+        readGroup(place.rexSession);
+      }
+
+      // Each group and each run's tab to the name the records give it now, in
+      // place, by id; a window no open record binds keeps the name it has.
+      const naming = new Map(request.groups.map((group) => [group.floor, group.naming]));
+      const groups: { floor: number; name: string }[] = [];
+      for (const [rexSession, floor] of floors) {
+        const group = read.get(rexSession);
+        if (group === undefined) continue;
+        const wanted = naming.get(floor);
+        let wears = group.label;
+        if (wanted !== undefined) {
+          const label = groupLabel(wanted);
+          if (group.label !== label) {
+            const done = call(renameSessionArgv(rexSession, label));
+            if (done.ok) {
+              renamed.push(`${group.label} is now ${label}`);
+              wears = label;
+            } else if (!done.absent) {
+              failed.push(`${group.label}: ${done.reason}`);
+            }
+          }
+          for (const window of group.windows) {
+            const run = window.blocks.map((block) => runs.get(block)).find((r) => r !== undefined);
+            if (run === undefined) continue;
+            const tab = tabLabel(run.label, wanted);
+            if (window.label === tab) continue;
+            const done = call(renameWindowArgv(rexSession, window.id, tab));
+            if (!done.ok && !done.absent) failed.push(`${window.label}: ${done.reason}`);
+          }
+        }
+        // The state's binding says what the group is called, for the next
+        // placement's report.
+        const path = groupPath(state, workspace, floor);
+        const binding = readJson<GroupBinding>(path);
+        if (
+          binding?.type === 'ward-rex-group' &&
+          binding.rexSession === rexSession &&
+          binding.label !== wears
+        ) {
+          writeJson(path, { ...binding, label: wears } satisfies GroupBinding);
+        }
+        groups.push({ floor, name: wears });
+      }
+      return { renamed, failed, restamped, groups };
     },
     // -- what a restart brought back (design/0131-rex-host-restore-and-reboot/) --
     adopt(window: string, session: string, recorded: RecordedRuns): AdoptResult {
@@ -1399,7 +1743,7 @@ export function rexHost(env: Env = process.env, options: RexHostOptions = {}): R
         outcome: 'not-shown',
         where,
         why: 'refused',
-        reason: `the Rex app ${app.app.name} did not show it: ${asked.reason}`,
+        reason: `${theRexApp(app.app.name)} did not show it, saying: ${asked.reason}`,
       };
     },
     // -- restarting (design/0128-rex-host-restart/) ------------------------------

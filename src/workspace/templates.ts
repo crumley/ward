@@ -303,7 +303,8 @@ instead of in the foreground.
   left. A terminal observing returns to the shell as soon as the window it watches goes, with a
   line saying what became of the session.
 - **A floor host in Rex.** Where this machine says \`agent.host: rex\`, a floor's host is a
-  session of the machine's Rex server, named as above, and each run is a tab in it; Ward never
+  session of the machine's Rex server, named as above after the floor's emoji, and each run is a
+  tab in it, named after the same emoji (\`rex -s\` takes that exact name, or the id); Ward never
   starts that server. No terminal joins a Rex tab, so the views, the tmux prefix, sizing and a
   host ending under a terminal above are tmux's alone, the attending's tab is not kept first, and
   no hand-off line is typed into a Rex run: the hand-off waits in the record. \`ward session

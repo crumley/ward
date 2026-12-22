@@ -32,7 +32,15 @@ import {
   liveStateOf,
 } from '../agent/host.ts';
 import { moveSession } from '../agent/move.ts';
-import { type Dressed, dressFloor, refreshHosted } from '../agent/naming.ts';
+import {
+  bothDressed,
+  type Dressed,
+  dressedBy,
+  dressFloor,
+  refreshHosted,
+  relabelHosted,
+  withRelabelled,
+} from '../agent/naming.ts';
 import { dispatchNotice, type Nudge, nudgeFloor, untypedReasonHere } from '../agent/nudge.ts';
 import { isAttending } from '../agent/placement.ts';
 import {
@@ -79,7 +87,7 @@ import {
 } from '../global/registry.ts';
 import { type RestartNotice, readRestartNotice } from '../global/restart-notice.ts';
 import { adapterForHandle, ambientHandle } from '../harness/index.ts';
-import { fullHost, type ProgramState, restarting, type Whereabouts } from '../host/host.ts';
+import { fullHost, type ProgramState, restarting } from '../host/host.ts';
 import { DEFAULT_DETACHED_KIND } from '../host/index.ts';
 import { QMD_INSTALL } from '../search/qmd.ts';
 import {
@@ -324,6 +332,7 @@ import {
   worktreeListJson,
   worktreeRebaseJson,
 } from './json.ts';
+import { describeWhereabouts, shownLines } from './located.ts';
 import { exitWhenFlushed, installPipeSafeConsole, pipeSafeStdout, writeOut } from './output.ts';
 import { refreshDisplay } from './progress.ts';
 import { allSchemasJson, type SessionMoveShape, verbSchemaJson } from './schema.ts';
@@ -1838,11 +1847,16 @@ async function answer(invoked: Invocation): Promise<void> {
           });
           // The record first, then the live half: a host already standing is
           // dressed where it stands, never re-created.
-          const hosts = await dressFloor(
-            root,
-            result.floor,
-            hostOf(DEFAULT_DETACHED_KIND),
-            DEFAULT_DETACHED_KIND,
+          // A Rex group is dressed by its name alone: the floor's emoji at
+          // the head of the group's and its tabs' (design/0137-rex-floor-identity/).
+          const hosts = bothDressed(
+            await dressFloor(
+              root,
+              result.floor,
+              hostOf(DEFAULT_DETACHED_KIND),
+              DEFAULT_DETACHED_KIND,
+            ),
+            dressedBy(await relabelHosted(root, hostOf('rex')), result.floor),
           );
           if (result.json) {
             printJson(projectIdentityJson(report, hosts));
@@ -2775,7 +2789,10 @@ async function cmdWorkspaceUpgrade(task: string | undefined, json: boolean): Pro
   // A floor renumbered elsewhere leaves this machine's host stamped with the
   // number it left (design/0081-floor-renumber/): the name refresh restamps
   // it from the record, as an attach or a launch here would.
-  const refreshed = await refreshHosted(root, hostOf(DEFAULT_DETACHED_KIND), DEFAULT_DETACHED_KIND);
+  const refreshed = withRelabelled(
+    await refreshHosted(root, hostOf(DEFAULT_DETACHED_KIND), DEFAULT_DETACHED_KIND),
+    await relabelHosted(root, hostOf('rex')),
+  );
   for (const line of [...(refreshed?.restamped ?? []), ...(refreshed?.renamed ?? [])]) {
     echo(pc.dim(line));
   }
@@ -5373,11 +5390,16 @@ async function cmdSessionTask(
   }
   const named = await nameSessionTask(root, id, address);
   const kind = hostedBy(named.record);
-  // Only a host that renames in place is refreshed; a Rex window keeps the
-  // label it was placed with (design/0118-rex-host-first-slice/).
+  // A host that renames in place is refreshed; a Rex tab is relabelled by
+  // the block its run holds (design/0137-rex-floor-identity/).
   const host = kind === undefined ? undefined : fullHost(hostOf(kind));
-  const refreshed =
-    named.changed && host !== undefined ? await refreshHosted(root, host, host.kind) : undefined;
+  const refreshed = !named.changed
+    ? undefined
+    : host !== undefined
+      ? await refreshHosted(root, host, host.kind)
+      : kind === undefined
+        ? undefined
+        : withRelabelled(undefined, await relabelHosted(root, hostOf(kind)));
   const workingOn = workingOnOf(named.record, await readTasks(root));
   if (json) {
     printJson(sessionMutationJson(named.record, { workingOn }));
@@ -5589,36 +5611,16 @@ async function cmdSessionJoin(
 function reportLocated(located: Located): void {
   const id = located.record.id;
   const { shown } = located;
-  const where = describeWhereabouts(shown.where);
   if (located.adopted) {
     console.log(pc.dim(`adopted session ${id}: Rex had brought its run back; nothing was started`));
   } else if (located.recreated) {
     console.log(pc.dim(`re-created session ${id} from its record (it was not running)`));
   }
-  if (shown.outcome === 'shown') {
-    console.log(
-      `brought session ${pc.bold(id)} to the front in the Rex app ${shown.client}: ${where}`,
-    );
-    return;
-  }
-  console.log(`session ${pc.bold(id)} runs in Rex: ${where}`);
-  const hint = {
-    'no-app':
-      "open the Rex app on this machine, or one connected to this machine's Rex server, and " +
-      'choose that session and tab',
-    'several-apps':
-      'choose it in the Rex app you are using, or run this again from a tab that app shows',
-    refused:
-      "choose it there yourself, or turn on that app's Remote Control so Ward can bring tabs " +
-      'forward',
-  }[shown.why];
-  console.log(pc.yellow(`nothing was brought to the front: ${shown.reason} — ${hint}`));
-}
-
-/** `session 'ws-f1-alpha', tab 'f1t2 fix' (on server unix:…)` — where a human finds a Rex run. */
-function describeWhereabouts(where: Whereabouts): string {
-  const server = where.server === undefined ? '' : ` on server ${where.server}`;
-  return `session '${where.group}', tab '${where.tab}'${server}`;
+  for (const moved of located.renamed) console.error(pc.dim(`renamed: ${moved}`));
+  const lines = shownLines(pc.bold(id), shown);
+  console.log(lines.said);
+  if (lines.nothing !== undefined) console.log(pc.yellow(lines.nothing));
+  if (lines.hint !== undefined) console.log(pc.yellow(lines.hint));
 }
 
 /**

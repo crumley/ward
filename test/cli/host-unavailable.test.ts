@@ -8,9 +8,10 @@
 // answers `-V` and fails everything else.
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { REX_FORMAT_LEVEL } from '../../src/agent/host.ts';
 import { doctorShape } from '../../src/cli/schema.ts';
+import { rexInstallPath } from '../../src/host/rex.ts';
 import { createWorkspace } from '../../src/workspace/create.ts';
 import { readAllSessions } from '../../src/workspace/sessions.ts';
 import {
@@ -51,6 +52,45 @@ test('a configured Rex that cannot be had refuses --detach before recording, and
   expect(degraded.exitCode).toBe(0);
   expect(degraded.stderr).toContain('host rex unavailable');
 });
+
+test('a rex found nowhere is said plainly, with what to do: never a spawn error', async () => {
+  // design/0136-rex-program-off-path/: off PATH, with nothing at the install location.
+  writeGlobalConfig('host: rex');
+  const env = { PATH: pathWithoutRex(), HOME: join(scratch, `home-${counter}`) };
+  mkdirSync(env.HOME, { recursive: true });
+  const refused = ward(['session', 'open', '--detach'], env);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr).toContain('cannot detach: rex is not on PATH');
+  expect(refused.stderr).toContain('or set WARD_REX_BIN to the rex program');
+  expect(refused.stderr).not.toContain('Executable not found');
+  expect(await readAllSessions(ws)).toEqual([]);
+  const findings = doctorShape.parse(JSON.parse(ward(['doctor', '--json'], env).stdout)).workspace;
+  expect(findings).toContainEqual(
+    expect.objectContaining({
+      check: 'session host',
+      severity: 'warn',
+      message: expect.stringMatching(
+        /Ward cannot ask the server at .* anything: rex is not on PATH/,
+      ),
+    }),
+  );
+});
+
+test.skipIf(process.platform !== 'darwin')(
+  'off PATH on macOS, the rex at its install location is the one Ward runs',
+  async () => {
+    writeGlobalConfig('host: rex');
+    const home = join(scratch, `home-${counter}`);
+    const installed = rexInstallPath(home, 'darwin') ?? '';
+    mkdirSync(dirname(installed), { recursive: true });
+    writeFileSync(installed, '#!/bin/sh\necho "Error: the installed rex answered" >&2\nexit 4\n');
+    chmodSync(installed, 0o755);
+    const refused = ward(['session', 'open', '--detach'], { PATH: pathWithoutRex(), HOME: home });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain('cannot detach: the installed rex answered');
+    expect(refused.stderr).toContain('Ward never starts a Rex server');
+  },
+);
 
 test('below the Rex format level, Rex is refused with the upgrade as the remedy, before Rex is asked', async () => {
   // design/0124-rex-host-in-the-record/: the record names Rex at format 10.
@@ -125,6 +165,14 @@ function ward(argv: string[], env: Record<string, string> = {}) {
     WARD_CONFIG_DIR: configHome,
     ...env,
   });
+}
+
+/** This process's PATH without any directory that holds a rex. */
+function pathWithoutRex(): string {
+  return (process.env.PATH ?? '')
+    .split(':')
+    .filter((dir) => dir !== '' && Bun.which('rex', { PATH: dir }) === null)
+    .join(':');
 }
 
 function writeGlobalConfig(agentLines: string): void {

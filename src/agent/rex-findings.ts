@@ -69,15 +69,20 @@ export async function rexFindings(
   const check = host.check();
   const findings: Finding[] = [];
   if (!check.usable) {
+    // A program found nowhere, or one that never answered, says nothing of the
+    // server: the sentence names what Ward could not do, then why.
+    const problem = check.runsUnknown
+      ? `Ward cannot ask ${where} anything: ${check.reason}`
+      : `${where} is not usable: ${check.reason}`;
     findings.push({
       check: CAPABILITY,
       severity: 'warn',
       message: wanted
         ? `this machine places detached runs in rex (agent.host, ${configured.provenance}), and ` +
-          `${where} is not usable: ${check.reason}. Every launch runs in the foreground ` +
+          `${problem}. Every launch runs in the foreground ` +
           'instead and ends with its terminal'
         : `${hosted.length} open session${hosted.length === 1 ? ' runs' : 's run'} in rex, and ` +
-          `${where} is not usable: ${check.reason} — where they stand cannot be read here`,
+          `${problem} — where they stand cannot be read here`,
     });
     findings.push(limits());
     return findings;
@@ -90,7 +95,8 @@ export async function rexFindings(
         ? `this machine places detached runs in rex (agent.host, ${configured.provenance}): `
         : 'agent.host is not rex here, and open sessions run in rex: ') +
       `${check.version} on ${where}, at or above the API revision Ward needs ` +
-      `(${MINIMUM_API_REVISION}); Ward never starts a Rex server`,
+      `(${MINIMUM_API_REVISION})${check.program === undefined ? '' : `, run as ${check.program}`}; ` +
+      'Ward never starts a Rex server',
   });
   findings.push(limits());
   if (workspace === undefined) return findings;

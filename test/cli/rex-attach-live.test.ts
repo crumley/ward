@@ -48,7 +48,7 @@ describe.skipIf(REX === null)('attach and observe a session hosted in Rex', () =
       reason: 'no Rex app is connected to the server',
       where: {
         server: server?.address,
-        group: 'ws-f0-workspace',
+        group: '🔧 ws-f0-workspace',
         groupId: group,
         tab: expect.any(String),
         tabId: tabOf(other.block),
@@ -65,7 +65,7 @@ describe.skipIf(REX === null)('attach and observe a session hosted in Rex', () =
     const inside = await ward(['session', 'attach', kept.id], { REX_BLOCK: other.block });
     expect(inside.stderr).toBe('');
     expect(inside.exitCode).toBe(0);
-    expect(inside.stdout).toContain(`session ${kept.id} runs in Rex: session 'ws-f0-workspace'`);
+    expect(inside.stdout).toContain(`session ${kept.id} runs in Rex: session '🔧 ws-f0-workspace'`);
     expect(inside.stdout).toContain('nothing was brought to the front: no Rex app is connected');
     expect(current(group)).toBe(tabOf(kept.block));
 

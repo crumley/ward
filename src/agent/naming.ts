@@ -14,6 +14,8 @@ import type {
   GroupIdentity,
   GroupNaming,
   Inventory,
+  PlacementHost,
+  Relabelled,
   RenameRequest,
   SessionHost,
   StandingView,
@@ -500,6 +502,103 @@ export async function refreshHosted(
     return undefined;
   }
   return refreshNames(root, host, workspace, kind);
+}
+
+/**
+ * Bring what a host whose windows carry no tags holds for this workspace up to
+ * the names the records give it now (design/0137-rex-floor-identity/): Rex's
+ * half of {@link refreshNames}. Each floor's group by the floor it holds, each
+ * open run's tab by the block its latest launch binds, and a group still kept
+ * under a retired floor number moved to its floor's number. Undefined for a
+ * host that keeps no names this way (tmux renames through `refreshNames`) or a
+ * workspace that has never placed anything. Best-effort by contract, as
+ * `refreshNames` is: a name is never the reason anything else does not happen.
+ */
+export async function relabelHosted(
+  root: string,
+  host: PlacementHost,
+  given?: Naming,
+): Promise<Relabelled | undefined> {
+  if (host.relabel === undefined) return undefined;
+  let workspace: string;
+  try {
+    workspace = await workspaceId(root);
+  } catch {
+    return undefined;
+  }
+  try {
+    const all = await readAllSessions(root);
+    const naming = given ?? (await readNaming(root, all));
+    const floors = await floorIdentities(root);
+    const windows = all.flatMap((listing) => {
+      if (listing.record.state !== 'open' || hostedBy(listing.record) !== host.kind) return [];
+      const binding = latestLaunch(listing.record)?.binding;
+      if (binding === undefined) return [];
+      return [{ binding, floor: placementFloor(listing, all), label: naming.label(listing) }];
+    });
+    return host.relabel({
+      workspace,
+      groups: [...floors.keys()].map((floor) => ({ floor, naming: naming.group(floor) })),
+      retired: await retiredStamps(root),
+      windows,
+    });
+  } catch (error) {
+    return {
+      renamed: [],
+      failed: [error instanceof Error ? error.message : String(error)],
+      restamped: [],
+      groups: [],
+    };
+  }
+}
+
+/**
+ * Two hosts' answers to one refresh as one: a machine may hold a floor's
+ * tmux host and, since it moved to `agent.host: rex`, its Rex group too.
+ */
+export function withRelabelled(
+  refreshed: Refreshed | undefined,
+  relabelled: Relabelled | undefined,
+): Refreshed | undefined {
+  // A Rex that holds nothing of this workspace adds nothing, so a machine
+  // that never placed into Rex reports exactly what its tmux said.
+  if (
+    relabelled === undefined ||
+    relabelled.renamed.length + relabelled.failed.length + relabelled.restamped.length === 0
+  ) {
+    return refreshed;
+  }
+  return {
+    renamed: [...(refreshed?.renamed ?? []), ...relabelled.renamed],
+    failed: [...(refreshed?.failed ?? []), ...relabelled.failed],
+    themed: refreshed?.themed ?? [],
+    restamped: [...(refreshed?.restamped ?? []), ...relabelled.restamped],
+    ...(refreshed?.led === undefined ? {} : { led: refreshed.led }),
+  };
+}
+
+/**
+ * What dressing one floor's group in a host that renames by id came to:
+ * `themed` with the name its group wears now when the host holds one for the
+ * floor (design/0137-rex-floor-identity/).
+ */
+export function dressedBy(relabelled: Relabelled | undefined, floor: number): Dressed {
+  const groups = (relabelled?.groups ?? [])
+    .filter((group) => group.floor === floor)
+    .map((group) => group.name);
+  if (groups.length > 0) return { outcome: 'themed', groups };
+  const failed = relabelled?.failed ?? [];
+  return failed.length > 0
+    ? { outcome: 'unknown', reason: failed.join('; ') }
+    : { outcome: 'absent' };
+}
+
+/** Two hosts' dressing of one floor as one answer: a failure first, then what was dressed. */
+export function bothDressed(first: Dressed, second: Dressed): Dressed {
+  const failed = [first, second].flatMap((d) => (d.outcome === 'unknown' ? [d.reason] : []));
+  if (failed.length > 0) return { outcome: 'unknown', reason: failed.join('; ') };
+  const groups = [first, second].flatMap((d) => (d.outcome === 'themed' ? d.groups : []));
+  return groups.length > 0 ? { outcome: 'themed', groups } : { outcome: 'absent' };
 }
 
 /** What dressing one floor's host in its identity came to. */

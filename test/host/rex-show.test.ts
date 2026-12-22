@@ -6,7 +6,7 @@
 // as Rex's own default target does, and an app's refusal is passed on whole.
 import { expect, test } from 'bun:test';
 import type { RecordedRuns, ShowResult } from '../../src/host/host.ts';
-import { appsOf, type RexReply, rexHost } from '../../src/host/rex.ts';
+import { appsOf, type RexReply, rexHost, theRexApp } from '../../src/host/rex.ts';
 
 const BLOCK = 'block:B1';
 const RECORDED: RecordedRuns = {
@@ -25,6 +25,9 @@ const WHERE = {
   tabId: 'window:W',
   window: BLOCK,
 };
+// What Rex.app answers with Remote Control off (the owner's trial, Rex 1.0.1).
+const REMOTE_CONTROL_OFF =
+  'Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.';
 const CLI = { client_id: 'client:C0', info: { kind: 'cli', name: 'rex' } };
 const app = (id: string, label?: string) => ({
   client_id: id,
@@ -62,13 +65,25 @@ test.each<[string, Scripted, string | undefined, ShowResult, readonly string[][]
   ],
   [
     'an app that refuses (Remote Control off) is said to have refused, in its own words',
-    { all: [CLI, app('client:A')], refuse: 'remote control is off' },
+    { all: [CLI, app('client:A')], refuse: REMOTE_CONTROL_OFF },
     undefined,
     {
       outcome: 'not-shown',
       where: WHERE,
       why: 'refused',
-      reason: 'the Rex app Rex did not show it: remote control is off',
+      reason: `the Rex app did not show it, saying: ${REMOTE_CONTROL_OFF}`,
+    },
+    [['-C', 'client:A', 'do', 'session.select', 'session_id=session:S', 'window_id=window:W']],
+  ],
+  [
+    'a labelled app that refuses is named by its label',
+    { all: [CLI, app('client:A', 'laptop')], refuse: REMOTE_CONTROL_OFF },
+    undefined,
+    {
+      outcome: 'not-shown',
+      where: WHERE,
+      why: 'refused',
+      reason: `the Rex app 'laptop' did not show it, saying: ${REMOTE_CONTROL_OFF}`,
     },
     [['-C', 'client:A', 'do', 'session.select', 'session_id=session:S', 'window_id=window:W']],
   ],
@@ -83,6 +98,14 @@ test.each<[string, Scripted, string | undefined, ShowResult, readonly string[][]
   expect(focused).toEqual([['focus', BLOCK, '-s', 'session:S']]);
   const asked: string[][] = rex.calls.filter((argv) => argv[0] === '-C');
   expect(asked).toEqual(selects.map((argv) => [...argv]));
+});
+
+test.each([
+  ['Rex', 'the Rex app'],
+  ['rex.app', 'the Rex app'],
+  ['laptop', "the Rex app 'laptop'"],
+])('an app named %p reads as %p', (name, said) => {
+  expect(theRexApp(name)).toBe(said);
 });
 
 test('the apps among a client listing are everything but Rex’s own CLI', () => {
