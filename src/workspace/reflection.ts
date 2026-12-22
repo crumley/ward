@@ -1187,7 +1187,7 @@ export function afterRecording(
 }
 
 /** A list as a sentence says it: `a`, `a and b`, `a, b and c`. */
-function spoken(items: readonly string[]): string {
+export function spoken(items: readonly string[]): string {
   return items.length <= 2
     ? items.join(' and ')
     : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
