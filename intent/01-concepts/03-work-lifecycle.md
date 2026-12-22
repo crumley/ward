@@ -341,12 +341,57 @@ tracker Ward is explicitly _not_ trying to be. `drafted` collapses into `active`
 
 Local↔remote linkage is an **orthogonal attribute** that can change in any non-closed state.
 
+## Closing a project
+
+A project closes when the human decides it is finished — never because its tasks are
+(`00-domain-model.md`, Project). The close is **terminal**: closed stays closed, as it does for a
+task and a session. It is the act that clears a floor for good, so that nothing of it stands in the
+way of the work that continues: the record of what it did stays, and nothing else of it is left
+standing.
+
+- **It is refused for the standing project**, which never closes
+  ([`06-workspace-lifecycle.md`](06-workspace-lifecycle.md)); **when asked from one of the project's
+  own sessions**, since the close ends them — a project is closed from outside it; and **while a
+  reflection of the project is open**, which is still reading its work and would land on a closed
+  floor — land or close it first.
+- **Open tasks refuse it, each named with the command that closes it.** _Why:_ a task's close
+  records its own judgment — delivered or abandoned (Task states, above) — and a project's close
+  must not make that judgment for every task at once without being asked. **Asked explicitly, it
+  closes them as abandoned** — but each task's own gate still holds where it protects work: a task
+  with an open pull request, uncommitted changes, or commits that never reached a pull request is
+  refused by name, never discarded. _Why:_ authority to set a project's work aside is not authority
+  to destroy work nobody has looked at (`../00-foundation/01-principles.md` §18).
+- **It closes the project's open sessions and releases its claims in the same change to the
+  record.** It is refused while any of those sessions' runs is running, naming each — let it exit,
+  or close it. _Why one change:_ a closed project still holding a session, or a claim routing new
+  work to a floor that takes none, is a half-closed project; _why refuse a running run:_ ending one
+  mid-turn discards working state the record does not hold (§18), the same reason a task's close
+  refuses one (Completion, above).
+- **Then what it held on the machine is cleared where that is safe:** its working place, its
+  sessions' live hosting, and the multiplexer's grouping for it go; anything in its working place
+  that is not Ward's own is kept and named. Its visual identity is freed for other floors to wear
+  ([`../02-subsystems/05-visual-theming.md`](../02-subsystems/05-visual-theming.md)).
+- **Its reflection reminder falls silent, and the close says how much of its closed work no
+  reflection has covered.** _Why:_ nobody will run a closed floor's reflection on a schedule, so a
+  reminder there would nag forever; but unreflected work is the one thing a close can quietly throw
+  away, so the count is put in front of the human, who can reflect first.
+- **The record stays where it is.** Its tasks, sessions, hand-offs, reflections and notes keep their
+  addresses, and search and every address still resolve there; its **number stays spent**
+  (`00-domain-model.md`, Identity). _Why:_ the record is meant to be read long after the work is
+  done (`06-workspace-lifecycle.md`, _A workspace is not closed_); what a close clears is what stood
+  in the way of current work, never the history.
+
 ## Canonical home for
 
 - **The task lifecycle** — creation → execution → PR-set → merge → close → cleanup, the close
   closing the sessions working the task (never the project's standing session) — and the **normative
   task states** (stored `active | paused | closed`; `in-review` derived from the open-PR set; the
   close **outcome** `delivered | abandoned`, an attribute recorded at close, not a fourth state).
+- **Closing a project** — the deliberate, terminal close of a floor: what refuses it (the standing
+  project, its own sessions, an open reflection, open tasks unless explicitly abandoned, each task's
+  work-protecting gate even then, a running session), what it closes and releases in one change,
+  what it clears from the machine, that it silences the reflection reminder and counts the
+  unreflected work, and that its record stays.
 - **The task's discoverable cast** — who is involved (resident, charge nurse, rooms, sessions),
   derived from its session logs and containment rather than stored.
 - **Local-only vs. remote-linked tasks** and the attach/merge transitions (identity stays stable).
@@ -380,3 +425,6 @@ applies it to task completion and links there.
   deferred to the matching design draft.
 - **Workdir hooks.** Whether workdirs need their own setup/teardown hook set or are a degenerate
   case of the worktree hooks (no dependency install, no theme — possibly just create/remove).
+- **Reopening a closed project.** Not offered: a closed project stays closed, and work that returns
+  opens a new floor. Whether a reopen earns its place — and what it would restore of the identity,
+  claims and sessions the close gave up — waits until a case needs one.
