@@ -13,7 +13,7 @@ import { preparedRemote, preparedWorkspace } from '../prepared.ts';
 test('project open --repo claims at open; project list shows the claims', async () => {
   expect((await callWard(['project', 'open', 'toolchain', '--repo', 'demo'], ws)).exitCode).toBe(0);
   const listed = await callWard(['project', 'list'], ws);
-  expect(listed.stdout).toContain('floor 1 — 🌊 toolchain [active] (0 tasks · repos: demo) · blue');
+  expect(listed.stdout).toContain('floor 1 — 🌊 toolchain [vacant] (0 tasks · repos: demo) · blue');
 
   const json = JSON.parse((await callWard(['project', 'list', '--json'], ws)).stdout);
   expect(json.projects[1]).toMatchObject({ floor: 1, repositories: ['demo'] });

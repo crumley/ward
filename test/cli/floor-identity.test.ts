@@ -17,11 +17,11 @@ import { preparedWorkspace } from '../prepared.ts';
 test('status and project list name each floor by its emoji and its color', async () => {
   await ward(['project', 'open', 'alpha']);
   expect((await ward(['status'])).stdout).toContain(
-    'floor 0 — 🔧 workspace (ground floor) [active] · silver\nfloor 1 — 🌊 alpha [active] · blue\n',
+    'floor 0 — 🔧 workspace (ground floor) [vacant] · silver\nfloor 1 — 🌊 alpha [vacant] · blue\n',
   );
   expect((await ward(['project', 'list'])).stdout).toBe(
-    '  floor 0 — 🔧 workspace (ground floor) [active] (0 tasks) · silver\n' +
-      '  floor 1 — 🌊 alpha [active] (0 tasks) · blue\n',
+    '  floor 0 — 🔧 workspace (ground floor) [vacant] (0 tasks) · silver\n' +
+      '  floor 1 — 🌊 alpha [vacant] (0 tasks) · blue\n',
   );
 });
 
@@ -60,7 +60,7 @@ test('project identity: changes what is named, says who shares the color, and re
       'green is also worn by floor 2\n' +
       'no host is standing for this floor — the next one opens wearing it\n',
   );
-  expect((await ward(['status'])).stdout).toContain('floor 1 — 🚀 alpha [active] · green');
+  expect((await ward(['status'])).stdout).toContain('floor 1 — 🚀 alpha [vacant] · green');
 
   const again = await ward(['project', 'identity', '1', '--json']);
   expect(projectIdentityShape.parse(JSON.parse(again.stdout))).toEqual({

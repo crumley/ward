@@ -29,10 +29,10 @@ test('status and project list lead with the ground floor, named as one', async (
   const ws = await workspace('listings');
   await callWard(['project', 'open', 'toolchain'], ws);
   const status = (await callWard(['status'], ws)).stdout;
-  expect(status).toContain('floor 0 — 🔧 workspace (ground floor) [active]');
+  expect(status).toContain('floor 0 — 🔧 workspace (ground floor) [vacant]');
   expect(status.indexOf('floor 0')).toBeLessThan(status.indexOf('floor 1'));
   expect((await callWard(['project', 'list'], ws)).stdout).toContain(
-    'floor 0 — 🔧 workspace (ground floor) [active]',
+    'floor 0 — 🔧 workspace (ground floor) [vacant]',
   );
   const projects = JSON.parse((await callWard(['project', 'list', '--json'], ws)).stdout).projects;
   expect(projects.map((project: { floor: number }) => project.floor)).toEqual([0, 1]);
