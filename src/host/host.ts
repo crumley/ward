@@ -342,8 +342,7 @@ export interface Renamed {
  * why it does not.
  */
 export type RestampResult =
-  | { readonly outcome: 'restamped' }
-  | { readonly outcome: 'failed'; readonly reason: string };
+  { readonly outcome: 'restamped' } | { readonly outcome: 'failed'; readonly reason: string };
 
 /** A per-client view: a host-side object that exists while one client looks through it. */
 export interface View {

@@ -60,7 +60,7 @@ test('status human rendering live: a line per PR under the task, the needs-you b
   expect(result.stdout).toContain('f0t2 second [active]');
   expect(result.stdout).toContain(`    ${PR_DONE} — merged`);
   expect(result.stdout).toContain('needs you');
-  expect(result.stdout).toContain('task f0t1 — changes requested on ' + PR_CHANGES);
+  expect(result.stdout).toContain(`task f0t1 — changes requested on ${PR_CHANGES}`);
   expect(result.stdout).toContain(
     'task f0t2 — PR set fully merged; close it: ward task close f0t2',
   );
