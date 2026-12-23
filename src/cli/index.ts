@@ -1282,6 +1282,10 @@ const worktree = command(
           description: message`Anchor in the workspace's own repository (the stewardship case).`,
         }),
         branch: optional(option('--branch', string({ metavar: 'NAME' }))),
+        // design/0140-worktree-on-remote-branch/
+        track: option('--track', {
+          description: message`Work on the branch origin already holds: start at its tip and track it.`,
+        }),
         json: jsonFlag(),
       }),
       {
@@ -2284,10 +2288,18 @@ async function answer(invoked: Invocation): Promise<void> {
                 "--workspace for the workspace's own (exactly one of the two)",
             );
           }
-          const created =
+          if (result.track && repo === undefined) {
+            throw new WardError(
+              "--track places a worktree on a registered repository's remote branch — " +
+                "the workspace's own repository has no remote it is cut from (--repo NAME)",
+            );
+          }
+          const created: Awaited<ReturnType<typeof createWorktree>> =
             repo === undefined
               ? await createWorkspaceWorktree(target.root, target.code, result.branch)
-              : await createWorktree(target.root, target.code, repo, result.branch);
+              : await createWorktree(target.root, target.code, repo, result.branch, {
+                  track: result.track,
+                });
           if (result.json) {
             printJson(
               worktreeCreateJson(
@@ -2305,6 +2317,9 @@ async function answer(invoked: Invocation): Promise<void> {
                   `branch ${created.record.branch}, deliverable)`,
               ),
           );
+          if (created.tracking !== undefined) {
+            console.log(pc.dim(`  at ${created.tracking}'s tip, tracking it`));
+          }
           // Made outside the workspace by its repository's command (0065): say
           // where the floor reaches it, since that is the path to work through.
           if (standsOutside(created.record)) {

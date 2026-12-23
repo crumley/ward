@@ -141,12 +141,22 @@ export function removeOutsideLink(root: string, placement: string, target: strin
   if (inspectOutsideLink(root, placement, target) === 'linked') unlinkSync(join(root, placement));
 }
 
+export interface CreateWorktreeOptions {
+  /**
+   * Place the worktree on the branch origin already holds, at its tip and
+   * tracking it, instead of cutting a fresh one from the main line
+   * (design/0140-worktree-on-remote-branch/).
+   */
+  readonly track?: boolean;
+}
+
 export async function createWorktree(
   root: string,
   taskCode: string,
   repoName: string,
   branchInput?: string,
-): Promise<{ task: FoundTask; record: WorktreeRecord }> {
+  options: CreateWorktreeOptions = {},
+): Promise<{ task: FoundTask; record: WorktreeRecord; tracking?: string }> {
   const task = await resolveOpenTask(root, taskCode);
   if (!existsSync(join(root, repositoryRecordType(repoName).relPath))) {
     throw new WardError(`no repository named '${repoName}' is registered — see: ward repo list`);
@@ -178,24 +188,36 @@ export async function createWorktree(
 
   const canonical = checkoutPath(root, repoName);
   const label = checkoutLabel(root, repoName);
-  // A task worktree is always cut fresh from the main line; an existing branch
-  // of the same name is never adopted (`-b` below would refuse it anyway). Say
-  // so before git does, with the ways forward
-  // (design/0047-stewardship-fresh-branch/).
-  if (branchExists(canonical, branch)) {
-    throw new WardError(
-      `branch '${branch}' already exists in ${label} — a task worktree is cut fresh ` +
-        `from origin/${repoRecord.mainLine} and never adopts an existing branch. If it is a ` +
-        `leftover whose work has landed, delete it (git -C ${label} branch -D ` +
-        `${branch}); otherwise name a fresh branch with --branch NAME.`,
-    );
-  }
-  const base = `origin/${repoRecord.mainLine}`;
   const create = (await repositoryCommands(repoName)).worktree?.create;
+  // What origin holds under this name, as the refresh just above left it.
+  const remoteTip = revision(canonical, `refs/remotes/origin/${branch}`);
+  const remote = `origin/${branch}`;
+  const tracked =
+    options.track === true
+      ? planTrackedBranch(root, canonical, label, branch, remoteTip, create !== undefined)
+      : undefined;
+  if (tracked === undefined) {
+    refuseTakenBranch(canonical, label, branch, repoRecord.mainLine, remoteTip !== undefined);
+  }
+  // A fresh branch is cut from the main line; a tracked one starts at origin's
+  // tip of the branch itself (design/0140-worktree-on-remote-branch/).
+  const base = tracked === undefined ? `origin/${repoRecord.mainLine}` : remote;
   let path = placement;
   let machine: string | undefined;
   if (create === undefined) {
-    const result = git(canonical, 'worktree', 'add', '-b', branch, join(root, placement), base);
+    if (tracked === 'forward') {
+      // The local branch is behind origin's (or level with it), so moving it
+      // to origin's tip loses nothing; `branch -f` refuses a branch that is
+      // checked out, which planTrackedBranch has already ruled out.
+      gitOrThrow(canonical, 'branch', '-f', branch, remote);
+    }
+    const args =
+      tracked === undefined
+        ? ['worktree', 'add', '-b', branch, join(root, placement), base]
+        : tracked === 'forward'
+          ? ['worktree', 'add', join(root, placement), branch]
+          : ['worktree', 'add', '--track', '-b', branch, join(root, placement), remote];
+    const result = git(canonical, ...args);
     if (result.exitCode !== 0) {
       throw new WardError(`git worktree add failed: ${result.stderr.trim()}`);
     }
@@ -212,6 +234,9 @@ export async function createWorktree(
       machine = (await readMachine()).name;
       establishOutsideLink(root, placement, made);
     }
+  }
+  if (tracked !== undefined) {
+    settleTracking(canonical, worktreeDir(root, { path }), branch, remoteTip ?? '');
   }
 
   const record: WorktreeRecord = {
@@ -237,7 +262,129 @@ export async function createWorktree(
     });
     commitRecords(root, `Create worktree ${branch} for task ${taskCode}`, task.dir);
   });
-  return { task, record };
+  return { task, record, ...(tracked === undefined ? {} : { tracking: remote }) };
+}
+
+// -- a branch origin already holds (design/0140-worktree-on-remote-branch/) --
+// A worktree is cut fresh from the main line unless `--track` asks for the
+// branch origin already holds under that name. Neither is picked silently: a
+// fresh branch named like one on origin holds none of its commits and could
+// reach origin only by overwriting them, and a remote branch taken without
+// being asked for may be stale work someone forgot.
+
+/** The commit `ref` names in `dir`, or undefined when it names none. */
+function revision(dir: string, ref: string): string | undefined {
+  const found = git(dir, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  return found.exitCode === 0 ? found.stdout.trim() : undefined;
+}
+
+/**
+ * Refuse a fresh branch whose name is taken: by a local branch (0047's rule,
+ * which `-b` would refuse anyway, said before git does), or by a branch on
+ * origin, which a fresh branch of the same name would shadow.
+ */
+function refuseTakenBranch(
+  canonical: string,
+  label: string,
+  branch: string,
+  mainLine: string,
+  onOrigin: boolean,
+): void {
+  const track = onOrigin ? ` To work on origin's '${branch}' instead, rerun with --track.` : '';
+  if (branchExists(canonical, branch)) {
+    throw new WardError(
+      `branch '${branch}' already exists in ${label} — a task worktree is cut fresh ` +
+        `from origin/${mainLine} and never adopts an existing branch unasked. If it is a ` +
+        `leftover whose work has landed, delete it (git -C ${label} branch -D ` +
+        `${branch}); otherwise name a fresh branch with --branch NAME.${track}`,
+    );
+  }
+  if (onOrigin) {
+    throw new WardError(
+      `origin already has a branch '${branch}' — a worktree cut fresh from origin/${mainLine} ` +
+        'under that name would hold none of its commits, and could reach origin only by ' +
+        `overwriting them. To work on origin's branch, rerun with --track; otherwise name a ` +
+        'fresh branch with --branch NAME.',
+    );
+  }
+}
+
+/**
+ * Decide how a tracked worktree comes up, or refuse. `new`: no local branch
+ * yet, so one is made at origin's tip. `forward`: a local branch exists at or
+ * behind origin's tip, checked out nowhere, so it is moved there and losing
+ * nothing. Anything else is refused before anything changes, naming the way
+ * forward: origin lacks the branch, the local branch holds commits origin's
+ * lacks, it is checked out in another worktree, or a repository's own create
+ * command (which makes the branch itself) would meet a branch already made.
+ */
+function planTrackedBranch(
+  root: string,
+  canonical: string,
+  label: string,
+  branch: string,
+  remoteTip: string | undefined,
+  byCommand: boolean,
+): 'new' | 'forward' {
+  const at = `git -C ${shellWord(label)}`;
+  if (remoteTip === undefined) {
+    throw new WardError(
+      `--track: origin has no branch '${branch}' (after refreshing ${label}) — check the ` +
+        `name, fetch it if the refresh does not (${at} fetch origin ${shellWord(branch)}), or ` +
+        'leave out --track to cut a fresh branch from the main line.',
+    );
+  }
+  if (!branchExists(canonical, branch)) return 'new';
+  const holder = (registeredCheckouts(canonical) ?? []).find(
+    (checkout) => checkout.branch === branch,
+  );
+  if (holder !== undefined) {
+    const where = workspaceRelative(root, holder.path) ?? holder.path;
+    throw new WardError(
+      `--track: branch '${branch}' is already checked out at ${where}, and git holds a ` +
+        'branch in one worktree at a time — work there, or remove that worktree first ' +
+        `(${at} worktree remove ${shellWord(holder.path)}).`,
+    );
+  }
+  if (
+    git(canonical, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, remoteTip).exitCode !== 0
+  ) {
+    throw new WardError(
+      `--track: the local branch '${branch}' in ${label} holds commits origin/${branch} ` +
+        `lacks — push them first (${at} push origin ${shellWord(branch)}), or, if they are ` +
+        `not wanted, delete the local branch (${at} branch -D ${shellWord(branch)}) and rerun.`,
+    );
+  }
+  if (byCommand) {
+    throw new WardError(
+      `--track: branch '${branch}' already exists in ${label}, and this repository's ` +
+        'worktree command makes the branch itself — delete the local branch ' +
+        `(${at} branch -D ${shellWord(branch)}; it holds nothing origin/${branch} lacks) ` +
+        'and rerun.',
+    );
+  }
+  return 'forward';
+}
+
+/**
+ * Finish a tracked worktree: it must stand at origin's tip — a repository's
+ * own command is told `{base}` and its word is not taken for it — and its
+ * branch tracks origin's, so `git status`, pull and push read it as any
+ * branch that was pushed from here.
+ */
+function settleTracking(canonical: string, worktree: string, branch: string, tip: string): void {
+  const head = revision(worktree, 'HEAD');
+  if (head !== tip) {
+    throw new WardError(
+      `the worktree at ${worktree} stands at ${head ?? 'no commit'}, not at origin/${branch} ` +
+        `(${tip}) — a tracked worktree starts at origin's tip; the worktree command must make ` +
+        `it from {base}. Nothing was recorded; remove that worktree and its branch, then rerun.`,
+    );
+  }
+  const upstream = git(canonical, 'branch', `--set-upstream-to=origin/${branch}`, branch);
+  if (upstream.exitCode !== 0) {
+    throw new WardError(`git could not set the upstream: ${upstream.stderr.trim()}`);
+  }
 }
 
 /**
