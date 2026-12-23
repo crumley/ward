@@ -5,8 +5,12 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { projectClaimShape, taskMutationShape } from '../../src/cli/schema.ts';
+import { projectClaimShape, projectOpenShape, taskMutationShape } from '../../src/cli/schema.ts';
+import { readDocument, writeDocument } from '../../src/store/document.ts';
+import { projectRecordType } from '../../src/store/types.ts';
+import { resolveProject } from '../../src/workspace/projects.ts';
 import { addRepository } from '../../src/workspace/repos.ts';
+import { commitRecords } from '../../src/workspace/scan.ts';
 import { applyGitTestEnv, callWard, makeTempDir, removeDir } from '../helpers.ts';
 import { preparedRemote, preparedWorkspace } from '../prepared.ts';
 
@@ -43,6 +47,56 @@ test('project claim --json: the floor, the claims, and what stays behind', async
     outcome: 'satisfied',
     repositories: ['demo'],
     staying: [{ address: 'f1t1', slug: 'in-flight', floor: 1 }],
+  });
+});
+
+test('project open --repo moves a held claim and says so as project claim does', async () => {
+  await callWard(['project', 'open', 'first', '--repo', 'demo'], ws); // floor 1
+  await callWard(['task', 'open', 'in-flight', '--project', '1', '--repo', 'demo'], ws);
+
+  const opened = await callWard(['project', 'open', 'second', '--repo', 'demo'], ws);
+  expect(opened.stderr).toBe('');
+  expect(opened.exitCode).toBe(0);
+  expect(opened.stdout).toContain('opened floor 2 — 🌲 second');
+  expect(opened.stdout).toContain('moved demo from floor 1 to floor 2 — second');
+  expect(opened.stdout).toContain(
+    'ward now routes to floor 2; 1 open task touching it remains where it was opened: ' +
+      'f1t1 (in-flight)',
+  );
+
+  const json = await callWard(['project', 'open', 'third', '--repo', 'demo', '--json'], ws);
+  expect(projectOpenShape.parse(JSON.parse(json.stdout))).toMatchObject({
+    floor: 3,
+    repositories: ['demo'],
+    moved: [
+      { repository: 'demo', from: 2, staying: [{ address: 'f1t1', slug: 'in-flight', floor: 1 }] },
+    ],
+  });
+  const free = await callWard(['project', 'open', 'fourth', '--repo', 'other', '--json'], ws);
+  expect(JSON.parse(free.stdout).moved).toBeUndefined();
+});
+
+test('project claim settles a doubled claim, naming every floor it came from', async () => {
+  await callWard(['project', 'open', 'first', '--repo', 'demo'], ws); // floor 1
+  await callWard(['project', 'open', 'second'], ws); // floor 2
+  await callWard(['project', 'open', 'third'], ws); // floor 3
+  await doubleClaim(2, 'demo');
+
+  const moved = await callWard(['project', 'claim', '3', 'demo'], ws);
+  expect(moved.stderr).toBe('');
+  expect(moved.stdout).toContain('moved demo from floors 1 and 2 to floor 3 — third');
+
+  await doubleClaim(1, 'demo');
+  const json = await callWard(['project', 'claim', '2', 'demo', '--json'], ws);
+  expect(projectClaimShape.parse(JSON.parse(json.stdout))).toEqual({
+    floor: 2,
+    slug: 'second',
+    repository: 'demo',
+    outcome: 'moved',
+    from: 1,
+    alsoFrom: [3],
+    repositories: ['demo'],
+    staying: [],
   });
 });
 
@@ -147,8 +201,11 @@ test('ward schema documents the two new verbs', async () => {
     'repositories',
     'staying',
   ]);
-  expect(Object.keys(shape.properties)).toContain('from');
+  expect(Object.keys(shape.properties)).toEqual(expect.arrayContaining(['from', 'alsoFrom']));
   expect((await callWard(['schema', 'project', 'release'], ws)).exitCode).toBe(0);
+  const open = JSON.parse((await callWard(['schema', 'project', 'open'], ws)).stdout);
+  expect(Object.keys(open.properties)).toContain('moved');
+  expect(open.required).not.toContain('moved');
 });
 
 // -- setup ----------------------------------------------------------------
@@ -174,6 +231,20 @@ beforeEach(async () => {
     await addRepository(ws, makeRemote(join(scratch, `remote-${counter}-${name}`)), name);
   }
 });
+
+/**
+ * Add a claim to a floor's record without taking it from its holder — the
+ * doubled claim an older Ward's `project open --repo` left behind.
+ */
+async function doubleClaim(floor: number, name: string): Promise<void> {
+  const found = await resolveProject(ws, floor);
+  const existing = await readDocument(ws, projectRecordType(found.dir));
+  await writeDocument(ws, projectRecordType(found.dir), {
+    data: { ...found.record, repositories: [...(found.record.repositories ?? []), name].sort() },
+    body: existing.body,
+  });
+  commitRecords(ws, 'Double a claim', found.dir);
+}
 
 /** A bare repository with one commit — the source `repo add` clones from. */
 function makeRemote(path: string): string {

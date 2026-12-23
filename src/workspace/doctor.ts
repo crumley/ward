@@ -68,7 +68,7 @@ import {
 } from '../store/types.ts';
 import { GROUND_IDENTITY } from '../theme/palette.ts';
 import { collidingRooms, distinctAddress, taskAddress, taskFloor } from './address.ts';
-import { claimsOf } from './affinity.ts';
+import { claimsOf, doubledClaims } from './affinity.ts';
 import { sha256OfFile } from './baselines.ts';
 import { readBrief } from './briefs.ts';
 import { CADENCE_FORMAT_LEVEL, cadenceClause } from './cadence.ts';
@@ -90,7 +90,7 @@ import {
 } from './layout.ts';
 import { probeProcessTable } from './occupants.ts';
 import { findStandingProject, GROUND_FLOOR, readProjects } from './projects.ts';
-import { dueClause, type ReflectionDue, reflectionsDue } from './reflection.ts';
+import { dueClause, type ReflectionDue, reflectionsDue, spoken } from './reflection.ts';
 import { listRepositoryNames, remoteKey } from './repos.ts';
 import { dirFloor, type FoundTask, projectDirs, readTasks } from './scan.ts';
 import { readOpenSessions, sharedHandles } from './sessions.ts';
@@ -1815,13 +1815,38 @@ function floorCollisionRemedy(floor: number, dirs: readonly string[]): string {
  * later removing it (design/0033-repo-remove/). Both remedies are named,
  * because only the human knows which they meant: put the repository back, or
  * drop the claim.
+ *
+ * And a repository claimed by more than one open floor
+ * (design/0139-claim-held-twice/): what an older Ward's `project open --repo`
+ * left, or two machines each claiming before their records sync. Warn, never
+ * error, and never settle it here — routing still answers, with the lowest of
+ * the floors, and which floor should keep the claim is the human's judgment.
+ * The finding names the floors, the floor routing picks meanwhile, and the one
+ * command that settles it: `project claim` takes the claim from every other
+ * floor holding it.
  */
 async function claimFindings(root: string): Promise<Finding[]> {
   const check = 'floor claims';
   const registered = new Set(listRepositoryNames(root));
   const findings: Finding[] = [];
   try {
-    for (const project of await readProjects(root)) {
+    const projects = await readProjects(root);
+    for (const [name, holders] of doubledClaims(projects)) {
+      const [routed] = holders;
+      if (routed === undefined) continue;
+      const named = holders.map(({ record }) => `${record.floor} (${record.slug})`);
+      findings.push({
+        check,
+        severity: 'warn',
+        message:
+          `'${name}' is claimed by open floors ${spoken(named)} — a claim routes to one floor, ` +
+          `and until this is settled a task opened with --repo ${name} goes to floor ` +
+          `${routed.record.floor}, the lowest. Keep the claim on one floor: ward project claim ` +
+          `FLOOR ${name} takes it from the others (ward project claim ` +
+          `${routed.record.floor} ${name} keeps today's routing)`,
+      });
+    }
+    for (const project of projects) {
       for (const name of claimsOf(project.record)) {
         if (registered.has(name)) continue;
         findings.push({
