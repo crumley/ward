@@ -7,13 +7,19 @@ import { join } from 'node:path';
 import {
   claimRepository,
   claimsOf,
+  doubledClaims,
   placeByAffinity,
   recordedRepository,
   releaseRepository,
   requireRegistered,
 } from '../../src/workspace/affinity.ts';
 import { runDoctor } from '../../src/workspace/doctor.ts';
-import { openProject, readProjects, resolveProject } from '../../src/workspace/projects.ts';
+import {
+  openProject,
+  openProjectReport,
+  readProjects,
+  resolveProject,
+} from '../../src/workspace/projects.ts';
 import { addRepository } from '../../src/workspace/repos.ts';
 import { closeTask, openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, makeTempDir, removeDir } from '../helpers.ts';
@@ -57,6 +63,76 @@ test('a moved claim names the open tasks that stay where they were opened', asyn
   const moved = await claimRepository(ws, 2, 'demo');
   expect(moved.staying.map((task) => task.address)).toEqual(['f1t2']);
   expect(moved.staying[0]).toMatchObject({ slug: 'also-here', floor: 1 });
+});
+
+// -- one claimant, held at open and settled when doubled (0139) -------------
+
+test('project open --repo takes a held claim, by the rule project claim follows', async () => {
+  await openProject(ws, 'first', { repositories: ['demo'] }); // floor 1
+  await openTask(ws, 'in-flight', { floor: 1, repositories: ['demo'] });
+  const { record, moved } = await openProjectReport(ws, 'second', {
+    repositories: ['demo', 'other'],
+  });
+
+  expect(record.repositories).toEqual(['demo', 'other']);
+  expect(moved).toHaveLength(1); // `other` was free: claimed, not moved
+  expect(moved[0]).toMatchObject({ repository: 'demo', outcome: 'moved', from: 1 });
+  expect(moved[0]?.alsoFrom).toBeUndefined();
+  expect(moved[0]?.staying).toEqual([{ address: 'f1t1', slug: 'in-flight', floor: 1 }]);
+  expect(claimsOf((await resolveProject(ws, 1)).record)).toEqual([]);
+  expect(await doubled()).toEqual([]);
+  // One commit holds the new floor and the floor it took the claim from.
+  expect(lastCommitPaths(ws)).toEqual(
+    expect.arrayContaining(['projects/1-first/project.md', 'projects/2-second/project.md']),
+  );
+  expect(await placeByAffinity(ws, ['demo'])).toMatchObject({ floor: 2 });
+});
+
+test('project open with a free claim reports nothing moved', async () => {
+  const { moved } = await openProjectReport(ws, 'first', { repositories: ['demo'] });
+  expect(moved).toEqual([]);
+});
+
+test('a doubled claim routes to the lowest open floor until it is settled', async () => {
+  await doubleClaim('demo');
+  expect(await doubled()).toEqual([['demo', [1, 2]]]);
+  expect(await placeByAffinity(ws, ['demo'])).toEqual({
+    floor: 1,
+    note: 'floor 1 by affinity: demo',
+  });
+});
+
+test('claiming a doubled claim for a third floor takes it from every holder', async () => {
+  await doubleClaim('demo');
+  await openProject(ws, 'third'); // floor 3
+  const report = await claimRepository(ws, 3, 'demo');
+
+  expect(report).toMatchObject({ outcome: 'moved', from: 1, alsoFrom: [2] });
+  expect(claimsOf((await resolveProject(ws, 1)).record)).toEqual([]);
+  expect(claimsOf((await resolveProject(ws, 2)).record)).toEqual([]);
+  expect(claimsOf((await resolveProject(ws, 3)).record)).toEqual(['demo']);
+  expect(await doubled()).toEqual([]);
+});
+
+test('claiming a doubled claim for a floor already holding it releases the others', async () => {
+  await doubleClaim('demo');
+  // Floor 2 holds it already, so this is no longer "satisfied": floor 1 is
+  // released, and routing moves from 1 to 2.
+  const report = await claimRepository(ws, 2, 'demo');
+  expect(report).toMatchObject({ outcome: 'moved', from: 1, repository: 'demo' });
+  expect(report.alsoFrom).toBeUndefined();
+  expect(claimsOf((await resolveProject(ws, 1)).record)).toEqual([]);
+  expect(claimsOf((await resolveProject(ws, 2)).record)).toEqual(['demo']);
+  expect((await claimRepository(ws, 2, 'demo')).outcome).toBe('satisfied');
+});
+
+test("a closed floor's claim is neither doubled nor taken", async () => {
+  await doubleClaim('demo');
+  await closeProject(ws, 1);
+  expect(await doubled()).toEqual([]);
+  expect((await claimRepository(ws, 2, 'demo')).outcome).toBe('satisfied');
+  // The inert claim stays on the closed record: closing is not this verb's.
+  expect(claimsOf((await resolveProject(ws, 1)).record)).toEqual(['demo']);
 });
 
 test('re-claiming where it already is converges and says so', async () => {
@@ -152,6 +228,28 @@ test('doctor names a claim on an unregistered repository, with both remedies', a
   expect(report.healthy).toBe(true); // a dangling claim routes nothing; it breaks nothing
 });
 
+test('doctor names a doubled claim: the floors, the routing meanwhile, the settling command', async () => {
+  await doubleClaim('demo');
+  const report = await runDoctor(ws);
+  const findings = report.workspace.filter((item) => item.check === 'floor claims');
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toEqual({
+    check: 'floor claims',
+    severity: 'warn',
+    message:
+      "'demo' is claimed by open floors 1 (first) and 2 (second) — a claim routes to one " +
+      'floor, and until this is settled a task opened with --repo demo goes to floor 1, the ' +
+      'lowest. Keep the claim on one floor: ward project claim FLOOR demo takes it from the ' +
+      "others (ward project claim 1 demo keeps today's routing)",
+  });
+  expect(report.healthy).toBe(true); // routing still answers; doctor settles nothing
+  expect(claimsOf((await resolveProject(ws, 2)).record)).toEqual(['demo']);
+
+  await claimRepository(ws, 1, 'demo');
+  const after = await runDoctor(ws);
+  expect(after.workspace.filter((item) => item.check === 'floor claims')).toEqual([]);
+});
+
 // -- setup ----------------------------------------------------------------
 // A fresh workspace per case with two registered repositories, `demo` and
 // `other`, whose remotes are local bare repositories: a claim is about the
@@ -193,6 +291,40 @@ async function closeProject(root: string, floor: number): Promise<void> {
     data: { ...found.record, state: 'closed', closedAt: new Date().toISOString() },
     body: existing.body,
   });
+}
+
+/**
+ * Leave a repository claimed by two open floors, 1 (`first`) and 2
+ * (`second`), by writing floor 2's record — what an older Ward's
+ * `project open --repo` did, and what two machines claiming before a sync do.
+ */
+async function doubleClaim(name: string): Promise<void> {
+  await openProject(ws, 'first', { repositories: [name] }); // floor 1
+  await openProject(ws, 'second'); // floor 2
+  const { writeDocument, readDocument } = await import('../../src/store/document.ts');
+  const { projectRecordType } = await import('../../src/store/types.ts');
+  const found = await resolveProject(ws, 2);
+  const existing = await readDocument(ws, projectRecordType(found.dir));
+  await writeDocument(ws, projectRecordType(found.dir), {
+    data: { ...found.record, repositories: [name] },
+    body: existing.body,
+  });
+  const { commitRecords } = await import('../../src/workspace/scan.ts');
+  commitRecords(ws, 'Double a claim', found.dir);
+}
+
+/** Each doubled claim with its holders' floor numbers, as doctor reads them. */
+async function doubled(): Promise<[string, number[]][]> {
+  return [...doubledClaims(await readProjects(ws))].map(([name, holders]) => [
+    name,
+    holders.map((holder) => holder.record.floor),
+  ]);
+}
+
+/** The paths the workspace's latest journal commit touched. */
+function lastCommitPaths(root: string): string[] {
+  const shown = Bun.spawnSync(['git', '-C', root, 'show', '--name-only', '--format=', 'HEAD']);
+  return shown.stdout.toString().trim().split('\n');
 }
 
 /** Unregister a repository by removing its record, leaving the claim dangling. */

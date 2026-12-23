@@ -735,6 +735,29 @@ export const projectOpenShape = z.strictObject({
   state: workStateSchema,
   /** Repositories claimed at open — a routing default, absent when none (0037). */
   repositories: z.array(z.string()).optional(),
+  /**
+   * Claims named at open that another open floor held, each taken from it as
+   * `project claim` takes one — absent when none moved (0139).
+   */
+  moved: z
+    .array(
+      z.strictObject({
+        repository: z.string(),
+        /** The floor routing chose until now: the lowest open floor that held it. */
+        from: z.number().int().nonnegative(),
+        /** Further open floors that held it too, each released — a doubled claim. */
+        alsoFrom: z.array(z.number().int().nonnegative()).optional(),
+        /** Open tasks touching the repository that stay where they are. */
+        staying: z.array(
+          z.strictObject({
+            address: z.string(),
+            slug: z.string(),
+            floor: z.number().int().nonnegative().optional(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
   openedAt: z.string(),
   /** The identity the floor was assigned at open (0060). */
   color: floorColorShape.optional(),
@@ -758,6 +781,11 @@ export const projectClaimShape = z.strictObject({
   outcome: z.enum(['claimed', 'moved', 'satisfied', 'released', 'absent']),
   /** The floor the claim came from — present exactly when it moved. */
   from: z.number().int().nonnegative().optional(),
+  /**
+   * Further open floors that also held the claim, each released — present only
+   * when a doubled claim moved (0139).
+   */
+  alsoFrom: z.array(z.number().int().nonnegative()).optional(),
   /** The floor's claims after the change, in sorted order. */
   repositories: z.array(z.string()),
   /** Open tasks touching the repository that stay where they are (claim only). */

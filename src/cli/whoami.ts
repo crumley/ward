@@ -93,11 +93,11 @@ function sessionLines(report: Whoami, paint: Paint): string[] {
     lines.push(
       row(
         'waiting',
-        paint.yellow(
+        `${paint.yellow(
           `${count(report.waiting.length, 'hand-off')} not picked up` +
             `${report.floor === undefined ? '' : ` on floor ${report.floor.floor}`}: ` +
             named(report.waiting, 'from'),
-        ) + ' — read one: ward task show ADDRESS',
+        )} — read one: ward task show ADDRESS`,
       ),
     );
   }
@@ -105,7 +105,7 @@ function sessionLines(report: Whoami, paint: Paint): string[] {
     lines.push(
       row(
         'sent',
-        `${count(report.sent.length, 'hand-off')} not picked up yet: ` + named(report.sent, 'to'),
+        `${count(report.sent.length, 'hand-off')} not picked up yet: ${named(report.sent, 'to')}`,
       ),
     );
   }

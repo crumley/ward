@@ -33,7 +33,7 @@ export function unifiedDiff(from: string, to: string, labels: DiffLabels): strin
   const b = splitLines(to);
   const hunks = hunksOf(a, b, common(a, b));
   if (hunks.length === 0) return '';
-  return [`--- ${labels.from}`, `+++ ${labels.to}`, ...hunks].join('\n') + '\n';
+  return `${[`--- ${labels.from}`, `+++ ${labels.to}`, ...hunks].join('\n')}\n`;
 }
 
 /**
