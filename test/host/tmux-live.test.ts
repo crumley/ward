@@ -81,7 +81,13 @@ describe.skipIf(TMUX === null)('a real tmux, on a private server', () => {
     expect(tmux('show-environment', '-t', `=${host}:`)).not.toContain('WARD_AGENT');
     expect(tmux('show-environment', '-g')).not.toContain('WARD_AGENT');
     const probe = join(scratch, `human-${caseId}.txt`);
-    tmux('new-window', '-d', '-t', `=${host}:`, `echo "\${WARD_AGENT:-none}" > ${probe}; sleep 5`);
+    tmux(
+      'new-window',
+      '-d',
+      '-t',
+      `=${host}:`,
+      `echo "\${WARD_AGENT:-none}" > ${probe}.part && mv ${probe}.part ${probe}; sleep 5`,
+    );
     expect(await fileSoon(probe)).toBe('none\n');
   });
 
@@ -1455,7 +1461,7 @@ function insideTmux(argv: string[]): { script: string; go: string; exit: string 
       `cd '${ws}'`,
       `while [ ! -e '${go}' ]; do sleep 0.1; done`,
       `bun '${cliPath}' ${argv.join(' ')}`,
-      `echo $? > '${exit}'`,
+      `echo $? > '${exit}.part' && mv '${exit}.part' '${exit}'`,
       'exec sleep 600',
       '',
     ].join('\n'),
@@ -1749,6 +1755,11 @@ async function runsSoon(count: number): Promise<string[]> {
   return readLines(runLog);
 }
 
+/**
+ * A file's contents once it exists. The shell that writes one must write it
+ * aside and rename it into place: `echo X > FILE` creates FILE empty before it
+ * writes, and a read in between returns '' (seen once on a loaded CI runner).
+ */
 async function fileSoon(path: string): Promise<string> {
   for (let i = 0; i < 50; i++) {
     try {

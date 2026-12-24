@@ -70,7 +70,7 @@ test('a resume handed the history locate found opens that file, wherever it is f
   // design/0109-pi-histories-elsewhere/: `--session` takes a path as well as
   // an id, and a path opens exactly that file — so a history pi's own id
   // lookup would not reach from the recorded directory resumes all the same.
-  const file = '/pi/agent/team-sessions/k1/2026-11-23T10-00-00-000Z_' + ID + '.jsonl';
+  const file = `/pi/agent/team-sessions/k1/2026-11-23T10-00-00-000Z_${ID}.jsonl`;
   expect(piResumeArgv(ID, ['--offline'], 'f7t5 x', undefined, file, null)).toEqual([
     '--session',
     file,

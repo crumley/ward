@@ -169,7 +169,7 @@ import { closeCommand, rebaseCommand } from '../workspace/next.ts';
 import {
   appendFloorNote,
   GROUND_FLOOR,
-  openProject,
+  openProjectReport,
   readProjects,
   requireFloorChoice,
   requireGroundFloor,
@@ -187,6 +187,7 @@ import {
   recordReflection,
   reflectionHint,
   reflectionPacket,
+  spoken,
 } from '../workspace/reflection.ts';
 import {
   addRepository,
@@ -1809,14 +1810,14 @@ async function answer(invoked: Invocation): Promise<void> {
           // name routes nothing, so it is a bad argument, not a stored fact.
           for (const name of result.repo) requireRegistered(root, name);
           const chosen = result.floor === undefined ? undefined : requireFloorChoice(result.floor);
-          const record = await openProject(root, result.slug, {
+          const { record, moved } = await openProjectReport(root, result.slug, {
             repositories: result.repo,
             ...(chosen === undefined ? {} : { floor: chosen }),
             ...(result.color === undefined ? {} : { color: result.color }),
             ...(result.emoji === undefined ? {} : { emoji: result.emoji }),
           });
           if (result.json) {
-            printJson(projectOpenJson(record, chosen !== undefined));
+            printJson(projectOpenJson(record, chosen !== undefined, moved));
             break;
           }
           console.log(
@@ -1826,6 +1827,9 @@ async function answer(invoked: Invocation): Promise<void> {
                 ? ''
                 : pc.dim(` (claims ${record.repositories.join(', ')})`)),
           );
+          // A claim taken from another floor is said as `project claim` says
+          // it (design/0139-claim-held-twice/), with the work it left behind.
+          for (const report of moved) renderClaim(report);
           break;
         }
         case 'project-claim': {
@@ -3537,13 +3541,15 @@ function renderClaim(report: ClaimReport): void {
   if (report.outcome === 'satisfied') {
     console.log(pc.dim(`floor ${report.project.floor} already claims ${report.repository}`));
   } else if (report.outcome === 'moved') {
+    // A doubled claim moves from every floor that held it (0139).
+    const from = [report.from, ...(report.alsoFrom ?? [])].map(String);
     console.log(
-      `${pc.green('moved')} ${report.repository} from floor ${report.from} to floor ${floor} — ` +
-        report.project.slug,
+      `${pc.green('moved')} ${report.repository} from floor${from.length === 1 ? '' : 's'} ` +
+        `${spoken(from)} to floor ${floor} — ${report.project.slug}`,
     );
   } else {
     console.log(
-      `${pc.green('claimed')} ${report.repository} for floor ${floor} — ` + report.project.slug,
+      `${pc.green('claimed')} ${report.repository} for floor ${floor} — ${report.project.slug}`,
     );
   }
   if (report.outcome === 'satisfied' || report.staying.length === 0) return;

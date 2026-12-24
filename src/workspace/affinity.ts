@@ -29,11 +29,33 @@ export function claimsOf(record: ProjectRecord): readonly string[] {
  * The open project claiming a repository, or undefined. A CLOSED project's
  * claims are inert: it cannot take a task anyway, so honouring its claim would
  * route work to a floor that must then refuse it — a default that produces a
- * refusal is worse than no default.
+ * refusal is worse than no default. Of a doubled claim, the lowest open floor
+ * holding it answers, deterministically, until doctor's finding is acted on
+ * (design/0139-claim-held-twice/).
  */
 export async function claimant(root: string, name: string): Promise<FoundProject | undefined> {
   return (await readProjects(root)).find(
     (project) => project.record.state !== 'closed' && claimsOf(project.record).includes(name),
+  );
+}
+
+/**
+ * Repositories held by more than one open floor (design/0139-claim-held-twice/),
+ * each with its holders in floor order — the first is the one routing picks.
+ * Closed floors are left out: their claims are inert.
+ */
+export function doubledClaims(
+  projects: readonly FoundProject[],
+): ReadonlyMap<string, readonly FoundProject[]> {
+  const holders = new Map<string, FoundProject[]>();
+  for (const project of projects) {
+    if (project.record.state === 'closed') continue;
+    for (const name of claimsOf(project.record)) {
+      holders.set(name, [...(holders.get(name) ?? []), project]);
+    }
+  }
+  return new Map(
+    [...holders].filter(([, held]) => held.length > 1).sort(([a], [b]) => a.localeCompare(b)),
   );
 }
 
@@ -45,13 +67,37 @@ export function requireRegistered(root: string, name: string): string {
   return name;
 }
 
+/**
+ * Every OPEN floor other than `floor` that claims a repository, in floor order
+ * — the floors a claim is taken from. More than one is a doubled claim
+ * (design/0139-claim-held-twice/): what an older Ward's `project open --repo`
+ * left, or two machines each claiming before their records sync. Routing
+ * (`claimant`) reads the first.
+ */
+async function otherClaimants(root: string, name: string, floor: number): Promise<FoundProject[]> {
+  return (await readProjects(root)).filter(
+    (project) =>
+      project.record.floor !== floor &&
+      project.record.state !== 'closed' &&
+      claimsOf(project.record).includes(name),
+  );
+}
+
 export interface ClaimReport {
   readonly project: ProjectRecord;
   readonly repository: string;
   /** `claimed` — it was unclaimed; `moved` — taken from another open floor; `satisfied` — already here. */
   readonly outcome: 'claimed' | 'moved' | 'satisfied';
-  /** The floor the claim came from — present exactly when it moved. */
+  /**
+   * The floor the claim came from — present exactly when it moved: the floor
+   * routing chose until now, the lowest open floor that held it.
+   */
   readonly from?: number;
+  /**
+   * Further open floors that also held the claim, each released too — present
+   * only when a doubled claim moved (design/0139-claim-held-twice/).
+   */
+  readonly alsoFrom?: readonly number[];
   /**
    * Open tasks that touch the repository and stay where they are — the
    * consequence a moved claim must not hide (§20): routing changed, placement
@@ -81,32 +127,61 @@ export async function claimRepository(
           'nothing; claim it for an open floor instead (see: ward project list)',
       );
     }
-    const holder = await claimant(root, name);
-    const staying = await tasksTouching(root, name, target.record.floor);
-    if (holder !== undefined && holder.record.floor === floor) {
-      return { project: target.record, repository: name, outcome: 'satisfied', staying };
+    const { report, touched } = await takeClaim(root, target, name);
+    if (report.outcome !== 'satisfied') {
+      commitRecords(root, `Claim ${name} for floor ${floor}`, ...touched);
     }
-    if (holder !== undefined) {
-      await writeClaims(
-        root,
-        holder,
-        claimsOf(holder.record).filter((claimed) => claimed !== name),
-      );
-    }
-    const record = await writeClaims(root, target, [...claimsOf(target.record), name].sort());
-    commitRecords(
-      root,
-      `Claim ${name} for floor ${floor}`,
-      ...(holder === undefined ? [target.dir] : [target.dir, holder.dir]),
-    );
+    return report;
+  });
+}
+
+/**
+ * The one rule for moving a claim (design/0037-repo-floor-affinity/,
+ * design/0139-claim-held-twice/), shared by `project claim` and
+ * `project open --repo`: the target floor ends up holding the claim, and
+ * EVERY other open floor holding it is released — so a doubled claim is
+ * settled by the same act that moves a single one, and claiming where it
+ * already is still converges only when no other floor holds it. Writes the
+ * records and never commits: the caller holds the store lock and commits the
+ * directories `touched` names with whatever else its act wrote.
+ */
+export async function takeClaim(
+  root: string,
+  target: FoundProject,
+  name: string,
+): Promise<{ readonly report: ClaimReport; readonly touched: readonly string[] }> {
+  const floor = target.record.floor;
+  const holders = await otherClaimants(root, name, floor);
+  const staying = await tasksTouching(root, name, floor);
+  const held = claimsOf(target.record).includes(name);
+  if (held && holders.length === 0) {
     return {
+      report: { project: target.record, repository: name, outcome: 'satisfied', staying },
+      touched: [],
+    };
+  }
+  for (const holder of holders) {
+    await writeClaims(
+      root,
+      holder,
+      claimsOf(holder.record).filter((claimed) => claimed !== name),
+    );
+  }
+  const record = held
+    ? target.record
+    : await writeClaims(root, target, [...claimsOf(target.record), name].sort());
+  const [first, ...rest] = holders;
+  return {
+    report: {
       project: record,
       repository: name,
-      outcome: holder === undefined ? 'claimed' : 'moved',
-      ...(holder === undefined ? {} : { from: holder.record.floor }),
+      outcome: first === undefined ? 'claimed' : 'moved',
+      ...(first === undefined ? {} : { from: first.record.floor }),
+      ...(rest.length === 0 ? {} : { alsoFrom: rest.map((holder) => holder.record.floor) }),
       staying,
-    };
-  });
+    },
+    touched: [target.dir, ...holders.map((holder) => holder.dir)],
+  };
 }
 
 export interface ReleaseReport {

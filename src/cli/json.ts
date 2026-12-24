@@ -723,16 +723,46 @@ export function repoRemoveJson(report: RemoveReport): RepoRemoveShape {
   };
 }
 
-export function projectOpenJson(record: ProjectRecord, chosen = false): ProjectOpenShape {
+export function projectOpenJson(
+  record: ProjectRecord,
+  chosen = false,
+  moved: readonly ClaimReport[] = [],
+): ProjectOpenShape {
   return {
     floor: record.floor,
     chosen,
     slug: record.slug,
     state: record.state,
     ...(record.repositories === undefined ? {} : { repositories: record.repositories }),
+    ...(moved.length === 0
+      ? {}
+      : {
+          // A moved report always names its `from`; the guard only narrows it.
+          moved: moved.flatMap((report) =>
+            report.from === undefined
+              ? []
+              : [
+                  {
+                    repository: report.repository,
+                    from: report.from,
+                    ...(report.alsoFrom === undefined ? {} : { alsoFrom: [...report.alsoFrom] }),
+                    staying: stayingJson(report.staying),
+                  },
+                ],
+          ),
+        }),
     openedAt: record.openedAt,
     ...identityJson(record),
   };
+}
+
+/** The open tasks a moved claim leaves where they are, as both claim documents carry them. */
+function stayingJson(staying: ClaimReport['staying']): ProjectClaimShape['staying'] {
+  return staying.map((task) => ({
+    address: task.address,
+    slug: task.slug,
+    ...(task.floor === undefined ? {} : { floor: task.floor }),
+  }));
 }
 
 /** A floor's identity as a listing carries it — both halves, or neither (0060). */
@@ -768,18 +798,16 @@ export function projectClaimJson(
   staying: ClaimReport['staying'] = [],
 ): ProjectClaimShape {
   const from = 'from' in report ? report.from : undefined;
+  const alsoFrom = 'alsoFrom' in report ? report.alsoFrom : undefined;
   return {
     floor: report.project.floor,
     slug: report.project.slug,
     repository: report.repository,
     outcome: report.outcome,
     ...(from === undefined ? {} : { from }),
+    ...(alsoFrom === undefined ? {} : { alsoFrom: [...alsoFrom] }),
     repositories: [...(report.project.repositories ?? [])],
-    staying: staying.map((task) => ({
-      address: task.address,
-      slug: task.slug,
-      ...(task.floor === undefined ? {} : { floor: task.floor }),
-    })),
+    staying: stayingJson(staying),
   };
 }
 
