@@ -1034,14 +1034,18 @@ function wardLink(name: string, entry: string, at: string, outside: ReadonlySet<
  * links: the links removed one by one, then the empty directory (`rmdir`,
  * never recursive — the 0057 retirement's posture). A view holding anything
  * else is kept whole and named as residue: a checkout left there may hold the
- * only copy of some work.
+ * only copy of some work. `only` narrows the pass to one view directory — a
+ * floor's close retires its own view and leaves the rest to the upgrade
+ * (design/0138-floor-close/).
  */
 export async function retireStaleViews(
   root: string,
+  only?: string,
 ): Promise<{ readonly retired: readonly string[]; readonly residue: readonly StepResidue[] }> {
   const retired: string[] = [];
   const residue: StepResidue[] = [];
   for (const view of await staleViews(root)) {
+    if (only !== undefined && view.dir !== only) continue;
     if (view.others.length > 0) {
       for (const path of view.others) {
         residue.push({

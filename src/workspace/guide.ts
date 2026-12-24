@@ -189,6 +189,14 @@ export const TERMS: readonly Term[] = [
     ],
   },
   {
+    said: 'get rid of the floor, archive it, clear it, the floor is done',
+    means:
+      'A floor closes only when someone closes it: its sessions close, its claims are ' +
+      'released, and its view and host grouping go. A floor with no open task is vacant, not ' +
+      'closed. Its record and number stay.',
+    verbs: ['ward project close FLOOR', 'ward project close FLOOR --abandon-tasks'],
+  },
+  {
     said: 'where is it, find the task about X, what needs me',
     means:
       'The record answers: status for what is in flight, search for what was written, doctor ' +

@@ -9,6 +9,9 @@ import { WardError } from '../errors.ts';
 import { readDocument, writeDocument } from '../store/document.ts';
 import { withStoreLock } from '../store/lock.ts';
 import { type ProjectRecord, projectRecordType } from '../store/types.ts';
+// A cycle (affinity reads floors through this module), safe because neither
+// module reads the other's bindings at load: only functions cross it.
+import { type ClaimReport, takeClaim } from './affinity.ts';
 import { shellWord } from './commands.ts';
 import { identityAtOpen, requireAsked } from './floor-identity.ts';
 import {
@@ -44,11 +47,31 @@ export interface OpenProjectOptions {
   readonly floor?: number;
 }
 
+/** What `project open` did: the floor's record, and each claim it took from another floor. */
+export interface OpenProjectReport {
+  readonly record: ProjectRecord;
+  /**
+   * The claims named at open that another open floor held, taken from it as
+   * `project claim` takes one (design/0139-claim-held-twice/), in repository
+   * order. Empty when every claim was free.
+   */
+  readonly moved: readonly ClaimReport[];
+}
+
+/** Open a floor and return its record — `openProjectReport` when the moved claims matter. */
 export async function openProject(
   root: string,
   slugInput: string,
   options: OpenProjectOptions = {},
 ): Promise<ProjectRecord> {
+  return (await openProjectReport(root, slugInput, options)).record;
+}
+
+export async function openProjectReport(
+  root: string,
+  slugInput: string,
+  options: OpenProjectOptions = {},
+): Promise<OpenProjectReport> {
   const slug = requireSlug(slugInput);
   const asked = requireAsked({
     ...(options.color === undefined ? {} : { color: options.color }),
@@ -99,12 +122,24 @@ export async function openProject(
     // (design/0055-floor-manifests/): a floor is never observable without
     // the guidance a session on it loads.
     await establishFloorManifest(root, { dir, record });
-    commitRecords(root, `Open project ${slug} (floor ${floor})`, dir);
+    // A claim named at open is taken from whichever open floor holds it, by
+    // the rule `project claim` follows (design/0139-claim-held-twice/): a
+    // repository is claimed by at most one open floor, so the open moves it
+    // rather than doubling it, in the same commit as the floor.
+    const moved: ClaimReport[] = [];
+    const released = new Set<string>();
+    for (const name of claims) {
+      const { report, touched } = await takeClaim(root, { dir, record }, name);
+      if (report.outcome !== 'moved') continue;
+      moved.push(report);
+      for (const path of touched) if (path !== dir) released.add(path);
+    }
+    commitRecords(root, `Open project ${slug} (floor ${floor})`, dir, ...released);
     // Its view too (design/0057-context-from-root/): links onto the files
     // just committed, under the ignored `floors/` — so the floor's working
     // place exists the moment the floor does, and journals nothing.
     await establishFloorView(root, { dir, record });
-    return record;
+    return { record, moved };
   });
 }
 

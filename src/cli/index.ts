@@ -151,6 +151,7 @@ import {
   recordDream,
   setDreamCadence,
 } from '../workspace/dream.ts';
+import { closeFloor, type FloorCloseReport } from '../workspace/floor-close.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
 import { type FloorMoveReport, renameFloor, renumberFloor } from '../workspace/floor-move.ts';
 import { type FloorsResolved, resolveFloorArgs } from '../workspace/floor-ref.ts';
@@ -168,7 +169,7 @@ import { closeCommand, rebaseCommand } from '../workspace/next.ts';
 import {
   appendFloorNote,
   GROUND_FLOOR,
-  openProject,
+  openProjectReport,
   readProjects,
   requireFloorChoice,
   requireGroundFloor,
@@ -186,6 +187,7 @@ import {
   recordReflection,
   reflectionHint,
   reflectionPacket,
+  spoken,
 } from '../workspace/reflection.ts';
 import {
   addRepository,
@@ -239,6 +241,7 @@ import {
   type TaskFilter,
   type TaskStatus,
   taskDetail,
+  vacantProject,
   workingOnOf,
 } from '../workspace/status.ts';
 import {
@@ -287,6 +290,7 @@ import {
   guideJson,
   printJson,
   projectClaimJson,
+  projectCloseJson,
   projectIdentityJson,
   projectListJson,
   projectNoteJson,
@@ -852,6 +856,20 @@ const project = command(
       }),
       {
         brief: message`Give a floor another number, once: its record, tasks, sessions, hand-offs, view, worktrees and host follow. Old addresses name nothing afterwards.`,
+      },
+    ),
+    command(
+      'close',
+      object({
+        action: constant('project-close'),
+        floor: argument(floorNumber()),
+        abandonTasks: option('--abandon-tasks', {
+          description: message`Close the floor's open tasks as abandoned with it. A task whose work would be lost — an open pull request, uncommitted changes, commits never proposed — is still refused, by name.`,
+        }),
+        json: jsonFlag(),
+      }),
+      {
+        brief: message`Close a floor for good: its sessions close, its claims are released, its view and host grouping go. Refused while it has open tasks. Its record and number stay.`,
       },
     ),
     command(
@@ -1796,14 +1814,14 @@ async function answer(invoked: Invocation): Promise<void> {
           // name routes nothing, so it is a bad argument, not a stored fact.
           for (const name of result.repo) requireRegistered(root, name);
           const chosen = result.floor === undefined ? undefined : requireFloorChoice(result.floor);
-          const record = await openProject(root, result.slug, {
+          const { record, moved } = await openProjectReport(root, result.slug, {
             repositories: result.repo,
             ...(chosen === undefined ? {} : { floor: chosen }),
             ...(result.color === undefined ? {} : { color: result.color }),
             ...(result.emoji === undefined ? {} : { emoji: result.emoji }),
           });
           if (result.json) {
-            printJson(projectOpenJson(record, chosen !== undefined));
+            printJson(projectOpenJson(record, chosen !== undefined, moved));
             break;
           }
           console.log(
@@ -1813,6 +1831,9 @@ async function answer(invoked: Invocation): Promise<void> {
                 ? ''
                 : pc.dim(` (claims ${record.repositories.join(', ')})`)),
           );
+          // A claim taken from another floor is said as `project claim` says
+          // it (design/0139-claim-held-twice/), with the work it left behind.
+          for (const report of moved) renderClaim(report);
           break;
         }
         case 'project-claim': {
@@ -1893,6 +1914,22 @@ async function answer(invoked: Invocation): Promise<void> {
             break;
           }
           renderRenumber(report);
+          break;
+        }
+        case 'project-close': {
+          const root = await requireMutableWorkspace();
+          const caller = declaredSession();
+          const handle = ambientHandle() ?? undefined;
+          const report = await closeFloor(root, result.floor, {
+            abandonTasks: result.abandonTasks,
+            ...(caller === undefined ? {} : { caller }),
+            ...(handle === undefined ? {} : { handle }),
+          });
+          if (result.json) {
+            printJson(projectCloseJson(report));
+            break;
+          }
+          renderFloorClose(report);
           break;
         }
         case 'project-note': {
@@ -3519,9 +3556,11 @@ function renderClaim(report: ClaimReport): void {
   if (report.outcome === 'satisfied') {
     console.log(pc.dim(`floor ${report.project.floor} already claims ${report.repository}`));
   } else if (report.outcome === 'moved') {
+    // A doubled claim moves from every floor that held it (0139).
+    const from = [report.from, ...(report.alsoFrom ?? [])].map(String);
     console.log(
-      `${pc.green('moved')} ${report.repository} from floor ${report.from} to floor ${floor} — ` +
-        report.project.slug,
+      `${pc.green('moved')} ${report.repository} from floor${from.length === 1 ? '' : 's'} ` +
+        `${spoken(from)} to floor ${floor} — ${report.project.slug}`,
     );
   } else {
     console.log(
@@ -3598,6 +3637,49 @@ function renderRename(report: FloorMoveReport): void {
       : pc.dim(`floor ${report.floor} is already ${report.to.slug} (${report.to.dir}/)`),
   );
   renderFloorMove(report);
+}
+
+/** `project close` (design/0138-floor-close/): what closed, what was released, what was cleared. */
+function renderFloorClose(report: FloorCloseReport): void {
+  const floor = pc.bold(String(report.floor));
+  console.log(
+    report.outcome === 'closed'
+      ? `${pc.green('closed')} floor ${floor} — ${report.slug} ${pc.dim(`(${report.dir}/)`)}`
+      : pc.dim(`floor ${report.floor} (${report.slug}) was already closed`),
+  );
+  for (const task of report.tasks) {
+    console.log(`  ${pc.yellow('abandoned')} ${pc.bold(task.address)} ${task.slug}`);
+  }
+  for (const session of report.sessions) {
+    console.log(
+      `  ${pc.dim('closed session')} ${session.id}` +
+        (session.window === undefined ? '' : pc.dim(` (${session.window})`)),
+    );
+  }
+  if (report.released.length > 0) {
+    console.log(`  ${pc.dim('released')} ${report.released.join(', ')}`);
+  }
+  const identity = [report.identity.emoji, report.identity.color].filter(
+    (part): part is string => part !== undefined,
+  );
+  if (report.outcome === 'closed' && identity.length > 0) {
+    console.log(pc.dim(`  ${identity.join(' ')} is free for another floor`));
+  }
+  if (report.view.retired) console.log(pc.dim(`  retired ${report.view.dir}/`));
+  for (const entry of report.view.residue) {
+    console.log(`  ${pc.yellow('kept')} ${entry.path} ${pc.dim(`— ${entry.reason}`)}`);
+  }
+  if (report.rexGroup !== undefined) {
+    console.log(pc.dim(`  forgot the Rex group ${report.rexGroup} on this machine`));
+  }
+  if (report.unreflected > 0) {
+    console.log(
+      pc.dim(
+        `${report.unreflected} closed task${report.unreflected === 1 ? '' : 's'} on this floor ` +
+          `no reflection covered — a closed floor is never due one`,
+      ),
+    );
+  }
 }
 
 /** `project renumber` (design/0081-floor-renumber/): the rename's lines, with the numbers. */
@@ -3713,6 +3795,15 @@ function renderState(state: WorkState): string {
   ];
 }
 
+/**
+ * A floor's state as a listing shows it: `vacant` in place of `active` for an
+ * open floor with no task in flight (design/0138-floor-close/), so a floor
+ * between tasks never reads as one somebody closed.
+ */
+function renderFloorState(state: WorkState, vacant: boolean): string {
+  return vacant ? 'vacant' : renderState(state);
+}
+
 async function cmdProjectList(all: boolean, json: boolean): Promise<void> {
   const root = await requireWorkspace();
   const projects = await readProjects(root);
@@ -3722,10 +3813,8 @@ async function cmdProjectList(all: boolean, json: boolean): Promise<void> {
   let hiddenTasks = 0;
   const entries = projects.flatMap((project) => {
     const own = tasks.filter((task) => task.dir.startsWith(`${project.dir}/`));
-    const derived = projectState(
-      project.record,
-      own.map((task) => task.record.state),
-    );
+    const states = own.map((task) => task.record.state);
+    const derived = projectState(project.record, states);
     if (
       !all &&
       settledProject(
@@ -3738,7 +3827,14 @@ async function cmdProjectList(all: boolean, json: boolean): Promise<void> {
       hiddenTasks += own.length;
       return [];
     }
-    return [{ record: project.record, derived, taskCount: own.length }];
+    return [
+      {
+        record: project.record,
+        derived,
+        vacant: vacantProject(project.record, states),
+        taskCount: own.length,
+      },
+    ];
   });
   const hidden = {
     tasks: hiddenTasks,
@@ -3761,7 +3857,7 @@ async function cmdProjectList(all: boolean, json: boolean): Promise<void> {
     console.log(
       `  floor ${pc.bold(String(entry.record.floor))} — ` +
         `${floorGlyph(entry.record)}${entry.record.slug}` +
-        `${groundFloorNote(entry.record)} [${renderState(entry.derived)}] ` +
+        `${groundFloorNote(entry.record)} [${renderFloorState(entry.derived, entry.vacant)}] ` +
         pc.dim(`(${entry.taskCount} tasks${claims})`) +
         floorColorCue(entry.record),
     );
@@ -6037,7 +6133,7 @@ async function cmdStatus(all: boolean, json: boolean): Promise<void> {
     console.log(
       `${pc.bold(`floor ${project.project.floor}`)} — ` +
         `${floorGlyph(project.project)}${project.project.slug}` +
-        `${groundFloorNote(project.project)} [${renderState(project.derived)}]` +
+        `${groundFloorNote(project.project)} [${renderFloorState(project.derived, project.vacant)}]` +
         floorColorCue(project.project) +
         // Said only when the floor is due a reflection — the one answer the
         // close line and doctor give too (design/0113-reflection-due/).

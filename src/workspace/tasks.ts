@@ -15,7 +15,7 @@ import {
 } from '../agent/close-working.ts';
 import { teardownSession } from '../agent/host.ts';
 import { WardError } from '../errors.ts';
-import { type PrForgeState, prBelongsToRemote, probeForge } from '../forge/gh.ts';
+import { type ForgeProbe, type PrForgeState, prBelongsToRemote, probeForge } from '../forge/gh.ts';
 import { clearRestartNotice } from '../global/restart-notice.ts';
 import type { PlacementHost } from '../host/host.ts';
 import { readDocument, readDocumentSync, writeDocument } from '../store/document.ts';
@@ -425,6 +425,85 @@ export async function closeTask(
   }
 
   return { task: { dir: task.dir, record }, outcome, steps, sessions: closedSessions };
+}
+
+// -- what an abandoned close would discard (design/0138-floor-close/) --------
+
+/**
+ * Why closing this open task as abandoned would discard work nobody has
+ * looked at, each as one clause — empty when it would lose nothing. A floor's
+ * close asked to abandon its open tasks (`ward project close --abandon-tasks`)
+ * reads this for every task before it closes any, and refuses the tasks it
+ * names rather than discarding their work: authority to set a floor's work
+ * aside is not authority to destroy it (§18). The clauses are the gates a
+ * delivered close holds and an abandoned close lifts — a pull request still
+ * open, a tree with uncommitted changes, commits that never reached a pull
+ * request — plus the forge that cannot say, and a process standing in a
+ * worktree the close would remove.
+ */
+export async function abandonGuards(
+  root: string,
+  task: FoundTask,
+  probe?: ForgeProbe,
+): Promise<string[]> {
+  const reasons: string[] = [];
+  const { prs } = task.record;
+  if (prs.length > 0) {
+    const forge = probe ?? (await probeForge(prs));
+    const states = prs.map((url) => (forge.live ? forge.states.get(url) : undefined));
+    for (const [index, url] of prs.entries()) {
+      const state = states[index]?.state ?? 'unknown';
+      if (state === 'open') reasons.push(`its pull request ${url} is still open`);
+      if (state === 'unknown')
+        reasons.push(`could not read its pull request ${url} from the forge`);
+    }
+  }
+  const worktrees = await readTaskWorktrees(root, task.dir);
+  for (const worktree of worktrees) {
+    const absolute = worktreeDir(root, worktree);
+    if (!existsSync(absolute)) continue;
+    const status = git(absolute, 'status', '--porcelain');
+    if (status.exitCode !== 0) {
+      reasons.push(`could not read ${worktree.path} with git`);
+      continue;
+    }
+    if (status.stdout.trim() !== '') {
+      reasons.push(`${worktree.path} has uncommitted changes`);
+      continue;
+    }
+    if (prs.length === 0 && unproposed(root, worktree)) {
+      reasons.push(`${worktree.path} holds commits that never reached a pull request`);
+    }
+  }
+  const places: OccupiedPlace[] = worktrees
+    .map((worktree) => ({ label: worktree.path, path: worktreeDir(root, worktree) }))
+    .filter((place) => existsSync(place.path));
+  if (places.length > 0) {
+    const table = readProcessTable(process.env);
+    if (!('unavailable' in table)) {
+      for (const p of occupantsOf(table, places, process.pid).running) {
+        reasons.push(`pid ${p.pid} (${shortCommand(p.command)}) is running in ${p.place}`);
+      }
+    }
+  }
+  return reasons;
+}
+
+/**
+ * Whether a worktree's branch holds commits its main line lacks: the
+ * registered repository's, read as `aheadOfMain` reads it, or — for a
+ * worktree of the workspace's own repository — the workspace's recorded main
+ * line in its own history.
+ */
+function unproposed(root: string, worktree: WorktreeRecord): boolean {
+  if (worktree.repo !== undefined) return aheadOfMain(root, worktree.repo, worktree.branch);
+  const count = git(
+    root,
+    'rev-list',
+    '--count',
+    `${resolveWorkspaceMainLine(root)}..${worktree.branch}`,
+  );
+  return count.exitCode === 0 && Number.parseInt(count.stdout.trim(), 10) > 0;
 }
 
 /**

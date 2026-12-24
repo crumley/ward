@@ -102,6 +102,15 @@ operated with the \`ward\` CLI and tracked in git.
   session's id keeps the number it was minted with. It is refused as a rename is, and for a floor
   renumbered before. Of two floors on one number, name the one to renumber by its directory:
   \`ward project renumber projects/7-alpha 22\`.
+- **A floor closes only when someone closes it**: \`ward project close FLOOR\` closes it for good.
+  Its open sessions close and its claims are released in one commit, its view and its host's
+  grouping go from this machine, and its color and emoji are free for another floor; its record,
+  its addresses and its number stay. It is refused while the floor has an open task (each named
+  with its close command), while a session of the floor or of its tasks is running, and while a
+  reflection of it is open, so it is run from the coordinator, never the floor's own session.
+  \`--abandon-tasks\` closes its open tasks as abandoned, still refusing by name any whose work
+  would be lost. A floor whose tasks have all closed is **vacant**, not closed: it stays in the
+  listings, ready for its next task. A closed floor is not reopened.
 - **A task can move to another floor**: \`ward task move ADDRESS --to FLOOR\`. An open task moves
   alone, with its brief, hand-off, sessions and worktrees, and takes the next room there, so its
   address changes and the old one names nothing. It is refused while its checkout is dirty, while

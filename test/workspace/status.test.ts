@@ -1,6 +1,7 @@
 // The derivation rules (intent/01-concepts/00-domain-model.md, Status;
 // intent/01-concepts/03-work-lifecycle.md, Task states): precedence
-// active ▸ paused ▸ closed with an empty container active; in-review as an
+// active ▸ paused, a closed child history rather than input, an empty
+// container active, and a floor vacant between tasks; in-review as an
 // overlay — the linked-PRs approximation without forge state, intent's exact
 // ≥1-open-PR rule with it; and the derived needs-you items — nothing stored
 // anywhere (design/0009-live-forge-state/).
@@ -18,7 +19,9 @@ import {
   inReview,
   type NeedsYouEntry,
   projectState,
+  settledProject,
   type TaskStatus,
+  vacantProject,
 } from '../../src/workspace/status.ts';
 
 const derivations: ReadonlyArray<{ children: WorkState[]; expected: WorkState; why: string }> = [
@@ -28,8 +31,8 @@ const derivations: ReadonlyArray<{ children: WorkState[]; expected: WorkState; w
   { children: ['paused', 'active', 'closed'], expected: 'active', why: 'active outranks all' },
   { children: ['paused'], expected: 'paused', why: 'single paused child' },
   { children: ['closed', 'paused'], expected: 'paused', why: 'paused outranks closed' },
-  { children: ['closed'], expected: 'closed', why: 'all closed closes the container' },
-  { children: ['closed', 'closed'], expected: 'closed', why: 'unanimity required for closed' },
+  { children: ['closed'], expected: 'active', why: 'a closed child is history, not input' },
+  { children: ['closed', 'closed'], expected: 'active', why: 'all closed rolls up as empty' },
 ];
 
 for (const { children, expected, why } of derivations) {
@@ -38,32 +41,40 @@ for (const { children, expected, why } of derivations) {
   });
 }
 
-// The standing floor never closes (floor 0): every task on it closed reads as
-// an empty standing container, active, never closed.
+// A floor is closed only by its own recorded close (design/0138-floor-close/):
+// its tasks all closing leaves it active, and vacant — the standing floor and
+// an ordinary one alike.
 const floor = (over: Partial<ProjectRecord>): ProjectRecord =>
   ({ type: 'project', floor: 1, slug: 'x', state: 'active', ...over }) as ProjectRecord;
 test.each([
-  ['an ordinary floor with every task closed is closed', {}, ['closed', 'closed'], 'closed'],
-  [
-    'the standing floor with every task closed stays active',
-    { standing: true },
-    ['closed'],
-    'active',
-  ],
-  [
-    'the standing floor with a paused task reads paused',
-    { standing: true },
-    ['closed', 'paused'],
-    'paused',
-  ],
-  ['the standing floor with no tasks is active', { standing: true }, [], 'active'],
-  ['a paused record speaks for itself', { state: 'paused' }, ['active'], 'paused'],
-] as [string, Partial<ProjectRecord>, WorkState[], WorkState][])(
+  ['an ordinary floor with every task closed', {}, ['closed', 'closed'], 'active', true],
+  ['the standing floor with every task closed', { standing: true }, ['closed'], 'active', true],
+  ['a floor with a paused task', { standing: true }, ['closed', 'paused'], 'paused', false],
+  ['a floor with an active task', {}, ['closed', 'active'], 'active', false],
+  ['a floor with no tasks', {}, [], 'active', true],
+  ['a paused record, which speaks for itself', { state: 'paused' }, ['active'], 'paused', false],
+  ['a closed record, which speaks for itself', { state: 'closed' }, ['closed'], 'closed', false],
+  ['a closed record with a task left open', { state: 'closed' }, ['active'], 'closed', false],
+] as [string, Partial<ProjectRecord>, WorkState[], WorkState, boolean][])(
   '%s',
-  (_name, over, states, expected) => {
+  (_name, over, states, expected, vacant) => {
     expect(projectState(floor(over), states)).toBe(expected);
+    expect(vacantProject(floor(over), states)).toBe(vacant);
   },
 );
+
+// Only a closed floor settles: a vacant one stays on the glance however long
+// ago its last task closed.
+test.each([
+  ['a floor closed long ago', { state: 'closed', closedAt: '2026-01-01T00:00:00.000Z' }, true],
+  ['a floor closed today', { state: 'closed', closedAt: '2026-12-22T00:00:00.000Z' }, false],
+  ['a vacant floor whose last task closed long ago', {}, false],
+] as [string, Partial<ProjectRecord>, boolean][])('settled: %s', (_name, over, expected) => {
+  const done = { state: 'closed', closedAt: '2026-01-02T00:00:00.000Z' } as TaskRecord;
+  expect(settledProject(floor(over), [done], Date.parse('2026-12-22T12:00:00.000Z'))).toBe(
+    expected,
+  );
+});
 
 test('in-review without forge state: linked PRs on a non-closed task; never on a closed one', () => {
   expect(inReview(task({ prs: ['https://x/pr/1'], state: 'active' }))).toBe(true);

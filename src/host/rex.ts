@@ -540,6 +540,27 @@ function groupsOf(state: string, workspace: string): GroupBinding[] {
     .filter((binding): binding is GroupBinding => binding?.type === 'ward-rex-group');
 }
 
+/**
+ * Forget a floor's group on this machine (design/0138-floor-close/): the
+ * binding that says where the floor's next run would be placed. A closed floor
+ * places no run, so the binding would only name a Rex session for nothing, and
+ * be read by every relabel after. Rex's own session is left to Rex: Ward never
+ * ends a group, and its windows went with their sessions. The label of the
+ * group forgotten, or undefined when this machine kept none for the floor.
+ */
+export function forgetFloorGroup(
+  workspace: string,
+  floor: number,
+  env: Env = process.env,
+  state: string = stateDir(env),
+): string | undefined {
+  const path = groupPath(state, workspace, floor);
+  const binding = readJson<GroupBinding>(path);
+  if (binding === undefined) return undefined;
+  rmSync(path, { force: true });
+  return binding.type === 'ward-rex-group' ? binding.label : path;
+}
+
 function readJson<T>(path: string): T | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as T;
