@@ -120,11 +120,12 @@ export function filterLiftsWindow(filter: TaskFilter): boolean {
 }
 
 /**
- * A floor that has settled: it is closed, or every task it holds is — and the
- * newest of those closes (or its own) is older than the window. A floor with
- * no tasks at all never settles on its own: an empty container is `active`
- * (the derivation rule), and a freshly opened floor waiting for its first
- * task is exactly what the human still needs to see.
+ * A floor that has settled: it was closed (design/0138-floor-close/), and the
+ * newest of its own close and its tasks' closes is older than the window. A
+ * floor whose tasks have all closed is not settled — it is vacant
+ * (`vacantProject`), still open and still where its next task lands
+ * (intent/02-subsystems/07-human-shell.md, settled work), and neither is a
+ * floor with no tasks at all: an empty container is `active`.
  */
 export function settledProject(
   record: ProjectRecord,
@@ -132,8 +133,7 @@ export function settledProject(
   now: number = Date.now(),
 ): boolean {
   if (record.standing === true) return false; // the workspace's own floor never leaves the glance
-  const allClosed = tasks.length > 0 && tasks.every((task) => task.state === 'closed');
-  if (record.state !== 'closed' && !allClosed) return false;
+  if (record.state !== 'closed') return false;
   const closes = [record.closedAt, ...tasks.map((task) => task.closedAt)].filter(
     (at): at is string => at !== undefined,
   );
@@ -156,24 +156,36 @@ export function glanceOrder<T>(items: readonly T[], state: (item: T) => WorkStat
   ];
 }
 
-/** The derivation rule: precedence `active ▸ paused ▸ closed`; empty is active. */
+/**
+ * The derivation rule: precedence `active ▸ paused`; a closed child is
+ * history, not input, so a container whose children have all closed rolls up
+ * as an empty one does — `active` (design/0138-floor-close/). A container is
+ * closed only by its own recorded close, never by its children's.
+ */
 export function deriveStatus(children: readonly WorkState[]): WorkState {
-  if (children.length === 0) return 'active';
   if (children.includes('active')) return 'active';
   if (children.includes('paused')) return 'paused';
-  return 'closed';
+  return 'active';
 }
 
 /**
- * A floor's shown state: a non-active record speaks for itself; an active one
- * derives from its tasks. The standing floor (floor 0) never closes, so when
- * every task on it has closed it reads `active`, an empty standing container,
- * never `closed`.
+ * A floor's shown state: a non-active record speaks for itself — `closed`
+ * only once someone closed it (`ward project close`, design/0138-floor-close/)
+ * — and an active one derives from its tasks that are not closed.
  */
 export function projectState(record: ProjectRecord, taskStates: readonly WorkState[]): WorkState {
   if (record.state !== 'active') return record.state;
-  const derived = deriveStatus(taskStates);
-  return record.standing === true && derived === 'closed' ? 'active' : derived;
+  return deriveStatus(taskStates);
+}
+
+/**
+ * Whether a floor is vacant (design/0138-floor-close/): open, and holding no
+ * task that is not closed — between tasks, or waiting for its first. An
+ * overlay on `active`, like in-review on a task: derived, never stored, never
+ * a rollup input, and never a reason to leave the glance.
+ */
+export function vacantProject(record: ProjectRecord, taskStates: readonly WorkState[]): boolean {
+  return record.state === 'active' && taskStates.every((state) => state === 'closed');
 }
 
 /**
@@ -315,6 +327,8 @@ export interface ProjectStatus {
   readonly project: FoundProject['record'];
   /** Derived from the project's tasks — the stored state only pauses/closes it explicitly. */
   readonly derived: WorkState;
+  /** Open with no task that is not closed (design/0138-floor-close/): shown, never settled. */
+  readonly vacant: boolean;
   /**
    * The floor's OWN open sessions (design/0051-floor-scope-sessions/) —
    * project scope, responsible for the floor rather than a task on it. They
@@ -502,10 +516,8 @@ export async function statusReport(
       tasks,
       attendings,
     );
-    const derived = projectState(
-      project.record,
-      own.map((task) => task.record.state),
-    );
+    const states = own.map((task) => task.record.state);
+    const derived = projectState(project.record, states);
     // A floor whose session is still open is in flight whatever its tasks
     // say: the window hides settled work, and a floor someone is still
     // responsible for is not settled.
@@ -527,6 +539,7 @@ export async function statusReport(
     projectStatuses.push({
       project: project.record,
       derived,
+      vacant: vacantProject(project.record, states),
       sessions,
       unreflected: await unreflectedCount(root, project, tasks),
       ...dueField(await reflectionDue(root, project, tasks, at, cadence)),

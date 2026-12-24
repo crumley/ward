@@ -44,6 +44,7 @@ const REFUSED: ReadonlyArray<readonly [action: string, argv: readonly string[]]>
   ['project-identity', ['project', 'identity', '0', '--color', 'blue']],
   ['project-rename', ['project', 'rename', '1', 'later']],
   ['project-renumber', ['project', 'renumber', '1', '40']],
+  ['project-close', ['project', 'close', '1']],
   ['project-note', ['project', 'note', '0', 'a note']],
   ['reflection-packet', ['reflection', 'packet', '0']],
   ['reflection-open', ['reflection', 'open', '0']],

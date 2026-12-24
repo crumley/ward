@@ -340,6 +340,12 @@ export const statusShape = z.strictObject({
       state: workStateSchema,
       derived: workStateSchema,
       /**
+       * Open, and holding no task that is not closed (0138): between tasks, or
+       * waiting for its first. An overlay on `active` — a floor is `closed` only
+       * once someone closed it (`ward project close`).
+       */
+      vacant: z.boolean(),
+      /**
        * The floor's visual identity (0060): its color, by palette name, and its
        * emoji — what its host wears. Absent on a floor not yet given one.
        */
@@ -389,6 +395,12 @@ export const projectListShape = z.strictObject({
       slug: z.string(),
       state: workStateSchema,
       derived: workStateSchema,
+      /**
+       * Open, and holding no task that is not closed (0138): between tasks, or
+       * waiting for its first. An overlay on `active` — a floor is `closed` only
+       * once someone closed it (`ward project close`).
+       */
+      vacant: z.boolean(),
       taskCount: z.number().int().nonnegative(),
       /** The repositories this floor claims — a routing default (0037). */
       repositories: z.array(z.string()).optional(),
@@ -859,6 +871,49 @@ export const projectRenameShape = z.strictObject({
   hosts: z.strictObject({ renamed: z.array(z.string()), failed: z.array(z.string()) }).optional(),
 });
 export type ProjectRenameShape = z.infer<typeof projectRenameShape>;
+
+/**
+ * `project close` (design/0138-floor-close/): the floor closed for good.
+ * `closed` — closed by this run; `satisfied` — it was closed already, nothing
+ * was committed, and only this machine's half was asked again. `tasks` are
+ * the open tasks `--abandon-tasks` closed as abandoned, each with the sessions
+ * its close closed; `sessions` the floor's own sessions (and any left open on
+ * its tasks) closed with it, each with what became of its window; `released`
+ * the claims the close dropped; `identity` what the floor wore, free now for
+ * another floor; `unreflected` its closed tasks no landed reflection covered.
+ */
+export const projectCloseShape = z.strictObject({
+  floor: z.number().int().nonnegative(),
+  slug: z.string(),
+  dir: z.string(),
+  outcome: z.enum(['closed', 'satisfied']),
+  closedAt: z.string(),
+  tasks: z.array(
+    z.strictObject({
+      address: z.string(),
+      slug: z.string(),
+      sessions: z.array(
+        z.strictObject({
+          id: z.string(),
+          scope: z.enum(['task', 'project']),
+          resume: z.string().optional(),
+        }),
+      ),
+    }),
+  ),
+  sessions: z.array(z.strictObject({ id: z.string(), window: z.string().optional() })),
+  released: z.array(z.string()),
+  identity: z.strictObject({ color: floorColorShape.optional(), emoji: z.string().optional() }),
+  unreflected: z.number().int().nonnegative(),
+  view: z.strictObject({
+    dir: z.string(),
+    retired: z.boolean(),
+    residue: projectRenameShape.shape.view.shape.residue,
+  }),
+  /** The Rex group binding this machine forgot for the floor, by the group's label. */
+  rexGroup: z.string().optional(),
+});
+export type ProjectCloseShape = z.infer<typeof projectCloseShape>;
 
 const floorPlaceShape = z.strictObject({
   floor: z.number().int().nonnegative(),
@@ -2375,6 +2430,7 @@ export const mutationVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'project identity': projectIdentityShape,
   'project rename': projectRenameShape,
   'project renumber': projectRenumberShape,
+  'project close': projectCloseShape,
   'project note': projectNoteShape,
   'reflection open': reflectionOpenShape,
   'reflection record': reflectionRecordShape,

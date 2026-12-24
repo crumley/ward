@@ -46,11 +46,13 @@ test('the bootstrap loop: project → task → worktree → work → merge → d
   expect(sessions.map((s) => s.state)).toEqual(['closed']);
 
   const status = await statusReport(ws);
-  // The delivered arc reads closed; the workspace rollup stays active because
-  // the standing project is empty until its first stewardship task — the
-  // honest empty-container reading (design/0018-standing-workspace-project/).
+  // The delivered arc leaves its floor vacant, not closed: a floor closes
+  // only when someone closes it (design/0138-floor-close/). The workspace
+  // rollup stays active — the honest empty-container reading
+  // (design/0018-standing-workspace-project/).
   expect(status.workspace).toBe('active');
-  expect(status.projects.find((p) => p.project.slug === 'agent-output')?.derived).toBe('closed');
+  const floor = status.projects.find((p) => p.project.slug === 'agent-output');
+  expect([floor?.derived, floor?.vacant]).toEqual(['active', true]);
   expect(status.projects.find((p) => p.project.slug === 'workspace')?.derived).toBe('active');
 });
 
