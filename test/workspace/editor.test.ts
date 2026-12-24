@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { editorTint } from '../../src/theme/editor-tint.ts';
 import {
   EDITOR_MARKER,
+  type EditorWindow,
   editorFiles,
   floorScope,
   isEditorFile,
@@ -277,9 +278,7 @@ async function floorWithWork(): Promise<void> {
   await createWorktree(ws, 'f1t1', 'demo');
 }
 
-async function write(kind: 'floor', floor: number): Promise<ReturnType<typeof writeEditorWindow>>;
-async function write(kind: 'task', address: string): Promise<ReturnType<typeof writeEditorWindow>>;
-async function write(kind: 'floor' | 'task', at: number | string) {
+async function write(kind: 'floor' | 'task', at: number | string): Promise<EditorWindow> {
   const sources = await readEditorSources(ws);
   if (kind === 'floor') {
     const project = sources.projects.find((candidate) => candidate.record.floor === at);
