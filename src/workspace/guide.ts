@@ -70,6 +70,14 @@ export const TERMS: readonly Term[] = [
     verbs: ['ward task show ADDRESS', 'ward task list --floor N'],
   },
   {
+    said: 'open it in VS Code, my editor, "a window on floor 7"',
+    means:
+      "An editor window at a scope: a floor's repositories, read-only at their main line, and " +
+      "its work in progress; or one task's worktrees. It wears the floor's color, and an agent " +
+      'is given the file and no window.',
+    verbs: ['ward edit FLOOR', 'ward edit ADDRESS'],
+  },
+  {
     said: 'session, agent, window, conversation, "the one working on X"',
     means:
       'A session: one recorded episode of an agent at a scope — the workspace, a floor, or a ' +

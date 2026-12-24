@@ -34,6 +34,7 @@ import {
   runRepositoryCommand,
   shellWord,
 } from './commands.ts';
+import { refreshEditorWindows } from './editor.ts';
 import { establishFloorView, floorViewDir } from './floor-views.ts';
 import { git, gitOrThrow } from './git.ts';
 import { LEGACY_WORKTREES_DIR } from './layout.ts';
@@ -262,6 +263,9 @@ export async function createWorktree(
     });
     commitRecords(root, `Create worktree ${branch} for task ${taskCode}`, task.dir);
   });
+  // An editor window open on the floor or the task gains the folder
+  // (design/0141-edit-at-a-scope/).
+  await refreshEditorWindows(root);
   return { task, record, ...(tracked === undefined ? {} : { tracking: remote }) };
 }
 
@@ -541,6 +545,7 @@ export async function createWorkspaceWorktree(
   if (result.exitCode !== 0) {
     throw new WardError(`git worktree add failed: ${result.stderr.trim()}`);
   }
+  await refreshEditorWindows(root);
   return { task, record };
 }
 

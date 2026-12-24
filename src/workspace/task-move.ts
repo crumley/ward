@@ -48,6 +48,7 @@ import {
   taskFloor,
   taskRoom,
 } from './address.ts';
+import { refreshEditorWindows } from './editor.ts';
 import { type MovedWorktree, placeTaskWorktrees, strayOutsideLinks } from './floor-move.ts';
 import { carriesView, establishFloorView, floorViewDir } from './floor-views.ts';
 import { moveTracked } from './git.ts';
@@ -512,6 +513,8 @@ async function settleTask(
       ...rewritten,
     );
   }
+  // Both floors' editor windows follow the task (design/0141-edit-at-a-scope/).
+  await refreshEditorWindows(root);
   return { worktrees, unlinked };
 }
 

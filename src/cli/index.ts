@@ -3,6 +3,7 @@
 // (intent/02-subsystems/07-human-shell.md): optique parses the noun/verb
 // tree, the workspace modules do the work, and this layer renders results.
 // See design/0001-dev-foundation/ and design/0002-store-and-workspace/.
+import { join } from 'node:path';
 import { group, object, or } from '@optique/core/constructs';
 import { message } from '@optique/core/message';
 import { multiple, optional, withDefault } from '@optique/core/modifiers';
@@ -75,6 +76,7 @@ import { type PrForgeState, probeForge } from '../forge/gh.ts';
 import { readConfig } from '../global/config.ts';
 import { locateRepo, locateWorkspace } from '../global/locate.ts';
 import { readMachine } from '../global/machine.ts';
+import { configDir } from '../global/paths.ts';
 import {
   listWorkspaces,
   type RegistryReport,
@@ -111,7 +113,13 @@ import {
   type WorkState,
 } from '../store/types.ts';
 import { FLOOR_COLORS, type FloorColor, INK, PALETTE, POOL_COLORS } from '../theme/palette.ts';
-import { distinctAddress, qualifiedAddress, taskAddress, taskFloor } from '../workspace/address.ts';
+import {
+  distinctAddress,
+  parseTaskAddress,
+  qualifiedAddress,
+  taskAddress,
+  taskFloor,
+} from '../workspace/address.ts';
 import {
   type ClaimReport,
   claimRepository,
@@ -151,10 +159,22 @@ import {
   recordDream,
   setDreamCadence,
 } from '../workspace/dream.ts';
+import {
+  type EditScope,
+  floorScope,
+  readEditorSources,
+  taskScope,
+  writeEditorWindow,
+} from '../workspace/editor.ts';
 import { closeFloor, type FloorCloseReport } from '../workspace/floor-close.ts';
 import { type IdentityReport, setFloorIdentity } from '../workspace/floor-identity.ts';
 import { type FloorMoveReport, renameFloor, renumberFloor } from '../workspace/floor-move.ts';
-import { type FloorsResolved, resolveFloorArgs } from '../workspace/floor-ref.ts';
+import {
+  type FloorsResolved,
+  parseFloorArg,
+  resolveFloorArg,
+  resolveFloorArgs,
+} from '../workspace/floor-ref.ts';
 import {
   describeInstalled,
   GUIDE_SUMMARIES,
@@ -173,6 +193,7 @@ import {
   readProjects,
   requireFloorChoice,
   requireGroundFloor,
+  resolveProject,
 } from '../workspace/projects.ts';
 import type { Publication } from '../workspace/publish.ts';
 import {
@@ -265,6 +286,7 @@ import {
   createWorktree,
   listWorktrees,
   type RebaseReport,
+  readTaskWorktrees,
   rebaseTaskWorktrees,
   standsOutside,
   type WorktreeStatus,
@@ -286,6 +308,7 @@ import {
   dreamOpenJson,
   dreamPacketJson,
   dreamRecordJson,
+  editJson,
   guideIndexJson,
   guideJson,
   printJson,
@@ -358,7 +381,7 @@ import {
   workspaceBranch,
   workspaceIdentity,
 } from './suggest.ts';
-import { resolveTaskArgs } from './task-args.ts';
+import { resolveTaskArgs, taskArg } from './task-args.ts';
 import { isMachineryInvocation, recordInvocation } from './telemetry.ts';
 import { atStartLead, PLAIN, whoamiLines } from './whoami.ts';
 
@@ -1630,6 +1653,25 @@ const schema = command(
   },
 );
 
+// An editor window at a scope (design/0141-edit-at-a-scope/): the floor's
+// or the task's VS Code workspace file, written into the floor's view, then
+// opened with this machine's editor command. A declared agent is given the
+// file and no window.
+const edit = command(
+  'edit',
+  object({
+    action: constant('edit'),
+    scope: optional(argument(string({ metavar: 'FLOOR|ADDRESS' }))),
+    noOpen: option('--no-open', {
+      description: message`Write the window's file and print its path; open nothing.`,
+    }),
+    json: jsonFlag(),
+  }),
+  {
+    brief: message`Open an editor window on a floor or a task (default: the task whose worktree you stand in).`,
+  },
+);
+
 const version = object({
   version: option('-v', '--version', {
     description: message`Print the ward version.`,
@@ -1638,7 +1680,7 @@ const version = object({
 
 const cli = or(
   group('Where things stand', or(status, whoami, doctor, search, context)),
-  group('Work', or(project, task, worktree, reflection, dream)),
+  group('Work', or(project, task, worktree, edit, reflection, dream)),
   group('Sessions', session),
   group('The workspace', or(workspace, repo, shell)),
   group('Reference', or(guide, schema)),
@@ -2464,6 +2506,9 @@ async function answer(invoked: Invocation): Promise<void> {
         case 'context':
           await cmdContext(result.path, result.json);
           break;
+        case 'edit':
+          await cmdEdit(result.scope, result.noOpen, result.json);
+          break;
         case 'whoami':
           await (result.atStart ? cmdWhoamiAtStart(result.launchedAs) : cmdWhoami(result.json));
           break;
@@ -2607,6 +2652,95 @@ async function cmdContext(path: string | undefined, json: boolean): Promise<void
     console.log(`  ${index + 1}. ${level.agents}${link}${state}  ${claude}`);
   });
   if (report.chain.length === 0) console.log(pc.dim('  no AGENTS.md on this path'));
+}
+
+/**
+ * `ward edit [FLOOR|ADDRESS]` (design/0141-edit-at-a-scope/). The argument is
+ * a task when it reads as an address (a bare room is refused a declared
+ * agent, as on every task verb), and otherwise a floor by number or slug;
+ * none at all is the task whose worktree the caller stands in. The file is
+ * written first, so a launch that cannot happen still leaves it, named.
+ */
+async function cmdEdit(
+  scopeArg: string | undefined,
+  noOpen: boolean,
+  json: boolean,
+): Promise<void> {
+  const root = await requireWorkspace();
+  const agent = callerIsAgent();
+  const sources = await readEditorSources(root);
+  const usage = 'ward edit FLOOR|ADDRESS';
+  let scope: EditScope;
+  if (scopeArg === undefined || parseTaskAddress(scopeArg) !== null) {
+    const typed = scopeArg === undefined ? undefined : taskArg(scopeArg);
+    const { code } = await resolveTaskArgs({ code: typed }, agent, async () => root);
+    const target = await resolveTaskTarget(code, usage, json, 'read');
+    const task = await resolveOpenTask(root, target.code);
+    scope = taskScope(sources.projects, task);
+    if ((await readTaskWorktrees(root, task.dir)).length === 0) {
+      const address = taskAddress(task);
+      throw new WardError(
+        `${address} has no worktree for a window to hold — make one: ward worktree create ` +
+          `${address}, or open its floor: ward edit ${taskFloor(task)}`,
+      );
+    }
+  } else {
+    const parsed = parseFloorArg(scopeArg);
+    if (typeof parsed === 'object' && 'error' in parsed)
+      throw new WardError(`${parsed.error} — ${usage}`);
+    const floor = await resolveFloorArg(root, parsed);
+    scope = floorScope(await resolveProject(root, floor));
+  }
+  const window = await writeEditorWindow(root, scope, sources);
+  const path = join(root, window.file);
+  const open = !agent && !noOpen;
+  const command = open ? [...(await readConfig()).editor.command, path] : undefined;
+  if (command !== undefined) await openEditor(command, path);
+  if (json) {
+    printJson(editJson(root, window, command));
+    return;
+  }
+  const count = window.folders.length;
+  console.log(
+    `${pc.dim('wrote')} ${window.file} ${pc.dim(`(${count} folder${count === 1 ? '' : 's'})`)}`,
+  );
+  for (const skipped of window.skipped) {
+    console.log(pc.yellow(`  left out ${skipped.name}: ${skipped.reason}`));
+  }
+  if (command !== undefined)
+    console.log(`${pc.dim('opened with')} ${command.slice(0, -1).join(' ')}`);
+  else if (agent) console.log(pc.dim('no window opened for a declared agent — the file is above'));
+}
+
+/**
+ * Run this machine's editor command on the file. A command that cannot be
+ * found, or that fails, is refused after the file is written, naming both the
+ * file and the setting that names the command.
+ */
+async function openEditor(command: readonly string[], path: string): Promise<void> {
+  const [program, ...args] = command;
+  const env = process.env;
+  const found = program === undefined ? null : Bun.which(program, { PATH: env.PATH ?? '' });
+  const setting = `editor.command in ${join(configDir(), 'config.md')}`;
+  if (program === undefined || found === null) {
+    throw new WardError(
+      `wrote ${path}, but '${program ?? ''}' is not on PATH to open it — open the file in your ` +
+        `editor, or name the command that does: ${setting}`,
+    );
+  }
+  const run = Bun.spawn([found, ...args], {
+    env,
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  const [exit, stderr] = await Promise.all([run.exited, new Response(run.stderr).text()]);
+  if (exit !== 0) {
+    const said = stderr.trim() === '' ? '' : `: ${stderr.trim()}`;
+    throw new WardError(
+      `wrote ${path}, but ${command.slice(0, -1).join(' ')} exited ${exit}${said} (see: ${setting})`,
+    );
+  }
 }
 
 /**

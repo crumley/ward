@@ -20,6 +20,7 @@ import { repositoryRecordType, type WorktreeRecord } from '../store/types.ts';
 import { taskAddress } from './address.ts';
 import { resolveCheckout, unboundMessage } from './checkouts.ts';
 import { shellWord } from './commands.ts';
+import { refreshEditorWindows } from './editor.ts';
 import { establishFloorViews } from './floor-views.ts';
 import { git } from './git.ts';
 import { readProjects } from './projects.ts';
@@ -124,6 +125,8 @@ export async function restoreWorkspace(root: string): Promise<RestoreReport> {
   // ignored, so a fresh clone has none until now — and the worktrees above
   // are what first gives a view anything to hold.
   const views = await establishFloorViews(root, await readProjects(root));
+  // An editor window already written follows (design/0141-edit-at-a-scope/).
+  await refreshEditorWindows(root);
   const floorViews: RestoreFloorViewsNote = {
     floors: views.floors,
     written: views.written,

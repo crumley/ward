@@ -34,6 +34,7 @@ import {
 import { taskAddress, taskFloor } from './address.ts';
 import { sha256OfFile } from './baselines.ts';
 import { checkoutLabel, resolveCheckout } from './checkouts.ts';
+import { editorRefreshDetail, refreshEditorWindows } from './editor.ts';
 import { convergeIdentities, type IdentityConvergence } from './floor-identity.ts';
 import { carriesManifest, establishFloorManifest } from './floor-manifest.ts';
 import { foldOrphanFloorDirs, linkOutsideWorktrees, retireStaleViews } from './floor-move.ts';
@@ -575,12 +576,19 @@ async function establishFloorManifests(ctx: ConvergeContext): Promise<StepReport
 async function establishFloorViewsStep(ctx: ConvergeContext): Promise<StepReport> {
   const step = 'floor views';
   const { floors, written } = await establishFloorViews(ctx.root, await readProjects(ctx.root));
+  // An editor window already written follows the views (design/0141-edit-at-a-scope/):
+  // derived and untracked like them, so it is refreshed, never reported as a link.
+  const windows = await refreshEditorWindows(ctx.root);
   const count = `${floors} open floor${floors === 1 ? '' : 's'} under floors/`;
-  if (written.length === 0) return { step, outcome: 'satisfied', detail: count };
+  const refreshed =
+    windows.written.length + windows.removed.length === 0
+      ? ''
+      : `; ${editorRefreshDetail(windows)}`;
+  if (written.length === 0) return { step, outcome: 'satisfied', detail: `${count}${refreshed}` };
   return {
     step,
     outcome: 'established',
-    detail: `${count}; ${written.length} link${written.length === 1 ? '' : 's'} written`,
+    detail: `${count}; ${written.length} link${written.length === 1 ? '' : 's'} written${refreshed}`,
   };
 }
 

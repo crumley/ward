@@ -2370,6 +2370,38 @@ export const searchShape = z.discriminatedUnion('mode', [
 export type SearchShape = z.infer<typeof searchShape>;
 
 /**
+ * `ward edit [FLOOR|ADDRESS]` (design/0141-edit-at-a-scope/): the editor
+ * window written for a floor or a task, what it holds, and the command that
+ * opened it. `launched` is absent when no window was opened: a declared
+ * agent's call, or `--no-open`.
+ */
+export const editShape = z.strictObject({
+  scope: z.enum(['floor', 'task']),
+  floor: z.number().int().nonnegative(),
+  /** The task's full address, for a task's window. */
+  address: z.string().optional(),
+  /** The workspace file, workspace-relative. */
+  file: z.string(),
+  /** The same, absolute: what an editor is handed. */
+  path: z.string(),
+  title: z.string(),
+  color: floorColorShape.optional(),
+  folders: z.array(
+    z.strictObject({
+      name: z.string(),
+      /** Absolute. */
+      path: z.string(),
+      readOnly: z.boolean(),
+    }),
+  ),
+  /** Folders the window would hold but cannot on this machine, each with why. */
+  skipped: z.array(z.strictObject({ name: z.string(), reason: z.string() })),
+  /** The command run to open the window, file last. */
+  launched: z.array(z.string()).optional(),
+});
+export type EditShape = z.infer<typeof editShape>;
+
+/**
  * The registry: each key is exactly what the caller types after `ward` (minus
  * `--json`), so discovering a shape and invoking its verb agree by
  * construction. Order matches the documented verb list; JSON.stringify
@@ -2411,6 +2443,7 @@ export const argumentReadVerbShapes: Readonly<Record<string, z.ZodType>> = {
   'session show': sessionMutationShape,
   'task show': taskShowShape,
   search: searchShape,
+  edit: editShape,
 };
 
 /**

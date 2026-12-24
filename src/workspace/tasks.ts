@@ -39,6 +39,7 @@ import {
   runRepositoryCommand,
   shellWord,
 } from './commands.ts';
+import { editorRefreshDetail, refreshEditorWindows } from './editor.ts';
 import { git } from './git.ts';
 import { workspaceId } from './identity.ts';
 import { type OccupiedPlace, occupantsOf, readProcessTable, shortCommand } from './occupants.ts';
@@ -387,6 +388,12 @@ export async function closeTask(
       ...floorClosed.map((closed) => sessionRecordType(closed.scopeDir, closed.record.id).relPath),
     );
     steps.push({ step: 'record', detail: `closed with outcome ${outcome}` });
+    // An editor window on the floor loses the task's folders, and the task's
+    // own window goes (design/0141-edit-at-a-scope/).
+    const windows = await refreshEditorWindows(root);
+    if (windows.written.length + windows.removed.length > 0) {
+      steps.push({ step: 'editor windows', detail: editorRefreshDetail(windows) });
+    }
     // A swept session whose latest run was placed in a detached host has its
     // own window ended, as `session close` would — record first, window second
     // (design/0031-detached-session-hosting/).

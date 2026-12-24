@@ -60,6 +60,7 @@ import {
 import { GROUND_IDENTITY } from '../theme/palette.ts';
 import { parseTaskAddress, qualifiedAddress, taskAddress, taskFloor, taskRoom } from './address.ts';
 import type { StepResidue } from './converge.ts';
+import { isEditorFile, refreshEditorWindows } from './editor.ts';
 import { floorBySlug } from './floor-ref.ts';
 import { carriesView, establishFloorView, floorViewDir } from './floor-views.ts';
 import { git, gitOrThrow, hasCommits, moveTracked } from './git.ts';
@@ -846,6 +847,9 @@ async function settleFloor(
       ...rewritten,
     );
   }
+  // An editor window open on the floor follows it into the new view, before
+  // the old view is retired (design/0141-edit-at-a-scope/).
+  await refreshEditorWindows(root);
   const { retired, residue } = await retireStaleViews(root);
   return { worktrees, view: { dir: floorViewDir(project.dir), retired, residue } };
 }
@@ -1021,6 +1025,9 @@ export async function staleViews(root: string): Promise<StaleView[]> {
  * records. Anything else is not Ward's to remove.
  */
 function wardLink(name: string, entry: string, at: string, outside: ReadonlySet<string>): boolean {
+  // An editor window's file (design/0141-edit-at-a-scope/) is Ward's too: it
+  // goes with the view that held it.
+  if (isEditorFile(at)) return true;
   if (!lstatOrUndefined(at)?.isSymbolicLink()) return false;
   const text = readlinkSync(at);
   if (entry === 'AGENTS.md' && text === `../../projects/${name}/AGENTS.md`) return true;

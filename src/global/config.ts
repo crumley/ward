@@ -81,6 +81,22 @@ export const globalConfigSchema = z.object({
    * that a key cannot join without a format level.
    */
   whoami: z.object({ atStart: z.boolean().optional() }).optional(),
+  /**
+   * `editor.*` — how `ward edit` opens a window on this machine
+   * (design/0141-edit-at-a-scope/). `editor.command` is the program and its
+   * leading arguments, as a list, handed the generated workspace file as its
+   * last argument; it lives on the global layer for the trust reason
+   * `repositories` does — a command a workspace record carried would be one a
+   * pull could change and Ward then ran. `editor.theme` is the base theme the
+   * window's tint is laid over, written as the window's
+   * `workbench.colorTheme`; unset, the window keeps the human's own.
+   */
+  editor: z
+    .object({
+      command: repositoryCommandSchema.optional(),
+      theme: z.string().min(1).optional(),
+    })
+    .optional(),
   repo: z
     .object({
       refresh: z
@@ -130,6 +146,7 @@ export interface GlobalConfig {
   readonly repositories: Readonly<Record<string, RepositoryCommands>>;
   readonly repo: { readonly refresh: { readonly stash: boolean } };
   readonly whoami: { readonly atStart: boolean };
+  readonly editor: { readonly command: readonly string[]; readonly theme: string | undefined };
 }
 
 /**
@@ -145,6 +162,9 @@ export const CONFIG_DEFAULTS: GlobalConfig = {
   repositories: {},
   repo: { refresh: { stash: false } },
   whoami: { atStart: true },
+  // VS Code's own command-line launcher: what `ward edit` writes is a VS Code
+  // workspace file, so the default editor is the one that reads it.
+  editor: { command: ['code'], theme: undefined },
 };
 
 /** The settings as resolved for this invocation — never throws (§20). */
@@ -175,5 +195,9 @@ function resolveConfig(read: GlobalRead<GlobalConfigRecord>): GlobalConfig {
       refresh: { stash: record.repo?.refresh?.stash ?? CONFIG_DEFAULTS.repo.refresh.stash },
     },
     whoami: { atStart: record.whoami?.atStart ?? CONFIG_DEFAULTS.whoami.atStart },
+    editor: {
+      command: record.editor?.command ?? CONFIG_DEFAULTS.editor.command,
+      theme: record.editor?.theme ?? CONFIG_DEFAULTS.editor.theme,
+    },
   };
 }
