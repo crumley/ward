@@ -176,6 +176,27 @@ principle (§8) and feeds the compounding loop
   one explicitly. Verbs whose **purpose** is to answer about the registry itself serve both
   audiences from anywhere: there the registry is the subject of the query, not an inference about
   the caller's location.
+- **An editor opens at a scope.** The human can open their editor on a **floor** or on a **task** by
+  naming it, the way they name it everywhere else. A floor's window holds the repositories the floor
+  claims, shown at their main line and **not editable there**, and the floor's work in progress, one
+  folder per anchor, each named by its task's address and slug. The ground floor's window holds
+  every repository, the ground floor's work in progress and the workspace itself, since its work is
+  the workspace's upkeep. A task's window holds that task's anchors. Every window wears its floor's
+  visual identity ([`05-visual-theming.md`](05-visual-theming.md)). _Why these scopes:_ the floor
+  and the task are what the human thinks in, and gathering the right folders by hand at every task's
+  open and close is exactly the toil Ward exists to absorb. _Why read-only:_ a canonical checkout is
+  a reference copy that is never worked in
+  ([`../01-concepts/00-domain-model.md`](../01-concepts/00-domain-model.md), _Repositories and the
+  main line_), so a window that let it be edited would invite the one change that must travel
+  through an anchor instead. What a window holds is **derived from the record, never recorded**:
+  Ward writes it when asked and refreshes it wherever it already lays out the floor's working
+  places, so an open window gains and loses anchors as work opens and closes, and it goes when the
+  floor's working places do. _Why derived:_ it is a view of facts the record already carries, and a
+  stored copy would drift from them. **Which editor runs, and how, is the machine's:** the command
+  Ward executes to open one lives on the global axis, written by this machine's human, never in a
+  record a pull can change. An **agent** caller is given what was written and where, and no window
+  is opened for it. _Why:_ a window is the human's surface, and an agent that opened one would put
+  on the human's screen something they did not ask for.
 - **Long free-text arguments accept a file, not only an inline string.** Any argument that can carry
   substantial text — a brief's title or body the clearest case
   ([`../01-concepts/00-domain-model.md`](../01-concepts/00-domain-model.md), Briefs) — must accept a
@@ -286,8 +307,9 @@ principle (§8) and feeds the compounding loop
   and unreachable by an agent caller — the **"what needs me?" attention surface** (one glanceable,
   deduplicated answer over the recorded requests to the human, including the **either-way**
   presentation of a condition whose addressee the record cannot decide), **workspace/scope-awareness
-  from any working directory**, **file inputs for long free-text arguments**, the **`doctor`
-  self-diagnosis** capability (its _surface_ — what it checks is
+  from any working directory**, **opening an editor at a scope** (a floor's or a task's window,
+  derived from the record, its launch command the machine's), **file inputs for long free-text
+  arguments**, the **`doctor` self-diagnosis** capability (its _surface_ — what it checks is
   [`../01-concepts/06-workspace-lifecycle.md`](../01-concepts/06-workspace-lifecycle.md)'s),
   **surfacing version skew through the attention surface rather than as output chatter**,
   **opinionated global + workspace-local configuration** (workspace overrides global **per key**;
@@ -306,8 +328,9 @@ principle (§8) and feeds the compounding loop
   format, fields, and analysis tooling; **how the workspace root and the enclosing scope are
   discovered from the working directory** (the marker file and walk-up mechanism); the **`doctor`
   check set** and which optional external tools it knows about; and the **file-argument
-  conventions** (which arguments accept a file path, `-`/stdin, or an `@file` form). Planned in
-  [`design/`](../../design/).
+  conventions** (which arguments accept a file path, `-`/stdin, or an `@file` form); **which editor
+  is opened by default, the form of what it is handed, how a window is titled and tinted, and how
+  "not editable there" is expressed to it**. Planned in [`design/`](../../design/).
 
 ## Open questions
 

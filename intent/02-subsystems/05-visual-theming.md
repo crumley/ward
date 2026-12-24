@@ -49,9 +49,14 @@ identity.
   color/glyph mapping can act on it. This is the two-audiences principle (§8) applied to the
   navigation cue — visual for the human, recorded-and-nameable for the agent.
 - **Apply it consistently across every surface** the human uses for that work — the multiplexer's
-  status/borders ([`01-session-multiplexer.md`](01-session-multiplexer.md)), an editor window on the
-  same worktree, any other window. _Why coordinated:_ a cue that holds in one surface but not
-  another re-introduces the "which window is this?" friction it exists to remove.
+  status/borders ([`01-session-multiplexer.md`](01-session-multiplexer.md)), an editor window opened
+  on the work ([`07-human-shell.md`](07-human-shell.md), _An editor opens at a scope_), any other
+  window. _Why coordinated:_ a cue that holds in one surface but not another re-introduces the
+  "which window is this?" friction it exists to remove. **A surface is themed from beside the work,
+  never from inside an anchor or a canonical checkout:** the theme state a surface reads is
+  generated in Ward's own places, never written into a repository's tree. _Why:_ a file written into
+  a checkout is a change to that repository — it dirties the work, can travel in a commit, and would
+  carry a local cue across the privacy boundary this seam keeps (below).
 - **Applying/removing a theme is one of the idempotent lifecycle hooks**
   ([`../01-concepts/03-work-lifecycle.md`](../01-concepts/03-work-lifecycle.md)): creating a
   worktree applies its accent, teardown removes generated theme state, re-running on resume
