@@ -326,8 +326,35 @@ end`,
   completion: `complete -c ws -w 'ward status'`,
 };
 
+// `we` (design/0142-edit-shorthand/): `ward edit` has no noun, so the name is
+// `w` + the verb's initial, the rule `ws` set for `ward status`.
+const we: Shorthand = {
+  name: 'we',
+  summary: 'ward edit — an editor window on a floor, a task, or the task underfoot',
+  needs: [],
+  // Thin, as wso is: `ward edit` already reads a floor or an address, and with
+  // no argument the task whose worktree the shell stands in.
+  body: `function we --description 'ward edit: an editor window on a floor, a task, or the task underfoot'
+    command ward edit $argv
+end`,
+  // Wrapping, as ws does: `ward edit` completes its scope to the open floors
+  // and the open tasks' addresses, so the menu is described once.
+  completion: `complete -c we -w 'ward edit'`,
+};
+
 /** The shorthand set, in the order both assemblies present them. */
-export const FISH_SHORTHANDS: readonly Shorthand[] = [wrr, wrcd, wwcd, wws, wsa, wso, wsr, wsc, ws];
+export const FISH_SHORTHANDS: readonly Shorthand[] = [
+  wrr,
+  wrcd,
+  wwcd,
+  wws,
+  wsa,
+  wso,
+  wsr,
+  wsc,
+  ws,
+  we,
+];
 
 /** The adoptable names, for the parser's `choice` and for every refusal that lists them. */
 export const FISH_SHORTHAND_NAMES: readonly string[] = FISH_SHORTHANDS.map(
