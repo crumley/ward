@@ -123,8 +123,14 @@ export const TERMS: readonly Term[] = [
     said: 'worktree, checkout, branch, "where do I make the change"',
     means:
       "A task's worktree, under its floor at `floors/<N>-<slug>/`. `repos/` holds reference " +
-      'copies of each main line and is never worked in.',
-    verbs: ['ward worktree create ADDRESS', 'ward worktree rebase ADDRESS', 'ward context PATH'],
+      'copies of each main line and is never worked in. `--track` puts it on a branch origin ' +
+      "already holds (a contributor's, a bot's), at its tip and tracking it.",
+    verbs: [
+      'ward worktree create ADDRESS',
+      'ward worktree create ADDRESS --branch NAME --track',
+      'ward worktree rebase ADDRESS',
+      'ward context PATH',
+    ],
   },
   {
     said: 'the PR, "link it", "is it merged"',
