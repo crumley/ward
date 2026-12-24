@@ -116,6 +116,19 @@ test('`task list` filters complete: every state, registered repos, every floor',
   expect(await words(['task', 'list', '--floor', 'w'])).toEqual(['workspace']);
 });
 
+test('`edit FLOOR|ADDRESS` completes to the open floors, then the open tasks', async () => {
+  // What `we` inherits by wrapping `ward edit` (design/0142-edit-shorthand/):
+  // the floor verbs' menu, both spellings, then the task verbs' — never t3.
+  expect(await offers(['edit', ''])).toEqual([
+    { text: String(GROUND_FLOOR), description: 'workspace' },
+    { text: 'workspace', description: `floor ${GROUND_FLOOR}` },
+    { text: 'f0t1', description: 'alpha-task' },
+    { text: 'f0t2', description: 'beta-task' },
+  ]);
+  expect(await words(['edit', 'f'])).toEqual(['f0t1', 'f0t2']);
+  expect(await words(['edit', '--no-open', 'f0t2'])).toEqual(['f0t2']);
+});
+
 test('`session close|resume ID` complete to OPEN session ids — closed stays closed', async () => {
   for (const verb of ['close', 'resume']) {
     expect(await offers(['session', verb, ''])).toEqual(

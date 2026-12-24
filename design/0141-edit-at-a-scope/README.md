@@ -4,7 +4,8 @@
 > view, tinted in the floor's color, and opens it with this machine's editor command; a file that
 > already exists is rewritten wherever Ward lays out the floor's working places.
 >
-> **Status:** built — awaiting review · **Started:** 2026-12-23
+> **Status:** built — awaiting review · **Started:** 2026-12-23 · **Partly superseded:** the
+> deferral of a shell shorthand, by [0142](../0142-edit-shorthand/README.md)
 
 A floor's work is spread over several directories: its claimed repositories' canonical checkouts,
 and one worktree per task and branch under its view. Opening an editor on that set was a hand job
