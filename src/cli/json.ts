@@ -11,6 +11,7 @@
 // truth, and a builder drifting from it is a compile error before it is a
 // failing test. The builders stay hand-written because they are what pin key
 // order — the byte-determinism (§6) a schema alone cannot promise.
+import { join } from 'node:path';
 import type { Located } from '../agent/attach.ts';
 import type { LiveState, Teardown } from '../agent/host.ts';
 import type { Dressed } from '../agent/naming.ts';
@@ -50,6 +51,7 @@ import type {
   DreamPacket,
   DreamRecordReport,
 } from '../workspace/dream.ts';
+import type { EditorWindow } from '../workspace/editor.ts';
 import type { FloorCloseReport } from '../workspace/floor-close.ts';
 import { type IdentityReport, identityOf } from '../workspace/floor-identity.ts';
 import type { FloorMoveReport, MovedWorktree } from '../workspace/floor-move.ts';
@@ -92,6 +94,7 @@ import type {
   ContextShape,
   DispatchShape,
   DoctorShape,
+  EditShape,
   GuideShape,
   PrForgeShape,
   ProgramShape,
@@ -678,6 +681,26 @@ export function guideJson(version: string, guide: Guide): GuideShape {
 }
 
 /** `ward context` (design/0057-context-from-root/): the chain, verbatim. */
+/** `ward edit` (design/0141-edit-at-a-scope/): the window written, and what opened it. */
+export function editJson(
+  root: string,
+  window: EditorWindow,
+  launched: readonly string[] | undefined,
+): EditShape {
+  return {
+    scope: window.scope,
+    floor: window.floor,
+    ...(window.address === undefined ? {} : { address: window.address }),
+    file: window.file,
+    path: join(root, window.file),
+    title: window.title,
+    ...(window.color === undefined ? {} : { color: window.color }),
+    folders: window.folders.map((folder) => ({ ...folder })),
+    skipped: window.skipped.map((folder) => ({ ...folder })),
+    ...(launched === undefined ? {} : { launched: [...launched] }),
+  };
+}
+
 export function contextJson(report: ContextChain): ContextShape {
   return {
     root: report.root,

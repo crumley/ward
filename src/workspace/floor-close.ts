@@ -37,6 +37,7 @@ import { type ProjectRecord, projectRecordType, sessionScopeOf } from '../store/
 import { qualifiedAddress, taskAddress } from './address.ts';
 import { claimsOf } from './affinity.ts';
 import type { StepResidue } from './converge.ts';
+import { refreshEditorWindows } from './editor.ts';
 import { isoDate } from './floor-manifest.ts';
 import { retireStaleViews } from './floor-move.ts';
 import { floorViewDir } from './floor-views.ts';
@@ -402,6 +403,8 @@ async function clearMachine(
 > {
   const env = options.env ?? process.env;
   const dir = floorViewDir(project.dir);
+  // The floor's editor windows go with its view (design/0141-edit-at-a-scope/).
+  await refreshEditorWindows(root);
   const { retired, residue } = await retireStaleViews(root, dir);
   const id = await workspaceIdOrUndefined(root);
   const rexGroup =

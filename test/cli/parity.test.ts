@@ -79,6 +79,8 @@ const SCRIPT: readonly Step[] = [
   { argv: ['worktree', 'list'] },
   { argv: ['task', 'show', 'f1t1'], at: 'floors/1-parity/f1t1-first' },
   { argv: ['context', '--json'], at: 'floors/1-parity/f1t1-first' },
+  { argv: ['edit', '--no-open'], at: 'floors/1-parity/f1t1-first' },
+  { argv: ['edit', '1', '--json'], env: AGENT },
   { argv: ['search', 'parity'] },
   { argv: ['search', 'parity', '--json'], env: AGENT },
   { argv: ['session', 'open', 'f1t1', '--purpose', 'parity', '--handle', 'claude:p-1'] },
