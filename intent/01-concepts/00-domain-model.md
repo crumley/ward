@@ -69,8 +69,22 @@ they add up to the outcome the project was for." It is the natural scope for a m
 holds the whole picture. Projects may be heavyweight and durable, or **ad hoc and lightweight**.
 Some are **ongoing** — a body of work with no finish line, holding tasks for as long as its concern
 exists; nothing about a project requires it ever to close. The derivation (below) reads an ongoing
-project honestly: `active` while work is in flight or newly possible, and its floor is simply never
-retired.
+project honestly: `active` while work is in flight or newly possible, **vacant** between tasks, and
+its floor is simply never retired.
+
+**A project is closed only when someone closes it.** Its tasks all being closed says that the work
+in hand is finished, not that the project is: an ongoing project between tasks and a project whose
+purpose is over look the same from their tasks, and only the human knows which one this is. So a
+project with no open task is **vacant** — still open, still the home of its claims, its sessions and
+its notes, and ready for its next task — and the close is a deliberate act that records a judgment
+at the project, the kind of thing a container may record (Status, below). What closing a project
+does, and what it refuses, is [`03-work-lifecycle.md`](03-work-lifecycle.md)'s (_Closing a
+project_). **Why not let the last task's close close it:** a state that reverses itself the moment a
+task opens is not a judgment anyone made, and the close has consequences a derived reading must not
+set off on its own — the floor's place, its identity and its sessions are given up, and its
+reminders fall silent. A floor read as closed while it was only between tasks would lose them for
+nothing; one read as open while it was finished keeps nagging about work nobody will do. The
+project's **number stays spent** either way (Identity, below).
 
 A project **may claim repositories** it is the home for: a **routing default** for work opened
 against them, never a rule about what its tasks may touch. Explicit placement always wins, and
@@ -217,9 +231,9 @@ _container_ and its sessions are its leaves, so **room occupancy is derived from
 room is _occupied_ iff it holds at least one non-closed session, _free_ otherwise. Likewise a
 project's status is a _query_ over its tasks' states, the workspace's over its projects'. Only
 judgments that **cannot** be derived from children — a priority, a **routing default** (Project,
-above), a "waiting on an external decision" note, an attention flag — are recorded at the higher
-scope. Such a judgment governs what happens **next**; changing one never silently relocates what is
-already placed.
+above), a "waiting on an external decision" note, an attention flag, **a project's close** (Project,
+above) — are recorded at the higher scope. Such a judgment governs what happens **next**; changing
+one never silently relocates what is already placed.
 
 **Why derive, not store.** A stored roll-up goes stale the instant a child changes, and would make
 every child transition write its parent — a lost-update hazard (`../00-foundation/01-principles.md`
@@ -232,13 +246,17 @@ truth, never a second source of truth, §16.)
 
 Rolling child states up to a container follows one rule, **progress-biased**:
 
-- **Precedence (highest wins): `active` ▸ `paused` ▸ `closed`.** Any child that can still be moved
-  forward makes the container `active`; if none can but some are only set down, it is `paused`; only
-  when **every** child is `closed` is the container `closed`.
-- **An empty container is `active`.** A freshly-opened project with no tasks, or a new workspace
-  with no projects, starts `active` — there is nothing blocking it, and the human **pauses** it
-  explicitly if they don't want it on the active list. (No special "idle/empty" status to reason
-  about.)
+- **Precedence (highest wins): `active` ▸ `paused`.** Any child that can still be moved forward
+  makes the container `active`; if none can but some are only set down, it is `paused`.
+- **A closed child is history, not input.** It neither holds its container open nor closes it: a
+  container whose children have all closed rolls up exactly as an empty one does. A container is
+  `closed` only by its own recorded close — for a project, the deliberate act above (Project) —
+  never because its children closed.
+- **An empty container is `active`.** A freshly-opened project with no tasks, a project whose tasks
+  have all closed, or a new workspace with no projects, reads `active` — there is nothing blocking
+  it, and the human **pauses** it explicitly if they don't want it on the active list. A project in
+  that state is shown **vacant**: a presentation overlay on `active`, like `in-review` below, never
+  a stored state and never a rollup input.
 - **`in-review` is a derived overlay, not a rollup input.** A task in review (it has open PRs —
   `03-work-lifecycle.md`) counts as `active` for its container; review is a flavor of "in flight,"
   surfaced as a presentation detail, not a competing rollup state.
@@ -248,7 +266,12 @@ project-management state machine. The question the status personas answer is "wh
 progress?", so any in-flight child wins — a project is not stuck just because one of its tasks is
 set down. **Why empty = active:** the alternative (a distinct empty/idle state) adds a state to
 reason about for no routing benefit; "active with nothing in it yet" is the honest reading of a
-brand-new scope.
+brand-new scope, and "active with nothing in it now" of one between tasks. **Why say vacant at all,
+then:** the human reading a listing asks a second question the rollup does not answer — is anything
+happening there? — and a vacant project answers it without pretending the project is done. **Why
+closed children are not input:** read as input, they close every ongoing project the moment its last
+task closes and reopen it with the next, so the rollup would say "closed" of a project nobody closed
+(Project, above).
 
 ## Sessions, agents, and personas
 
@@ -558,7 +581,9 @@ detours is the prime directive in miniature. (Mechanics and modes in `01-scopes-
 - **The containment hierarchy** — Workspace → Project → Task → Anchor → Room — and the
   _levels-are-elided-not-faked_ rule with its **per-level existence tests** (task as the universal
   quantum; elision changes ceremony, never semantics); that projects may be **ongoing** — no finish
-  line, never required to close.
+  line, never required to close; that a project is **closed only when someone closes it**, and one
+  with no open task is **vacant**, not closed (the close itself is
+  [`03-work-lifecycle.md`](03-work-lifecycle.md)'s).
 - **Anchors** — the scratch-medium/governed-record symmetry; the worktree (with its
   `deliverable | sandbox` **disposition**, fixed at creation — a sandbox never opens a PR; its
   repository possibly the workspace's own, the stewardship case) and the workdir; the
@@ -569,8 +594,9 @@ detours is the prime directive in miniature. (Mechanics and modes in `01-scopes-
   [`05-context-loading.md`](05-context-loading.md)) — and the **scope vocabulary**: a session's
   scope is workspace / project / task / room; an anchor is a resource, not a scope.
 - **Status: recorded at the leaves, derived above** — including the **derivation rule** (precedence
-  `active ▸ paused ▸ closed`, empty container is `active`, `in-review` is a derived overlay) and
-  **room occupancy derived from its sessions** (a room stores no occupancy of its own).
+  `active ▸ paused`, a closed child is history rather than input, a container is closed only by its
+  own close, empty container is `active`, `vacant` and `in-review` are derived overlays) and **room
+  occupancy derived from its sessions** (a room stores no occupancy of its own).
 - **Artifacts**, their **provenance/lineage**, the seeded types (**brief**, **decision**, **note**)
   within the open, workspace-evolvable type set, and cross-scope discoverability/ownership.
 - **Identity** — slug + short code, the floor/room convention (floor numbers monotonic, never

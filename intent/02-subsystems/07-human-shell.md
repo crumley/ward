@@ -147,7 +147,11 @@ principle (§8) and feeds the compounding loop
   forgets defeats that by volume long before it stops being complete — a glance in which two live
   items sit among seventy finished ones has spent the human's attention on exactly what it was built
   to save. Silently filtering would be the opposite failure (§20), which is why the window and its
-  escape are both stated at the surface.
+  escape are both stated at the surface. A floor is finished only once it has been **closed**: a
+  **vacant** floor — open, with no task in flight — stays on the glance and says it is vacant
+  ([`../01-concepts/00-domain-model.md`](../01-concepts/00-domain-model.md), Project). _Why:_ it is
+  still where its next task will land, and a floor that dropped off the glance between tasks would
+  read as gone when it was only between tasks.
 - **Workspace- and scope-aware from any working directory.** Invoked anywhere **inside** an
   initialized workspace — at the root or deep in a subdirectory — Ward **discovers the workspace
   itself**, with no flag and no "which workspace?" prompt. It goes further: when the working
