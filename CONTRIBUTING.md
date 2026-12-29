@@ -21,11 +21,12 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
 - **The CI workflows** are linted by **actionlint**. They are the files that run the gate — so they
   are held to the same bar as everything else.
 - **One command each way** ([`mise.toml`](mise.toml)): run `mise run fmt` as you write (fixes code
-  and markdown in place) and `mise run check` before you push — the no-writes gate covering code
-  **and** markdown (Biome + dprint + `tsc` + `bun test` + lychee + actionlint). CI runs the **same**
-  gate as its three tiers — `mise run static`, `mise run test:fast`, `mise run test:live` — one job
-  each, in parallel, on **ubuntu and macOS** (Ward is a CLI developed on macOS and run on Linux, so
-  both platforms have to stay green). `check` is exactly those three tasks, so a green
+  and markdown in place; it stops at a Biome error, before dprint, so fix that error and rerun or
+  the Markdown stays unformatted) and `mise run check` before you push — the no-writes gate covering
+  code **and** markdown (Biome + dprint + `tsc` + `bun test` + lychee + actionlint). CI runs the
+  **same** gate as its three tiers — `mise run static`, `mise run test:fast`, `mise run test:live` —
+  one job each, in parallel, on **ubuntu and macOS** (Ward is a CLI developed on macOS and run on
+  Linux, so both platforms have to stay green). `check` is exactly those three tasks, so a green
   `mise run check` locally is the whole of what CI asks, and a red CI job names the one task to
   rerun. The tiers are below, under
   [Tests: three kinds, three tiers](#tests-three-kinds-three-tiers).
@@ -55,10 +56,26 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
 - **Run the gate as it will run in CI.** Run it with `WARD_AGENT` unset
   (`env -u WARD_AGENT
   mise run check`): a session Ward launched carries it, and tests that drive
-  `ward` read it. The same holds for a single file (`env -u WARD_AGENT bun test FILE`). A fresh
-  checkout or worktree needs `mise run deps` before any test. After a rebase, rerun the whole gate
-  and push only on its success, joined so a failure stops the push:
+  `ward` read it. The same holds for a single file (`env -u WARD_AGENT mise x -- bun test FILE`). A
+  fresh checkout or worktree needs `mise run deps` before any test. After a rebase, rerun the whole
+  gate and push only on its success, joined so a failure stops the push:
   `env -u WARD_AGENT mise run check && git push --force-with-lease`.
+- **Run one full gate at a time on a machine.** Two at once, from two worktrees, starve each other
+  of time and pseudo-terminals and fail tests that pass alone. Look for another first
+  (`ps -axo pid,etime,command | grep '[m]ise .*run check'`) and wait for it to finish; a low load
+  average does not say that none is running.
+- **Read a saved gate log through a filter.** `mise` prefixes each line with its task
+  (`[test:fast]  2576 pass`) and the output may hold colour codes, so a pattern anchored to the
+  start of the line matches nothing:
+
+  ```sh
+  sed $'s/\x1b\\[[0-9;]*m//g' LOG | grep -E '[0-9]+ (pass|fail|skip)$|\(fail\)'
+  ```
+
+  An empty result is not a pass. The gate's exit code is the verdict; the counts say what ran.
+- **A cancelled CI job with no steps is not a test failure.** GitHub found no runner for it, though
+  `gh pr checks` reports it as failed. `gh run view RUN --json jobs` gives each job's `conclusion`
+  and `steps`; rerun such jobs with `gh run rerun RUN --failed` once the run has completed.
 
 **Why so strict:** an automated check is feedback an agent gets in seconds, on every iteration; a
 convention enforced only by review is feedback it gets late, inconsistently, or never. Strong
@@ -121,8 +138,11 @@ them by what a file needs, and a file's name decides its tier:
 | live   | files named `*-live.test.ts`          | `mise run test:live` | one file at a time, against the pinned tmux   |
 | all    | everything above                      | `mise run check`     | what CI runs, and what to run before you push |
 
-One file is quicker still: `bun test test/path/to/file.test.ts`. The fast tier must pass on a
-machine with no tmux at all (its CI job installs none). The live tier needs the pinned tmux —
+One file is quicker still: `mise x -- bun test test/path/to/file.test.ts`, or from outside the
+checkout `mise --cd CHECKOUT x -- bun test …`. A bare `bun test` runs whichever Bun your shell
+finds, which may not be the pinned one (the first line of output names the version), and
+`bun --cwd CHECKOUT test` looks for a script named `test` and finds none. The fast tier must pass on
+a machine with no tmux at all (its CI job installs none). The live tier needs the pinned tmux —
 `mise run tmux:pinned` builds it once — and warns, locally, when it finds another;
 `WARD_TMUX_PIN=native mise run test:live` runs it against whatever tmux you have. Live tests talk
 only to a private server of their own and never to a human's tmux. The suites and their helpers are
@@ -170,10 +190,17 @@ Some changes fail a test on purpose until the change says it meant them:
   pin in the test. `lineageOf` is local to the test and not an export, so recompute with the two
   imports, from the worktree's top:
   `bun -e "import {AGENTS_MD} from './src/workspace/templates.ts'; import {sha256OfText} from './src/workspace/lineage.ts'; console.log(sha256OfText(AGENTS_MD))"`
-  (`FLOOR_AGENTS_MD` for the floor manifest). When both sides appended the same outgoing hash, git
-  keeps one copy and the conflict is only over the "current since" comment. Then check the rest of
-  what both sides may have pinned: the format-guard entries, the convergence step counts and the
-  schema. Run `mise run deps` after a rebase that moves `bun.lock`.
+  (`FLOOR_AGENTS_MD` for the floor manifest). While `lineage.ts` still holds conflict markers that
+  command cannot import it, so hash without it:
+  `bun -e "import {AGENTS_MD} from './src/workspace/templates.ts'; console.log(new Bun.CryptoHasher('sha256').update(AGENTS_MD).digest('hex'))"`
+  (from a scratch copy of main's `templates.ts` when that file is conflicted too, or for main's
+  pin). When both sides appended the same outgoing hash, git keeps one copy and the conflict is only
+  over the "current since" comment. Then check the rest of what both sides may have pinned: the
+  format-guard entries, the convergence step counts and the schema. Run `mise run deps` after a
+  rebase that moves `bun.lock`.
+- **Any resolved conflict**: read `git diff origin/main -- FILE` for each file that conflicted,
+  before `git rebase --continue` and as a step of its own. The gate checks Markdown's format and
+  links, not its content: a file pasted into itself passes, and one has merged that way.
 - **A record shape**: re-pin with `WARD_PIN_SHAPES=1 bun test test/store/format.test.ts`, after
   adding any new record type to `recordShapes()`. A raised format level is appended to
   `FORMAT_LEVELS` in `src/store/format.ts`.
@@ -216,5 +243,8 @@ the value, which is how two pull requests that each pass alone turn main red tog
 ## Markdown conventions (recap)
 
 Hard-wrapped prose, relative cross-links kept live, numbered files for reading order — all enforced
-by dprint + lychee. See [`AGENTS.md`](AGENTS.md) → Conventions for the four-leg rules these sit
+by dprint + lychee. dprint pads a table's columns to their widest cell, so one wider cell rewrites
+every row of the table, which buries the change and conflicts with any sibling that touches it: keep
+a new cell in an `intent/` table within the column, or put the detail in the prose, and never drop
+meaning to make it fit. See [`AGENTS.md`](AGENTS.md) → Conventions for the four-leg rules these sit
 under.
