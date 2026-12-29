@@ -211,6 +211,30 @@ export function floorNumber(include: 'open' | 'any' = 'open'): ValueParser<'asyn
   };
 }
 
+/**
+ * `ward edit`'s scope — a FLOOR or a task ADDRESS (design/0141-edit-at-a-scope/),
+ * completed to both (design/0142-edit-shorthand/): the open floors, by number
+ * and slug as `floorNumber` offers them, then the open tasks' full addresses as
+ * `taskIdentity` does. Composed from those two rather than read a third way, so
+ * what `ward edit` (and `we`, which wraps it) offers is what the floor and task
+ * verbs offer. What it ACCEPTS is the plain string `cmdEdit` already reads.
+ */
+export function editScope(): ValueParser<'async', string> {
+  const base = string({ metavar: 'FLOOR|ADDRESS' });
+  const sources = [floorNumber('open'), taskIdentity('ADDRESS')];
+  return {
+    ...base,
+    mode: 'async',
+    parse: (input) => Promise.resolve(base.parse(input)),
+    async *suggest(prefix: string): AsyncIterable<Suggestion> {
+      // Each source already never throws and filters by the prefix.
+      for (const source of sources) {
+        if (source.suggest !== undefined) yield* source.suggest(prefix);
+      }
+    },
+  };
+}
+
 /** Registered repository names — `--repo NAME` and `repo refresh NAME`, with the main line as cue. */
 export function repoName(): ValueParser<'async', string> {
   return suggesting(

@@ -75,7 +75,7 @@ export const TERMS: readonly Term[] = [
       "An editor window at a scope: a floor's repositories, read-only at their main line, and " +
       "its work in progress; or one task's worktrees. It wears the floor's color, and an agent " +
       'is given the file and no window.',
-    verbs: ['ward edit FLOOR', 'ward edit ADDRESS'],
+    verbs: ['ward edit FLOOR', 'ward edit ADDRESS', 'we N'],
   },
   {
     said: 'session, agent, window, conversation, "the one working on X"',

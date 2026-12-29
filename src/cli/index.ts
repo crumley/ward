@@ -373,6 +373,7 @@ import {
 } from './session-exit.ts';
 import {
   anyRepoName,
+  editScope,
   floorNumber,
   repoName,
   schemaVerb,
@@ -703,7 +704,7 @@ const shellInit = command(
   'init',
   object({ action: constant('shell-init'), shell: argument(string({ metavar: 'SHELL' })) }),
   {
-    brief: message`Emit the shell layer of shorthands (wrr, wrcd, wwcd, wws, wsa, wso, wsr, wsc, ws) — redirect it into your shell config.`,
+    brief: message`Emit the shell layer of shorthands (wrr, wrcd, wwcd, wws, wsa, wso, wsr, wsc, ws, we) — redirect it into your shell config.`,
   },
 );
 
@@ -1661,7 +1662,7 @@ const edit = command(
   'edit',
   object({
     action: constant('edit'),
-    scope: optional(argument(string({ metavar: 'FLOOR|ADDRESS' }))),
+    scope: optional(argument(editScope())),
     noOpen: option('--no-open', {
       description: message`Write the window's file and print its path; open nothing.`,
     }),
