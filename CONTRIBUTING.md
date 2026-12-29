@@ -43,8 +43,8 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
   for a release between that floor and the pin
   ([ADR 0007](design/decisions/0007-tmux-floor-no-fallbacks.md)); the pin is what the gate proves,
   so that a runner image moving its tmux cannot turn a PR red. A nightly workflow
-  ([`nightly.yml`](.github/workflows/nightly.yml)) runs the live tier against each runner's own tmux
-  instead, so drift away from the pin is seen without blocking anyone.
+  ([`nightly.yml`](.github/workflows/nightly.yml)) runs the live tier against the Linux runner's own
+  tmux instead, so drift away from the pin is seen without blocking anyone.
 - **Pins are kept moving.** [`.github/dependabot.yml`](.github/dependabot.yml) opens weekly, grouped
   PRs for the two machine-updatable pinning homes — the GitHub Actions and the JS dependencies in
   `bun.lock`. The binaries in `mise.toml`, and the tmux pin, are outside Dependabot's reach and stay
