@@ -24,11 +24,13 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
   and markdown in place) and `mise run check` before you push — the no-writes gate covering code
   **and** markdown (Biome + dprint + `tsc` + `bun test` + lychee + actionlint). CI runs the **same**
   gate as its three tiers — `mise run static`, `mise run test:fast`, `mise run test:live` — one job
-  each, in parallel, on **ubuntu and macOS** (Ward is a CLI developed on macOS and run on Linux, so
-  both platforms have to stay green). `check` is exactly those three tasks, so a green
-  `mise run check` locally is the whole of what CI asks, and a red CI job names the one task to
-  rerun. The tiers are below, under
-  [Tests: three kinds, three tiers](#tests-three-kinds-three-tiers).
+  each, in parallel, on **ubuntu only**. Ward is developed on macOS and run on Linux, and both have
+  to stay green: macOS is covered by your own `mise run check` on a Mac, since CI dropped its macOS
+  jobs on 2026-12-29 (GitHub's macOS runners often never arrived, and pull requests waited on them).
+  The `check (macos-latest)` status is a placeholder reported from Linux while the ruleset on main
+  still requires that name. `check` is exactly those three tasks, so a green `mise run check`
+  locally is the whole of what CI asks, and a red CI job names the one task to rerun. The tiers are
+  below, under [Tests: three kinds, three tiers](#tests-three-kinds-three-tiers).
 - **The toolchain is pinned.** `mise.toml` pins the tools (bun, dprint, lychee, actionlint);
   `bun.lock` pins the JS dependencies (Biome, TypeScript among them). `mise install` provisions
   everything, identically on a laptop and in CI. Optional sugar: with **direnv**, [`.envrc`](.envrc)
@@ -36,9 +38,9 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
 - **So is the tmux the live tier proves.** `mise.toml`'s `[vars]` name one tmux release (with its
   libevent and utf8proc, each by sha256); `mise run tmux:pinned` builds it from source into
   `~/.cache/ward/tmux/<version>/`, and `mise run test:live` puts it first on PATH whenever it is
-  there. CI builds it once per change to `mise.toml` and caches it, on both platforms, and the live
-  tier refuses to run in CI against any other tmux. Ward itself still runs on any tmux from 3.2, and
-  builds no fallback for a release between that floor and the pin
+  there. CI builds it once per change to `mise.toml` and caches it, and the live tier refuses to run
+  in CI against any other tmux. Ward itself still runs on any tmux from 3.2, and builds no fallback
+  for a release between that floor and the pin
   ([ADR 0007](design/decisions/0007-tmux-floor-no-fallbacks.md)); the pin is what the gate proves,
   so that a runner image moving its tmux cannot turn a PR red. A nightly workflow
   ([`nightly.yml`](.github/workflows/nightly.yml)) runs the live tier against each runner's own tmux
@@ -51,7 +53,7 @@ over time. So Ward is **deliberately opinionated** and pushes every check into t
   `mise run test:live`, and push; CI's cache key is `mise.toml`'s hash, so it rebuilds.
 
 - **Every tier gates.** The live tier is not advisory: a red live job blocks a PR exactly as a red
-  type check does, on both platforms, on every PR.
+  type check does, on every PR.
 - **Run the gate as it will run in CI.** Run it with `WARD_AGENT` unset
   (`env -u WARD_AGENT
   mise run check`): a session Ward launched carries it, and tests that drive
