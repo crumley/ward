@@ -12,6 +12,7 @@ import {
   reflectionOpenShape,
   reflectionPacketShape,
   reflectionRecordShape,
+  sessionMutationShape,
   statusShape,
   taskCloseShape,
 } from '../../src/cli/schema.ts';
@@ -27,6 +28,7 @@ import {
   REFLECTION_SUMMARY_LIMIT,
 } from '../../src/workspace/reflection.ts';
 import { readTasks, resolveOpenTask } from '../../src/workspace/scan.ts';
+import { keepBinding, recordAdoption, recordResume } from '../../src/workspace/sessions.ts';
 import { workspaceMainLine } from '../../src/workspace/steward.ts';
 import { closeTask, openTask } from '../../src/workspace/tasks.ts';
 import { applyGitTestEnv, callWard, callWardEnv, makeTempDir, removeDir } from '../helpers.ts';
@@ -36,6 +38,7 @@ const NOTES = 'projects/1-demo/notes.md';
 const RECORD = 'projects/1-demo/reflections/1.md';
 const BRANCH = 'steward/reflect-floor-1';
 const COPY = 'floors/0-workspace/f0t1-steward-reflect-floor-1';
+const REX_BINDING = { block: 'block-1', hostId: 'host-1', instanceId: 'before' };
 const TRANSCRIPT = 'a line of harness history that must never reach the record\n';
 
 // -- the loop, end to end -----------------------------------------------------
@@ -779,6 +782,31 @@ test('record refuses a branch that changes anything but the notes, committed or 
   expect(inside.stderr).toContain('stewardship copy');
 });
 
+// -- sessions hosted in Rex ---------------------------------------------------
+
+test('a Rex-hosted trail, its binding and its adoption, is in the packet as session show gives it', async () => {
+  const rex = { host: 'rex', binding: REX_BINDING };
+  const trail = [
+    { event: 'opened' },
+    { event: 'resumed', ...rex },
+    { event: 'resumed', ...rex, binding: { ...REX_BINDING, instanceId: 'after' }, by: 'host' },
+  ];
+  const [ofTask, ofFloor] = await rexHostedSessions();
+  await closeTask(ws, 'f1t1', 'delivered');
+
+  const doc = await packet();
+  expect(doc.floorSessions.map((session) => session.id)).toEqual([ofFloor]);
+  expect(doc.floorSessions[0]?.events).toMatchObject(trail);
+  expect(doc.tasks[0]?.sessions[0]?.events).toMatchObject([...trail, { event: 'closed' }]);
+  for (const [id, session] of [
+    [ofTask, doc.tasks[0]?.sessions[0]],
+    [ofFloor, doc.floorSessions[0]],
+  ] as const) {
+    const shown = sessionMutationShape.parse(await json(['session', 'show', id, '--json']));
+    expect(session?.events).toEqual(shown.events ?? []);
+  }
+});
+
 // -- the hint at task close ---------------------------------------------------
 
 test('task close says when a floor has enough unreflected work, and never before', async () => {
@@ -917,6 +945,29 @@ async function floorWithHistory(): Promise<void> {
   await ok(['task', 'pr', 'f1t1', 'https://example.com/pr/7']);
   await closeTask(ws, 'f1t1', 'delivered');
   await closeTask(ws, 'f1t2', 'abandoned');
+}
+
+/**
+ * A session of task f1t1 and one of floor 1, each resumed in Rex and then
+ * brought back by Rex itself after a restart: the events Ward's own writers
+ * leave, with no Rex behind them. Answers their ids, the task's first.
+ */
+async function rexHostedSessions(): Promise<[string, string]> {
+  await openProject(ws, 'demo');
+  await openTask(ws, 'hosted', { floor: 1 });
+  const hosted = async (scope: string[], handle: string): Promise<string> => {
+    const argv = ['session', 'open', ...scope, '--purpose', 'in Rex', '--handle', handle, '--json'];
+    const { id } = sessionMutationShape.parse(await json(argv));
+    await recordResume(ws, id, {
+      host: 'rex',
+      withinLock: async (resumed) => {
+        await keepBinding(ws, resumed, REX_BINDING);
+      },
+    });
+    await recordAdoption(ws, id, 'rex', async () => ({ ...REX_BINDING, instanceId: 'after' }));
+    return id;
+  };
+  return [await hosted(['f1t1'], 'claude:rex-1'), await hosted(['--floor', '1'], 'claude:rex-2')];
 }
 
 async function json(argv: string[]): Promise<unknown> {

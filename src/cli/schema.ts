@@ -1000,6 +1000,42 @@ export const projectNoteShape = z.strictObject({
 });
 export type ProjectNoteShape = z.infer<typeof projectNoteShape>;
 
+/**
+ * One entry of a session's lifecycle trail, as recorded: the one shape for
+ * every --json document that carries a trail. A field added to the recorded
+ * event (`sessionEventSchema`) is added here, once; the schema tests hold the
+ * two to the same fields.
+ */
+export const sessionEventShape = z.strictObject({
+  event: z.enum([
+    'opened',
+    'resumed',
+    'resume-failed',
+    'attached',
+    'observed',
+    'task-named',
+    'task-cleared',
+    'continued',
+    'cleared',
+    'closed',
+  ]),
+  at: z.string(),
+  /** Why it failed on `resume-failed`; on `resumed`, how the previous hosted run ended. */
+  cause: z.string().optional(),
+  /** On `task-named` (0078): the slug-qualified address of the task named. */
+  task: z.string().optional(),
+  /** On `continued` (0084): the id of the session that continues this one. */
+  session: z.string().optional(),
+  /** On `cleared` (0107): the handle held before the clear — the earlier run. */
+  handle: z.string().optional(),
+  /** The detached host a launch was placed in (0031); absent for a foreground run. */
+  host: hostedKindSchema.optional(),
+  /** Where a Rex-hosted launch stands (0124): its block, the server's host and instance ids. */
+  binding: rexBindingSchema.strict().optional(),
+  /** On a `resumed` event the host brought back itself (0121, adoption): `host`. */
+  by: z.literal('host').optional(),
+});
+
 // -- reflection (design/0069-floor-reflection/) ------------------------------
 
 const reflectionActShape = z.strictObject({
@@ -1037,17 +1073,7 @@ const reflectionSessionShape = z.strictObject({
   openedAt: z.string(),
   closedAt: z.string().optional(),
   /** The session's lifecycle trail, as recorded. */
-  events: z.array(
-    z.strictObject({
-      event: z.string(),
-      at: z.string(),
-      cause: z.string().optional(),
-      host: z.string().optional(),
-      task: z.string().optional(),
-      session: z.string().optional(),
-      handle: z.string().optional(),
-    }),
-  ),
+  events: z.array(sessionEventShape),
   /**
    * A moved session's pair (0084): the session it continues and the one that
    * continues it. The two share one harness history; each covers the stretch
@@ -1747,39 +1773,7 @@ export const sessionMutationShape = z.strictObject({
   /** The session this one continues (0084): the record closed when this one took its handle. */
   continues: z.string().optional(),
   state: z.enum(['open', 'closed']),
-  events: z
-    .array(
-      z.strictObject({
-        event: z.enum([
-          'opened',
-          'resumed',
-          'resume-failed',
-          'attached',
-          'observed',
-          'task-named',
-          'task-cleared',
-          'continued',
-          'cleared',
-          'closed',
-        ]),
-        at: z.string(),
-        /** Why it failed on `resume-failed`; on `resumed`, how the previous hosted run ended. */
-        cause: z.string().optional(),
-        /** On `task-named` (0078): the slug-qualified address of the task named. */
-        task: z.string().optional(),
-        /** On `continued` (0084): the id of the session that continues this one. */
-        session: z.string().optional(),
-        /** On `cleared` (0107): the handle held before the clear — the earlier run. */
-        handle: z.string().optional(),
-        /** The detached host a launch was placed in (0031); absent for a foreground run. */
-        host: hostedKindSchema.optional(),
-        /** Where a Rex-hosted launch stands (0124): its block, the server's host and instance ids. */
-        binding: rexBindingSchema.strict().optional(),
-        /** On a `resumed` event the host brought back itself (0121, adoption): `host`. */
-        by: z.literal('host').optional(),
-      }),
-    )
-    .optional(),
+  events: z.array(sessionEventShape).optional(),
   openedAt: z.string(),
   closedAt: z.string().optional(),
   /**

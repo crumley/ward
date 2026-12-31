@@ -11,7 +11,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { jsonVerbShapes, readVerbShapes } from '../../src/cli/schema.ts';
+import { jsonVerbShapes, readVerbShapes, sessionEventShape } from '../../src/cli/schema.ts';
+import { sessionEventSchema } from '../../src/store/types.ts';
 import { applyGitTestEnv, callWard, makeTempDir, removeDir } from '../helpers.ts';
 import { preparedRemote, preparedWorkspace } from '../prepared.ts';
 
@@ -107,6 +108,15 @@ test('the emitted schemas carry the 0005 stability policy', async () => {
     expect(Object.keys(task.properties)).toContain(optional);
     expect(task.required).not.toContain(optional);
   }
+});
+
+test('a session event is documented with exactly the fields and values it is recorded with', () => {
+  // The recorded schema strips an unknown field and the --json one refuses it,
+  // so a field known to the record alone makes every document with a trail fail.
+  expect(Object.keys(sessionEventShape.shape).sort()).toEqual(
+    Object.keys(sessionEventSchema.shape).sort(),
+  );
+  expect(sessionEventShape.shape.event.options).toEqual(sessionEventSchema.shape.event.options);
 });
 
 // -- setup ----------------------------------------------------------------
