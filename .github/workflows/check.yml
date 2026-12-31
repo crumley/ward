@@ -1,6 +1,6 @@
 # CI runs the gate a developer runs locally, `mise run check`, as its three
-# tiers in parallel: one job per tier per platform, each running that tier's
-# own mise task — the same command a human runs to reproduce it. The tiers and
+# tiers in parallel: one job per tier, on Linux, each running that tier's own
+# mise task — the same command a human runs to reproduce it. The tiers and
 # what belongs in each are in CONTRIBUTING.md (Tests: three tiers);
 # design/0071-ci-tiers-and-pinned-tmux/ says why the gate is split this way.
 #
@@ -9,10 +9,13 @@
 # a laptop; the tasks self-provision their JS dependencies (bun install,
 # frozen lockfile).
 #
-# Ward is a Bun-native CLI developed on macOS and run on Linux, so every tier
-# runs on both. `fail-fast: false` keeps one leg's failure from cancelling the
-# others — an OS-specific break, or a tier-specific one, is exactly what this
-# matrix exists to show.
+# Ward is a Bun-native CLI developed on macOS and run on Linux. CI covers Linux;
+# macOS is covered by the local gate, `mise run check` on the developer's Mac
+# before a push. CI ran every tier on macOS too until 2026-12-29, when it was
+# dropped because GitHub's macOS runners often never arrived: jobs were
+# cancelled without running a step, and pull requests waited on them. Nothing in
+# CI proves macOS now. Each matrix keeps its one leg, and the steps their macOS
+# branches, so bringing macOS back is adding `macos-latest` to the three lists.
 name: check
 
 on:
@@ -32,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -47,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -61,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -115,9 +118,12 @@ jobs:
 
   # The ruleset on main requires `check (ubuntu-latest)` and
   # `check (macos-latest)`, the names of the single job this workflow used to
-  # run. These two legs keep those names, and pass only when every tier on
-  # both platforms passed: `needs` waits on a whole matrix, so neither leg can
-  # wait on its own platform alone.
+  # run. Both legs run on Linux and pass only when every tier passed there.
+  #
+  # `check (macos-latest)` is a PLACEHOLDER: no macOS job runs, and its green
+  # says nothing about macOS. It exists because a pull request cannot merge
+  # while a required check never reports. Once the ruleset stops requiring that
+  # name, delete `macos-latest` from this matrix.
   check:
     name: check (${{ matrix.os }})
     if: always()
