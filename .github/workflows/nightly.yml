@@ -1,9 +1,14 @@
-# Nightly: the live tier against each runner's NATIVE tmux, not the pin.
+# Nightly: the live tier against the Linux runner's NATIVE tmux, not the pin.
 #
 # check.yml proves Ward against one pinned tmux (mise.toml [vars]), so a PR
 # never goes red because a runner image moved. The price of the pin is that a
 # tmux Ward's users actually run can drift away from it unseen; this workflow
 # is where that drift shows. It gates nothing.
+#
+# Linux only since 2026-12-29: GitHub's macOS runners often never arrived, the
+# job was cancelled without running a step, and the report below filed that as
+# tmux drift. Drift in Homebrew's tmux is therefore not watched here; on a Mac,
+# `WARD_TMUX_PIN=native mise run test:live` checks it.
 #
 # Who learns of a red night: the job keeps one open issue, titled below, as the
 # standing record. A failure opens it (or comments on it, when it is already
@@ -29,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     env:
       # Run against whatever tmux the runner has, unchecked against the pin.
       WARD_TMUX_PIN: native
@@ -88,7 +93,7 @@ jobs:
             exit 0
           fi
           body=$(printf '%s\n\n%s %s %s\n' \
-            "The live tier ($RESULT) against each runner's native tmux: $RUN" \
+            "The live tier ($RESULT) against the Linux runner's native tmux: $RUN" \
             "The PR gate runs against the pinned tmux (mise.toml), so this blocks no merge;" \
             "it means a tmux Ward's users run has drifted from what the gate proves. Reproduce" \
             "with WARD_TMUX_PIN=native mise run test:live on that tmux; the run has the evidence.")
