@@ -55,7 +55,8 @@ where they are:
   its own server (`tmux -L <unique>`, through `WARD_TMUX_SOCKET`, with no configuration file), kills
   it when it is done, closes every pseudo-terminal it opened, and skips itself, saying so, when no
   tmux is installed. A plain `bun test` with no arguments runs both tiers in one process, live files
-  among the rest: use the mise tasks, or name a file.
+  among the rest: use the mise tasks, or name a file (with the pinned Bun, as
+  [`../CONTRIBUTING.md`](../CONTRIBUTING.md#tests-three-kinds-three-tiers) shows).
 - **Two files need a real harness or tool that CI does not install**:
   [`agent/pi-real.test.ts`](agent/pi-real.test.ts) (pi) and
   [`search/qmd-real.test.ts`](search/qmd-real.test.ts) (qmd). Each skips itself where its program is
@@ -78,7 +79,10 @@ where they are:
   run (design 0132), with no Rex app connected. Each starts a private server of its own
   ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's: run them when you
   touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the conversation changes on
-  purpose. The restore and attach files compile
+  purpose. Record by running the whole conformance file, never one scenario with `-t NAME`: the
+  scenarios share one private server, and a survey lists the sessions earlier ones left, so a
+  transcript recorded alone fails in the full file. Then run the file once more without the
+  variable. The restore and attach files compile
   [`host/resuming-stand-in.ts`](host/resuming-stand-in.ts) into a binary named `claude`
   (`bun build --compile`) and put it on the private server's PATH: Rex resumes only a process that
   is the program its rule names, so a shell-script stand-in is never brought back, and it starts a
@@ -102,7 +106,12 @@ tmux server (design entries [0091](../design/0091-session-restart/README.md) and
 - **A trial workspace run by hand** redirects every global Ward reads: `WARD_CONFIG_DIR` and
   `WARD_STATE_DIR`, `WARD_TMUX_SOCKET` (and `WARD_REX_SERVER` on a machine with Rex), and the
   `CLAUDE_CONFIG_DIR` its harness is given, or status reads that history as gone. Leave one out and
-  the trial reads the real registry, or places windows on the real tmux or Rex server.
+  the trial reads the real registry, or places windows on the real tmux or Rex server. The variables
+  are not enough by themselves: Ward finds its workspace from the working directory, and a task's
+  worktree stands inside a real workspace. `mise --cd WORKTREE exec -- bun …` moves into the
+  worktree, so a trial run that way writes to the real record. Resolve the pinned Bun once
+  (`BUN=$(mise --cd WORKTREE which bun)`), `cd` into the trial workspace, stop if that fails, and
+  run `"$BUN" WORKTREE/src/cli/index.ts` from there, with `WORKTREE` an absolute path.
 - **A private Rex server by hand** follows [`host/private-rex.ts`](host/private-rex.ts): start it
   under `env -i` with a short `HOME`, socket and state directory in one `mktemp -d` under `/tmp`
   (the server's environment reaches every terminal, and a long socket path fails), quote the
@@ -136,73 +145,13 @@ tmux server (design entries [0091](../design/0091-session-restart/README.md) and
   that tier alone. A worker hung at full CPU beside a zombie `git` is an old Bun missing a child's
   exit; check `bun --version` against the pin first. Reproduce a CI-only failure with `CI=true`,
   which changes colour output and makes the tmux pin check fatal.
-
-**How we write tests** — high assertion density, cases first and setup at the bottom, table-driven
-where it fits, and a fast write→fail→fix loop — is in [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
-(cli/rex-restart-live.test.ts), `ward session restart` on a Rex-hosted run (design
-[0128](../design/0128-rex-host-restart/README.md)), and a task's close of a floor session hosted
-there (0129); and [`cli/rex-restore-live.test.ts`](cli/rex-restore-live.test.ts), what a server
-restart leaves and what Ward adopts, clears and reports (design
-[0131](../design/0131-rex-host-restore-and-reboot/README.md)). Each starts a private server of its
-own ([`host/private-rex.ts`](host/private-rex.ts)) and never talks to the machine's: run them when
-you touch `src/host/rex.ts`, and re-record with `WARD_RECORD_REX=1` when the conversation changes on
-purpose. The restore file compiles [`host/resuming-stand-in.ts`](host/resuming-stand-in.ts) into a
-binary named `claude` (`bun build --compile`) and puts it on the private server's PATH: Rex resumes
-only a process that is the program its rule names, so a shell-script stand-in is never brought back,
-and it starts a resumed program by its bare name through the login shell.
-
-## Probing a real harness
-
-Some fixtures and design measurements come from the real Claude Code or pi run by hand on a private
-tmux server (design entries [0091](../design/0091-session-restart/README.md) and
-[0102](../design/0102-restart-at-real-prompts/README.md) give the method).
-
-- **A fresh `CLAUDE_CONFIG_DIR` is not what a human's runs look like.** Claude Code under a fresh
-  configuration draws its fullscreen renderer, while a human's real runs may draw on the main
-  screen, and may be on an older build than `claude --version` names. A probe that stands for real
-  runs sets `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` and runs the build those runs are on. Proving a
-  reader only on a new build's fullscreen renderer is the gap that let design 0091 pass and the real
-  restart sweep fail (design 0102).
-- **Capture fixture screens from a neutral directory** (such as `/tmp/probe/work`), and search them
-  for your user name before committing. The banner prints the working directory, and this repository
-  is public.
-- **A trial workspace run by hand** redirects every global Ward reads: `WARD_CONFIG_DIR` and
-  `WARD_STATE_DIR`, `WARD_TMUX_SOCKET` (and `WARD_REX_SERVER` on a machine with Rex), and the
-  `CLAUDE_CONFIG_DIR` its harness is given, or status reads that history as gone. Leave one out and
-  the trial reads the real registry, or places windows on the real tmux or Rex server.
-- **A private Rex server by hand** follows [`host/private-rex.ts`](host/private-rex.ts): start it
-  under `env -i` with a short `HOME`, socket and state directory in one `mktemp -d` under `/tmp`
-  (the server's environment reaches every terminal, and a long socket path fails), quote the
-  binary's path (it sits in an app bundle whose path has spaces), make every call with
-  `-S unix://…/rex.sock --autostart=false`, and stop it by SIGTERM to its pid, waiting for the pid
-  to go: `rex server stop -S` looks for the default server's runtime file.
-
-## Writing a case that stays isolated
-
-- **Get a workspace from [`prepared.ts`](prepared.ts)** — `preparedWorkspace(path)`, and a seeded
-  bare remote from `preparedRemote(path, {branch, files})`. Keep `createWorkspace` for cases where
-  creation is the subject. A test workspace's main line is `master`: ask `workspaceMainLine(ws)`. It
-  has floor 0 only; a case that needs another floor opens it.
-- **In a CLI test, assert `stderr` is empty before the exit code**, so a failing case prints the
-  reason it failed rather than only a number.
-- **Wait on a run's state, not its wording.** `ward session show` prints "not running" for a run
-  whose state is `gone`, never "gone": poll `live.state` under `--json`, as `goneSoon` and
-  `exitedSoon` in [`host/tmux-live.test.ts`](host/tmux-live.test.ts) do.
-- **Isolate global state per case.** A case that configures repository commands, or blanks
-  `WARD_MACHINE`, points `WARD_CONFIG_DIR` and `WARD_STATE_DIR` at its own directories in
-  `beforeEach`; otherwise the first verb pins a machine name into the shared state. Call
-  `applyGitTestEnv()` in `afterAll`. Two simulated machines need two `WARD_MACHINE` values.
-- **Give every workspace or floor session its own `--handle`**: one conversation is one open
-  workspace or floor session. A floor's attending is refused a task, so a case that needs a floor
-  session working a task opens a second general one first.
-- **A history "found"** is a file at `transcriptPath(nativeId, ws, env)` under a scratch
-  `CLAUDE_CONFIG_DIR`.
-- **When the suite misbehaves under load** — the every-verb case in
-  [`cli/schema.test.ts`](cli/schema.test.ts) timing out, or a live case failing with
-  `fork failed: Device not configured` (pty exhaustion) — it is contention, not a regression: rerun
-  that tier alone. A worker hung at full CPU beside a zombie `git` is an old Bun missing a child's
-  exit; check `bun --version` against the pin first. Reproduce a CI-only failure with `CI=true`,
-  which changes colour output and makes the tmux pin check fatal.
+- **Prove a flake fix under the load that caused it.** Loop the file for as long as the load lasts,
+  and at least 50 times: a short run of passes can miss a cause that is still there. When the race
+  is too rare to loop for, widen the suspected window with a sleep in a scratch copy, and report
+  that as confirming the mechanism, not as reproducing the failure.
+- **Write a file a test polls for aside, then rename it into place.** `echo $! > FILE` creates the
+  file before it fills it, so a poll can read it empty. An empty pid file reads as pid 0, and
+  `kill(0, 0)` succeeds on the test's own process group.
 
 **How we write tests** — high assertion density, cases first and setup at the bottom, table-driven
 where it fits, and a fast write→fail→fix loop — is in [`../CONTRIBUTING.md`](../CONTRIBUTING.md).

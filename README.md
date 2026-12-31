@@ -163,15 +163,22 @@ it once — Ward prints, you redirect, the same contract completion has:
 ward shell init fish > ~/.config/fish/conf.d/ward.fish
 ```
 
-Four functions, each usable from any directory:
+These functions, each usable from any directory:
 
-| Shorthand            | What it does                                                                       |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| `wrr`                | `ward repo refresh`, arguments and all — from anywhere, via the default workspace. |
-| `wrcd NAME`          | `cd` to a repository's canonical checkout, searching across workspaces.            |
-| `wwcd [NAME]`        | `cd` to a workspace root.                                                          |
-| `wws [NAME] [ARGS…]` | `cd` to a workspace root and open a session there — the agent starts, and when it  |
-|                      | exits you are standing in the workspace. `ARGS` go to `ward session open` as is.   |
+| Shorthand             | What it does                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `wrr`                 | `ward repo refresh`, arguments and all — from anywhere, via the default workspace. |
+| `wrcd NAME`           | `cd` to a repository's canonical checkout, searching across workspaces.            |
+| `wwcd [NAME]`         | `cd` to a workspace root.                                                          |
+| `wws [NAME] [ARGS…]`  | `cd` to a workspace root and open a session there — the agent starts, and when it  |
+|                       | exits you are standing in the workspace. `ARGS` go to `ward session open` as is.   |
+| `wsa [N\|ID]`         | Attach to a session: the coordinator, floor `N`'s attending, or an id.             |
+|                       | With no coordinator or attending open, it opens one first.                         |
+| `wso ID`              | `ward session observe`: watch a session read-only.                                 |
+| `wsr ID`              | `ward session resume`, arguments and all.                                          |
+| `wsc ID`              | `ward session close`.                                                              |
+| `ws`                  | `ward status`, arguments and all.                                                  |
+| `we [FLOOR\|ADDRESS]` | `ward edit`: an editor window on a floor or a task.                                |
 
 `wrcd` takes a shorthand for the name: exact wins, then a unique prefix, then a unique substring, so
 `wrcd dot` reaches `dotfiles` while nothing else could be meant — and Ward says on stderr which
